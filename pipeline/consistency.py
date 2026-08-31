@@ -195,6 +195,73 @@ CONTRADICTIONS = [
     ("a pinned field rerouted to a second terminal on failure", "220 / P9.55 / P11.25 (v69)",
      ["reroute to Capital IQ", "Capital IQ classic `CapStructureSummary`",
       "substitute Capital IQ", "If unavailable, use Capital IQ"]),
+    # v69, second batch — the sourcing corpus (data-sources.md, requisition-manual.md,
+    # backtesting.md, evidence.md). Each phrasing was verified to return zero live hits before
+    # it was entered; several survive only inside their own correction notes, which is the
+    # excuse working as designed rather than an exception to it.
+    ("the price-history file staged unopened", "182 / registry / P11.21 (v69)",
+     ["post-lock-tagged files (price history"]),
+    ("the optional-file count from a scope that no longer exists", "P11.22 (v69)",
+     ["12 optional in F1-only ONLY", "Five files, against fourteen for a full run"]),
+    ("a second source for the profile and the close", "220 / P11.23 (v69)",
+     ["(first source); Capital IQ profile", "or the feed's latest close"]),
+    ("the company beta corroborated from a post-lock payload", "202a / P11.24 (v69)",
+     ["Every run — the subject's own company beta",
+      "**post-lock `COMPANY_OVERVIEW` corroboration**",
+      "no API connector beyond the `COMPANY_OVERVIEW` beta leg"]),
+    ("the country premium read only where the leg is non-zero", "P11.26 (v69)",
+     ["`datafile/ctryprem.html` where the country leg is non-zero"]),
+    ("a pinned field found separately when its provider does not answer",
+     "220 / P11.27 (v69)",
+     ["that route is taken and named in one line instead",
+      "Compute EV manually; find the date separately", "the documented fallbacks stand",
+      "Paired retrieval over **rule 197's"]),
+    ("dissolved factors named in the evidence ledger", "v33 / P11.28 (v69)",
+     ["**F5**, **F1**'s warranted multiple", "| **R** — the +10% base rate"]),
+    ("the backtest's contribution arithmetic restated", "P11.29 (v69)",
+     ["together contributing 2.44 of 4.21 and correctly identifying"]),
+    ("the topology block stated at four lines", "P11.31 (v69)",
+     ["Print four lines before the requisition", "Topology, four lines",
+      "Print the topology in four lines"]),
+    # v69, third batch — the rulebook itself (SKILL.md, scoring.md, valuation.md,
+    # valuation-industry.md), P11.34-P11.46. Each verified absent as live text before entry.
+    # ONE PHRASE IS DELIBERATELY NOT HERE: the general half of scoring.md's band-convention
+    # sentence, "BAND CONVENTION, STATED ONCE AND GOVERNING EVERY DISCRETE TIER TABLE IN THIS
+    # FILE", is P6.13's C14 PROBE and must stay present. P11.39 completed the em-dash
+    # enumeration beside it and left the general half verbatim on purpose; banning it would
+    # fail the build on the fix itself, which is the mistake the P8.68 entry above records, and
+    # it would break C14's attestation of P6.13 as well. C3b's REQUIRED_PASSAGES holds it from
+    # the other side.
+    ("the expectation bar read as three anchors rather than a partition", "P11.34 (v69)",
+     ["<20th receptive · 40–60th neutral · >80th hostile", "40–60th neutral"]),
+    ("rule 219's own suite count restated", "219 / 214 / P11.35 (v69)",
+     ["it runs the three suites", "and the eight suites"]),
+    ("the terminal's reinvestment charge priced from a stale gap", "P11.36 (v69)",
+     ["worth ~12% of terminal value", "most of a 10.9% gap"]),
+    ("a mandated read described as optional in an F1-only run", "P11.37 (v69)",
+     ["is optional in an F1-only run", "in F1-only and named as such"]),
+    ("the four-factor score, dissolved in v33", "v33 / P11.38 (v69)",
+     ["four factors, full memo", "Score all four factors", "the full four-factor run",
+      "the Factor Q and Factor M reads", "the Factor Q / Factor M reads",
+      "The Four-Factor Investment Opportunity Score",
+      "Factors M, Q and S are stated judgments"]),
+    ("the band convention's two-member enumeration", "P6.13 / P11.39 (v69)",
+     ["— this ladder and the Risk Class ladder in §8 (P6.13, v61)",
+      "| 9.0–10.0 | Exceptional; extremely rare |", "| 8.0–8.9 | Highly attractive |"]),
+    ("the scenario count stated two ways", "P11.40 (v69)",
+     ["Two is the *minimum*, not the target", "typically two to five"]),
+    ("a survivability floor the ladder does not produce", "211 / P11.41 (v69)",
+     ["the structural floor for Factor Q's survivability ladder",
+      "structural floor Factor Q's survivability ladder requires",
+      "Substituting the survivability floor"]),
+    ("the anti-double-counting map routing to dissolved factors", "v33 / P11.43 (v69)",
+     ["Current KPI direction → **Factor 4**", "Long-run competitive relevance → **Factor 5**",
+      "Expectation bar and relative rerating → **Factor 6**", "| Key-person risk | Factor 5",
+      "tied to Factor 5"]),
+    ("the reproduction-value worked example's stale gap", "P11.44 (v69)",
+     ["silence cost 7% of the floor", "a prior 7% gap closed to zero"]),
+    ("the ROIC-WACC ladder's three-point bottom band", "P11.46 (v69)",
+     ["| Negative | 0–3 |"]),
 ]
 
 # v66 / P9.40 · THE SUPERSESSION EXCUSE WAS PER-LINE, AND IN THIS CORPUS A LINE IS A PARAGRAPH.
@@ -250,6 +317,43 @@ ENUMERATIONS = [
     ("anchor provenance stamps",
      ["GUIDED", "CONSENSUS", "COMPONENT-BRIDGED", "TTM·BRIDGED", "TTM"],
      r"anchor PRINTS ITS PROVENANCE[^\n]*"),
+    # v69 / P11.31 · THE ONE ENUMERATION A RUN PRINTS ON EVERY EXECUTION and the only table in
+    # this list until now was the provenance stamps — three separate register rows this pass
+    # (P11.13, P11.31, P11.43) name that emptiness as the reason they survived. The topology
+    # block said "four lines" and then named five; a count that disagrees with its own list is
+    # how two legs print topology blocks of different length for the same run. The anchor is the
+    # five-member form at SKILL.md:156 and data-sources.md:13 and NOT the route-(c) variant at
+    # data-sources.md:373, which prints different lines by design and says so in its own text.
+    ("topology block members (§1, the five-line form)",
+     ["the terminal browser", "the folder-bridge device", "the verified download destination",
+      "Alpha Vantage: n/25 used this run", "Firecrawl: n credits this run"],
+     r"\*\*the terminal browser\*\* \(name, platform, deviceId\)[^\n]{0,400}"),
+]
+
+
+# ---------------------------------------------------------------- C3b · required passages
+# v69 / P11.30 · THE CONVERSE OF C3, AND C1 CANNOT EXPRESS IT. C1 and C3 both ban text; what
+# some rows need is that text STAY. Four as-of reroutes in `backtesting.md` §2 have no route to
+# be declared on, the row is attached to P10.22 and is RESERVED TO THE OWNER, and nothing was
+# struck — so a banned-phrase entry is the wrong instrument entirely. Deleting the reservation
+# would let a run quietly inherit a decision the owner has not taken, and no check in this gate
+# could see it: C11 watches tokens, C14 watches the register, C1 watches for text that should
+# be gone.
+# The second and third entries are ANCHORS OTHER CHECKS DEPEND ON. C2's topology entry is
+# keyed to a sentence, and an anchor that silently stops matching turns that entry into a check
+# of nothing (the P8.60 shape). P6.13's C14 probe is the same hazard one register row over: the
+# general half of scoring.md's band-convention sentence is what C14 greps to attest P6.13, and
+# it survived this pass's edit of the enumeration clause beside it BY INTENT — this entry is
+# what says so mechanically rather than in a commit message.
+# (label, why it must stay, [passages that must appear in the corpus])
+REQUIRED_PASSAGES = [
+    ("the backtest reroute reservation stands unresolved", "P11.30 / P10.22 (v69)",
+     ["OPEN, REGISTERED, AND NOT DECIDED HERE", "RESERVED TO THE OWNER",
+      "reports the position and picks no provider"]),
+    ("C2's topology anchor", "P11.31 (v69)",
+     ["**the terminal browser** (name, platform, deviceId)"]),
+    ("P6.13's C14 probe — the band convention's general half", "P6.13 (v61) / P11.39 (v69)",
+     ["BAND CONVENTION, STATED ONCE AND GOVERNING EVERY DISCRETE TIER"]),
 ]
 
 
@@ -332,14 +436,28 @@ FLOORS = {"C1 docs": 5, "C3 docs": 5,
           # when the table empties AND when the corpus does — the doc counts stay because a
           # corpus of five documents is also something C1 examined. The C1 floor is 30 against
           # a shipped 35: it rises with the table, never with the corpus.
-          "C1 phrasings": 30, "C3 phrasings": 1,
+          # The C1 floor RATCHETS with the table and never with the corpus: 90 against the 99
+          # phrasings the v69 table carries. A slack floor is what P8.57 measured failing on
+          # "C14 defects tracked" — 85 against 98 could not bind — so this one is set close.
+          "C1 phrasings": 90, "C3 phrasings": 1,
           # v64 / P8.60: `C2 docs` was the DOCUMENT count — the same number C1 and C3 declare,
           # and not a quantity C2's verdict depends on. C2 matching zero enumeration segments
           # printed PASS with a floor of 5 satisfied by documents it had merely opened. The
           # floor is now on SEGMENTS MATCHED. It is 1 because the ENUMERATIONS table carries
           # one entry: the floor states "at least one entry found its anchor", and it rises
           # with the table, not with the corpus.
+          # v69 / P11.31: the table carried ONE entry through this whole audit and now carries
+          # two — the provenance stamps and the five-line topology block. The floor STAYS at 1
+          # deliberately: it is a floor on segments matched across the whole table, and a
+          # fixture corpus carrying one enumeration is a legitimate input to C2. What guards an
+          # individual entry's anchor from silently ceasing to match is C3b's REQUIRED_PASSAGES
+          # below, which names the anchor text itself; raising this number instead would fail
+          # every one-enumeration fixture in the suite while still not naming the entry that
+          # went quiet.
           "C2 enum segments": 1,
+          # v69 / P11.30: the required-passage limb's own denominator. It is the size of the
+          # table, because every entry is checked against every document on every run.
+          "C3b required passages": 3,
           "C4 modules named": 5, "C5 mandated calls": 39, "C6 source modules": 12, "C6 fixtures": 8,
           "C8 files compared": 60, "C9 pinned fields": 20, "C10 composites": 2,
           "C12 header chars": 400, "C12 runtime chars": 300_000,
@@ -374,7 +492,12 @@ FLOORS = {"C1 docs": 5, "C3 docs": 5,
           # with a floor that RATCHETS — 12 is today's real value, and it may only be raised.
           # A release that writes a C1 entry raises it; a release that DELETES one fails C0 here
           # before it reaches C11.
-          "C14 prose-sited FIXED rows": 40, "C14 prose rows named by a C1 entry": 12}
+          # 13 is TODAY'S MEASURED VALUE, not a target: 55 prose-sited FIXED rows, 13 of them
+          # named by an entry. The v69 pass wrote 34 entries naming rows that are still OPEN as
+          # this ships; when those rows are flipped to FIXED the measured value rises to about
+          # 42 and this floor must be raised with it, in the same pass, exactly as the entry
+          # itself must be written in the same pass as the change.
+          "C14 prose-sited FIXED rows": 40, "C14 prose rows named by a C1 entry": 13}
 
 
 # ---------------------------------------------------------------- C12 · the price-blind wall
@@ -709,6 +832,24 @@ def check(package=None, root=None, tree=TREE, verbose=True):
         counts["C3 phrasings"] = len(c3_scanned)
         say(f"  {len(DELETIONS)} entr(ies) · {len(c3_scanned)} phrase(s) scanned across "
             f"{len(docs)} document(s)")
+
+        say("\nC3b passages that must STILL BE THERE — the converse C1 and C3 cannot express")
+        # v69 / P11.30: a reservation deleted, or an anchor another check depends on quietly
+        # reworded, is invisible to every other limb here. `docs` is indexed by nothing: the
+        # passage must appear in SOME shipped document, which is exactly the claim.
+        req = 0
+        for label, why, passages in REQUIRED_PASSAGES:
+            req += 1
+            absent = [p for p in passages
+                      if not any(p in text for text in docs.values())]
+            say(f"  {'PASS' if not absent else 'FAIL'}  {label}  (canonical: {why}; "
+                f"{len(passages)} passage(s))")
+            for p in absent[:3]:
+                say(f"          GONE -> {p[:80]}")
+            if absent:
+                fails.append(("C3b", f"{label} — a passage that must remain is GONE from the "
+                                     f"corpus ({why})", absent))
+        counts["C3b required passages"] = req
 
         say("\nC4  every module the rulebook names exists in the package")
         named = set()

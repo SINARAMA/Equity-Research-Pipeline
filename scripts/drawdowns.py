@@ -6,18 +6,27 @@ the stock and its matched benchmark (SPY or QQQ), both exported from the worksta
 
     from drawdowns import *
     d, p = load_factset_px('rkt_px.xlsx'); bd, bp = load_factset_px('spy_px.xlsx')
-    eps = episodes(d, p, bd, bp, bench_bar=0.05)   # trailing-2-yr-high episodes with sigma bar, benchmark move, recovery days
+    eps = episodes(d, p, bd, bp, bench_bar=0.05, segment_share_at=seg)   # trailing-2-yr-high episodes
+    #   `seg(date) -> the current dominant segment's revenue share at that date, or None if not known`
     print(episode_table(eps))
     print(return_windows(d, p, bd, bp))    # 1m/3m/6m/1y/2y/3y stock vs benchmark
     print(reaction_cycles(d, p, ['2026-08-07', ...]))   # pre-5 / day / post-5 around prints
 
+research.md:17 admits an episode on THREE limbs, not two: two alternative TRIGGERS and, over both of them,
+a GATE that every surviving episode must also clear.
 Qualification (company leg): depth >= max(20%, 0.75 x trailing-3-yr annualized sigma at the peak), compared
 at a band tolerance (v64 / P8.76), and None where that sigma is unmeasurable (v64 / P8.73) — an unmeasured
-sigma is not a low one.
+sigma is not a low one, and a load that does not REACH three years before the peak measures no 3-yr sigma
+either (v69 / P11.51).
 Market leg: benchmark drawdown inside the window >= 5% (SPY) or 8% (QQQ, where the issuer is IN that index) —
 STATED by the caller as bench_bar, never defaulted (v66 / P9.18), None where the benchmark cannot measure the
 window (v66 / P9.10, P9.11), and an episode dropped on an unmeasured market leg is receipted, never deleted in
-silence. Recovery = days from trough to the
+silence.
+Segment gate (research.md:17(c), SKILL.md:932): the company's current dominant segment was >= 50% of revenue
+at the episode date, measured on the LATEST REPORTED QUARTER as of that date (SKILL.md:472). It is an INPUT —
+STATED by the caller as `segment_share_at` or `segment_dates`, never derived from a price series and never
+assumed (v69 / P11.50) — and the share it was decided on is recorded on every returned row. Recovery = days
+from trough to the
 first close at or above THE EPISODE'S OWN PEAK (i.e. the episode's end), None if not yet recovered.
 v64 / P8.11: this line said "at or above the rolling trailing-2-year high", and the code did that — a
 drawdown that merely stopped falling for two years reached the DECAYED rolling high without regaining
@@ -92,7 +101,28 @@ def load_factset_px(path):
     return [d for d, _ in data], [p for _, p in data]
 
 def _sigma3(dates, px, at):
-    lo = at - dt.timedelta(days=1095); j = bisect.bisect_left(dates, lo); k = bisect.bisect_right(dates, at)
+    """research.md:17(a)'s trailing 3-yr annualized sigma as of `at`, or nan where it cannot be measured.
+
+    v69 / P11.51. `lo` was handed straight to `bisect`, which CLAMPS to the start of the loaded
+    series, and any window carrying more than 60 returns came back as a number — so a sigma
+    measured over a few months was published under episode_table's own column heading
+    "sigma3y@peak / bar", and it set the qualification bar. Measured on identical prices over the
+    overlap with only the amount of PRIOR history differing, both loads passing the P9.13 density
+    receipt: at the peak 2019-11-14 a 5.2-year load gave sigma 28.7% and a bar of 21.5%, so a
+    -25.00% episode QUALIFIED, while a 1.6-year load gave sigma 47.8% and a bar of 35.8% and the
+    same episode was ABSENT from the pool — the pool turning on how much history was loaded rather
+    than on the prices. A second construction moved the bar 20.0% -> 33.1%, flipping every episode
+    with depth in that range. On the mandated ten-year load that is every episode peaking in the
+    first three years — 30% of the window, and 100% of it for any issuer listed under 13 years.
+    This file already said what to do, twice: "A window that does not fit is not a short window; it
+    is an unmeasured one" (P4.21) and "an unmeasured market move is n/m, never a small one" (P9.11).
+    A window that does not FIT is nan now, and P8.73's `bar is None` / "n/a (sigma unmeasurable)"
+    path carries it exactly as it already carried a window with too few returns.
+    """
+    lo = at - dt.timedelta(days=1095)
+    if not dates or dates[0] > lo:
+        return float('nan')                # the load begins INSIDE the 3-yr window: unmeasured, not short
+    j = bisect.bisect_left(dates, lo); k = bisect.bisect_right(dates, at)
     rets = [math.log(px[m] / px[m - 1]) for m in range(max(j + 1, 1), k)]
     return statistics.pstdev(rets) * math.sqrt(252) if len(rets) > 60 else float('nan')
 
@@ -140,6 +170,95 @@ _BAND_TOL = 1e-9
 # run is exactly what P9.10's third limb was built to make impossible. The receipts are KEYED by the
 # series they were computed on now, and an ABSENT one is a coded raise, never an empty list.
 RECEIPTS = {}                # series key -> the blind-exclusion receipt of that episodes() call
+
+# research.md:17(c) / SKILL.md:932's own number. It is the RULE's threshold, not a tunable: 218z
+# does not offer a second one, so it is not a parameter of this function (v69 / P11.50).
+_SEGMENT_BAR = 0.50
+SEGMENT_RECEIPTS = {}        # series key -> the episodes research.md:17(c) EXCLUDED on that call
+
+
+def _segment_gate(segment_share_at, segment_dates, when, required):
+    """(share, verdict) for research.md:17(c) at `when`. verdict None = the share is NOT KNOWN there.
+
+    `when` is the episode's PEAK date. research.md:17(c) asks whether the current dominant segment
+    "was ALREADY >=50% of revenue at the episode date", and the earliest date of the episode is the
+    one that word dates; it is also the date this module already anchors sigma to ("sigma as of the
+    episode's peak"). SKILL.md:472 records that the two WDC legs read this basis two ways, so the
+    date the gate was decided on is RECORDED on the row rather than left to be re-derived, and a
+    caller who dates the episode differently states the admissible dates directly via
+    `segment_dates` instead of supplying a callable.
+    """
+    if segment_dates is not None:
+        return None, when in segment_dates
+    share = segment_share_at(when)
+    if share is None:
+        if not required:
+            return None, None
+        raise DrawdownRaise(
+            f"episodes(): research.md:17(c)'s segment gate cannot be decided for the episode "
+            f"peaking {when} — `segment_share_at({when})` returned None, i.e. the current dominant "
+            f"segment's revenue share at that date is not known. This episode would otherwise be "
+            f"PUBLISHED into the pool rule 210's analogue and rule 40c's trough read, so the gate "
+            f"is not skippable here: supply the share (SKILL.md:472 — the LATEST REPORTED QUARTER "
+            f"as of that date, never the fiscal year), or state the admissible episode dates "
+            f"explicitly with segment_dates=. Where the segment history does not reach that far "
+            f"back, say so in the memo and pass the dates it does reach.",
+            code="drawdowns.segment_share_unknown")
+    if isinstance(share, bool) or not isinstance(share, (int, float)) or share != share \
+            or not (0.0 <= share <= 1.0):
+        raise DrawdownRaise(
+            f"episodes(): `segment_share_at({when})` returned {share!r}, which is not a revenue "
+            f"share in [0, 1]. research.md:17(c) compares it against {_SEGMENT_BAR:.0%}; pass a "
+            f"fraction (0.62), not a percentage (62), and None where the share is not known.",
+            code="drawdowns.segment_share_unusable")
+    return float(share), bool(share >= _SEGMENT_BAR - _BAND_TOL)
+
+
+def _segment_dates_set(segment_dates):
+    """The caller's explicit admissible episode dates, as a set of dt.date. Never guessed at."""
+    out = set()
+    for x in segment_dates:
+        if isinstance(x, str):
+            out.add(dt.date.fromisoformat(x))
+        elif isinstance(x, dt.datetime):
+            out.add(x.date())
+        elif isinstance(x, dt.date):
+            out.add(x)
+        else:
+            raise DrawdownRaise(
+                f"episodes(): segment_dates carries {x!r}, which is not a date — pass "
+                f"'YYYY-MM-DD' strings or datetime.date objects.",
+                code="drawdowns.segment_dates_unusable")
+    if not out:
+        raise DrawdownRaise(
+            "episodes(): segment_dates is EMPTY. An empty admissible-date set silently empties "
+            "the episode pool, and a pool emptied by a lookup that returned nothing is "
+            "indistinguishable from a company whose dominant segment never cleared 50%. State at "
+            "least one admissible date, or say in the memo that research.md:17(c) admits no "
+            "episode for this issuer and stop.",
+            code="drawdowns.segment_dates_empty")
+    return out
+
+
+def segment_exclusions(dates, px):
+    """Episodes research.md:17(c) excluded on the run over THIS (dates, px). Never an empty guess.
+
+    v69 / P11.50. The segment gate was not applied at all and nothing recorded its verdict, so a
+    leg applying (c) by hand and a leg using this engine built different pools from identical
+    prices. An episode the gate removes is removed from rule 210's analogue with it — on the
+    measured reproduction that moved the analogue from -48.45% to -25.00%, i.e. a bear reference of
+    $51.55 against $75.00 on the same two-year high — so what it removed is a receipt, keyed by the
+    series exactly as P10.18 keyed the blind-exclusion receipt, and an ABSENT receipt raises.
+    """
+    k = _series_key(dates, px)
+    if k not in SEGMENT_RECEIPTS:
+        raise DrawdownRaise(
+            f"drawdowns.segment_exclusions(): episodes() has not run on that series in this "
+            f"process (key {k}); the runs on record are {sorted(SEGMENT_RECEIPTS)}. An absent "
+            f"receipt is not an empty one (public_px.px_receipt's standard) — run episodes() on "
+            f"this series, or read the receipt of the run you actually published.",
+            code="drawdowns.no_segment_receipt")
+    return SEGMENT_RECEIPTS[k]
 
 
 def _series_key(dates, px):
@@ -196,12 +315,23 @@ def exclusions(dates=None, px=None):
     return RECEIPTS[k]
 
 
-def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=None, company_leg_only=False):
-    """research.md:17's episode pool: the company trigger OR the market trigger, both MEASURED.
+def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=None, company_leg_only=False,
+             segment_share_at=None, segment_dates=None):
+    """research.md:17's episode pool, all THREE of its limbs: the company trigger OR the market
+    trigger, both MEASURED, and then (c)'s segment gate, which every surviving episode must clear.
 
     `bench_bar` is REQUIRED whenever a benchmark series is passed (v66 / P9.18) and is recorded on
     every returned row. `company_leg_only=True` is the caller STATING that no benchmark is being
     tested, which is the only way the market limb may go unmeasured without a raise.
+
+    The segment gate is REQUIRED, on the same footing (v69 / P11.50). State exactly one of:
+      * `segment_share_at(date) -> float in [0, 1]`, the current dominant segment's share of
+        revenue on the LATEST REPORTED QUARTER as of that date (SKILL.md:472), or None where the
+        share is not known there; or
+      * `segment_dates`, the explicit dates at which research.md:17(c) is satisfied — an episode
+        is admissible when its PEAK date is one of them.
+    Every returned row carries `segment_share`, `segment_leg`, `segment_date` and `segment_basis`;
+    what the gate removed is in `segment_exclusions(dates, px)`.
     """
     # v66 / P9.18. bench_bar defaulted to 0.05 with no knowledge of WHICH benchmark was passed.
     # research.md:17 makes the market bar a function of index membership — QQQ >= 8% only where
@@ -220,7 +350,40 @@ def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=None, compan
             "— this function will not guess it. Pass bench_bar=0.08 or bench_bar=0.05 explicitly and "
             "state which benchmark and why in the memo; the bar applied is recorded on every row.",
             code="drawdowns.bench_bar_unstated")
-    eps = []; cur = None; blind = []
+    # v69 / P11.50. research.md:17 is a THREE-limb rule — "(a) company leg ... (b) market leg ...
+    # (c) Segment gate: the company's current dominant segment was >=50% of revenue at the episode
+    # date" — and SKILL.md:932 makes (c) necessary rather than alternative ("qualifies ONLY IF").
+    # This function took no segment argument, applied no gate, and said three times that the pool
+    # has two triggers. The gate was not merely unapplied but UNEXPRESSIBLE: nothing on a returned
+    # row recorded the share, so a leg applying (c) by hand and a leg using this engine built
+    # different pools from identical prices. Measured on a synthetic 5.2-year series whose pool is
+    # three episodes: excluding the one segment-failing episode moved rule 210's analogue from
+    # -48.45% to -25.00%, which on a trailing two-year high of $100 moves the bear reference from
+    # $51.55 to $75.00 — 45.5% apart, inside the 60%-weight hold leg — and SKILL.md:472 records
+    # that this exact gate has already been read two ways by the two WDC legs. A revenue split is
+    # no more derivable from a price series than index membership is, so this is P9.18's refusal
+    # applied to P9.18's own precedent: the caller STATES it or the pool is not built.
+    if (segment_share_at is None) == (segment_dates is None):
+        _both = segment_share_at is not None
+        _how = ("stated TWICE — segment_share_at and segment_dates were both passed, and they are "
+                "two sources of truth for one gate (rule 220: one field, one provider)"
+                if _both else
+                "not stated — neither segment_share_at nor segment_dates was passed")
+        raise DrawdownRaise(
+            f"episodes(): research.md:17(c)'s segment gate was {_how}. "
+            f"(c) admits a window only where the company's CURRENT dominant segment "
+            f"was already >={_SEGMENT_BAR:.0%} of revenue at the episode date, measured on the "
+            f"LATEST REPORTED QUARTER as of that date (SKILL.md:472, where the two WDC legs read "
+            f"the basis two ways), and a revenue split is not derivable from a price series — this "
+            f"function will not guess it, exactly as it will not guess bench_bar. Pass "
+            f"segment_share_at=<callable date -> share in [0,1] or None>, OR segment_dates=<the "
+            f"episode dates at which (c) is satisfied>, and say which in the memo; the share the "
+            f"gate was decided on is recorded on every row.",
+            code=("drawdowns.segment_input_ambiguous" if _both
+                  else "drawdowns.segment_share_unstated"))
+    if segment_dates is not None:
+        segment_dates = _segment_dates_set(segment_dates)
+    eps = []; cur = None; blind = []; segfail = []
     for i, (d, p) in enumerate(zip(dates, px)):
         j = bisect.bisect_left(dates, d - dt.timedelta(days=730))
         hi = max(px[j:i + 1]); dd = p / hi - 1          # the ROLLING high — episode DETECTION only
@@ -291,7 +454,9 @@ def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=None, compan
         # single returned episode satisfied NEITHER research.md:17 trigger (-31.9% against
         # its own bar 40.2%), and on a 60%-sigma walk 5 of 8 returned episodes carried
         # company_leg=False and market_leg=False — one of which then became rule 210's "worst
-        # episode". The gate is research.md:17's gate now: the two triggers themselves, so
+        # episode". The gate is research.md:17's gate now: its two TRIGGERS themselves (and, since
+        # v69 / P11.50, limb (c)'s segment gate over both of them — this sentence read "the two
+        # triggers themselves" while the rule has three limbs), so
         # `min_depth` is not restated as a second, separate 0.20 — it IS the floor inside `bar`.
         # The one place it still stands alone is P8.73's unmeasurable-sigma branch, where the
         # company trigger max(min_depth, 0.75 sigma) has exactly one KNOWN limb; asserting the
@@ -309,12 +474,40 @@ def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=None, compan
         drop = (not fired) and (e['depth'] > -min_depth + _BAND_TOL if company_leg is None else True)
         if drop:
             if market_leg is None:
+                # v69 / P11.50: a blind row carries the segment verdict WHERE THE CALLER ALREADY
+                # KNOWS IT (required=False — an episode that never reached the pool is not a place
+                # to raise about a share nobody needed), because the refusal below compares blind
+                # depths against the pool and an episode research.md:17(c) would have removed
+                # anyway cannot be the one that makes the analogue turn on an unmeasured limb.
+                bshare, bseg = _segment_gate(segment_share_at, segment_dates, e['peak_date'], False)
                 blind.append(dict(peak_date=e['peak_date'], trough_date=e['trough_date'],
                                   peak=e['peak'], trough=e['trough'], depth=e['depth'],
                                   sigma3=s, bar=bar, company_leg=company_leg, market_leg=None,
+                                  segment_share=bshare, segment_leg=bseg,
                                   why="the market leg was UNMEASURABLE (no benchmark, or a "
                                       "benchmark that does not span this episode), so whether "
                                       "research.md:17's market trigger fired is not known"))
+            continue
+        # v69 / P11.50. research.md:17(c) and SKILL.md:932 are a GATE, not a third alternative:
+        # "qualifies ONLY IF the company's current largest revenue segment was already >=50% of
+        # revenue at that date". So it is applied AFTER the two triggers and over both of them, an
+        # episode that fails it leaves the pool however loudly (a) or (b) fired, and — because
+        # removing an episode from this pool moves rule 210's analogue and rule 40c's trough with
+        # it — what was removed is receipted rather than deleted in silence, which is the standard
+        # P9.10's third limb set for the other exclusion in this loop.
+        share, seg_leg = _segment_gate(segment_share_at, segment_dates, e['peak_date'], True)
+        if seg_leg is not True:
+            _why = (f"the current dominant segment held {share * 100:.1f}% of revenue at "
+                    f"{e['peak_date']}, under the {_SEGMENT_BAR:.0%} bar" if share is not None else
+                    f"{e['peak_date']} is not one of the admissible episode dates the caller "
+                    f"stated")
+            segfail.append(dict(peak_date=e['peak_date'], trough_date=e['trough_date'],
+                                peak=e['peak'], trough=e['trough'], depth=e['depth'],
+                                sigma3=s, bar=bar, company_leg=company_leg, market_leg=market_leg,
+                                segment_share=share, segment_leg=False,
+                                why=(f"research.md:17(c) EXCLUDED this episode: {_why} — a past "
+                                     f"window whose gate does not clear is not comparable with "
+                                     f"today's company and may not be borrowed from (SKILL.md:932)")))
             continue
         # v61 / P4.17. rel_depth was `e['depth'] - (bm if bm == bm else 0.0)`, which SUBSTITUTES
         # a flat benchmark when the benchmark move is unavailable (no bd/bp passed, or no
@@ -329,12 +522,27 @@ def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=None, compan
                  # v66 / P9.18: the bar the market leg was judged at is recorded on the row, so a
                  # reader can tell a 5% verdict from an 8% one. It used to be a default nobody stated.
                  bench_bar=(bench_bar if market_leg is not None else None),
+                 # v69 / P11.50: the segment gate's verdict, the share it was decided on and the
+                 # DATE it was read at are on the row. Nothing recorded any of the three before, so
+                 # the gate was unexpressible: two legs building the pool from identical prices,
+                 # one applying (c) by hand and one calling this engine, could not even compare
+                 # what they had done. `segment_share` is None on the segment_dates route, where
+                 # the caller stated the verdict rather than the share — never 0.0, which would be
+                 # the measured claim "the segment was nothing", the P4.17/P8.73/P9.10 class.
+                 segment_share=share, segment_leg=True, segment_date=e['peak_date'],
+                 segment_basis=('stated share at the episode peak, vs %.0f%%' % (_SEGMENT_BAR * 100)
+                                if share is not None else
+                                'caller-stated admissible episode dates'),
                  recovery_days=(e['end'] - e['trough_date']).days if e['end'] else None)
         out.append(e)
     # v67 / P10.18: `LAST_EXCLUSIONS = blind` — one slot for every subject in the process, so the
     # second call's receipt WAS the first call's receipt. It is filed under this series' own key now
     # and read back with exclusions(dates, px), the way px_receipt(symbol, years, field) is.
     RECEIPTS[_series_key(dates, px)] = blind
+    # v69 / P11.50: what research.md:17(c) removed is filed under the same key, and read back with
+    # segment_exclusions(dates, px). An episode the gate removes is removed from rule 210's
+    # analogue with it — the reproduction moved the analogue 23.45pp — so the removal is a receipt.
+    SEGMENT_RECEIPTS[_series_key(dates, px)] = segfail
     # v66 / P9.10, third limb. An episode dropped on an UNMEASURED market leg is only a bookkeeping
     # note until it is the DEEPEST one: rule 210's analogue is the worst COMPLETED episode's depth
     # and rule 40c's trough reads the same pool, so an undecidable episode at least as deep as the
@@ -345,7 +553,13 @@ def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=None, compan
     # min_depth floor an episode could enter on the market leg alone and can never be the worst, so
     # it is counted into the receipt and does not stop the run.
     worst_out = min((x['depth'] for x in out), default=None)
+    # v69 / P11.50: a blind episode whose segment verdict is KNOWN to be False could never have
+    # entered the pool on any limb, so it cannot be the episode that makes the published analogue
+    # turn on an unmeasured market leg, and refusing on it would be a refusal about nothing. An
+    # UNKNOWN verdict (None) stays material — unknown is not excluded, which is this module's
+    # standing rule for every other limb.
     material = [b for b in blind if b['depth'] <= -min_depth + _BAND_TOL
+                and b['segment_leg'] is not False
                 and (worst_out is None or b['depth'] <= worst_out)]
     if material and not company_leg_only:
         d0 = min(material, key=lambda b: b['depth'])
@@ -354,8 +568,9 @@ def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=None, compan
             f"excluded on an UNMEASURABLE market leg, the deepest {d0['depth']:.2%} "
             f"({d0['peak_date']} {d0['peak']:.2f} -> {d0['trough_date']} {d0['trough']:.2f}), "
             f"against a returned pool whose worst episode is "
-            f"{'EMPTY' if worst_out is None else f'{worst_out:.2%}'}. research.md:17's pool has TWO "
-            f"triggers and one of them was not measured here, so the pool cannot be published as "
+            f"{'EMPTY' if worst_out is None else f'{worst_out:.2%}'}. research.md:17's pool has "
+            f"THREE limbs — two alternative TRIGGERS and (c)'s segment GATE over both — and one "
+            f"of the two was not measured here, so the pool cannot be published as "
             f"that pool: rule 210's analogue and rule 40c's trough both read it. Either pass a "
             f"benchmark that SPANS these dates with the bench_bar research.md:17 sets for it, or "
             f"pass company_leg_only=True and say in the memo that the episode pool was built on the "
@@ -367,8 +582,20 @@ def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=None, compan
     return out
 
 def episode_table(eps):
-    lines = ["| Peak → trough | Depth | Benchmark same window (max dd) | Relative depth | σ3y@peak / bar | Leg | Recovery days |", "|---|---:|---:|---:|---|---|---:|"]
+    lines = ["| Peak → trough | Depth | Benchmark same window (max dd) | Relative depth | σ3y@peak / bar | Leg | Segment @ peak (17c) | Recovery days |", "|---|---:|---:|---:|---|---|---|---:|"]
     for e in eps:
+        # v69 / P11.50: research.md:17(c)'s verdict is PRINTED, because the pool a reader is looking
+        # at is the pool the gate left and nothing on the page used to say the gate had run at all.
+        # A row built before the gate existed is REFUSED rather than printed with a blank cell — a
+        # blank in this table means "did not fire", which is exactly what an ungated row is not.
+        if 'segment_leg' not in e:
+            raise DrawdownRaise(
+                f"episode_table(): the episode peaking {e.get('peak_date')} carries no segment "
+                f"verdict, so it was not built by this module's episodes() and research.md:17(c) "
+                f"was never applied to it. Rebuild the pool with episodes(..., segment_share_at=) "
+                f"or episodes(..., segment_dates=); a blank cell in this table means a limb did "
+                f"not fire, and an ungated row is not that.",
+                code="drawdowns.segment_verdict_absent")
         # v61 / P4.17: an unmeasurable relative depth is NAMED here. It used to print the
         # absolute depth in this column, which a reader cannot tell from a flat benchmark.
         rel = f"{e['rel_depth']*100:.0f}%" if e['rel_depth'] is not None else 'n/a (no benchmark)'
@@ -389,7 +616,10 @@ def episode_table(eps):
         mkt = ('+market' if e['market_leg'] is True
                else ('+market n/m (no benchmark covering this episode)'
                      if e['market_leg'] is None else ''))
-        lines.append(f"| {e['peak_date']} {e['peak']:.2f} → {e['trough_date']} {e['trough']:.2f} | {e['depth']*100:.0f}% | {bmv} | {rel} | {sig} | {leg}{mkt} | {e['recovery_days'] if e['recovery_days'] is not None else 'not recovered'} |")
+        seg = (f"{e['segment_share']*100:.0f}% ≥ {_SEGMENT_BAR*100:.0f}% @ {e['segment_date']}"
+               if e['segment_share'] is not None
+               else f"admissible date (caller-stated) @ {e['segment_date']}")
+        lines.append(f"| {e['peak_date']} {e['peak']:.2f} → {e['trough_date']} {e['trough']:.2f} | {e['depth']*100:.0f}% | {bmv} | {rel} | {sig} | {leg}{mkt} | {seg} | {e['recovery_days'] if e['recovery_days'] is not None else 'not recovered'} |")
     return '\n'.join(lines)
 
 def return_windows(dates, px, bd=None, bp=None):
@@ -503,14 +733,26 @@ if __name__ == '__main__':
     # episodes() refuses a benchmark without one; with no benchmark file the run is declared
     # company-leg-only rather than letting the market limb go unmeasured in silence.
     _bar = next((float(a.split('=', 1)[1]) for a in sys.argv[1:] if a.startswith('--bench-bar=')), None)
+    # v69 / P11.50: research.md:17(c) is an INPUT this export cannot be asked for, so the CLI takes
+    # it the way it takes --listed and --bench-bar: as a stated fact. --segment-ge50-from=DATE is
+    # the caller saying "the current dominant segment has been >=50% of revenue since DATE", which
+    # names the admissible episode dates EXACTLY — it does not invent a share for any of them, and
+    # a run with no such flag hits the coded refusal rather than building a two-limb pool and
+    # printing it as research.md:17's.
+    _seg_from = next((a.split('=', 1)[1] for a in sys.argv[1:] if a.startswith('--segment-ge50-from=')), None)
     _files = [a for a in sys.argv[1:] if not a.startswith('--')]
     d, p = load_factset_px(_files[0]); bd, bp = load_factset_px(_files[1]) if len(_files) > 1 else (None, None)
     _a = ath(d, p, listed=_listed)
     print('rows', len(d), d[0], d[-1], _a['label'], _a['date'], f"{_a['high']:.2f}", f"{_a['drawdown']*100:.1f}%")
     if bd is None:
         print('NO BENCHMARK FILE: the market leg is UNMEASURED and this pool is company-leg-only '
-              '(research.md:17 has two triggers). Pass a benchmark export and --bench-bar=0.05|0.08.')
-    print(episode_table(episodes(d, p, bd, bp, bench_bar=_bar, company_leg_only=bd is None)))
+              '(research.md:17 admits an episode on THREE limbs: the company trigger, the market '
+              'trigger, and (c) the segment gate over both). Pass a benchmark export and '
+              '--bench-bar=0.05|0.08.')
+    _seg_dates = ([x for x in d if x >= dt.date.fromisoformat(_seg_from)]
+                  if _seg_from is not None else None)
+    print(episode_table(episodes(d, p, bd, bp, bench_bar=_bar, company_leg_only=bd is None,
+                                 segment_dates=_seg_dates)))
     print(return_windows(d, p, bd, bp))
 
 

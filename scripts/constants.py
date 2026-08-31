@@ -30,7 +30,11 @@ the digits. This is SKILL.md's "each rule lives in exactly one place" applied ac
 prose/code boundary, where it was never enforced.
 """
 
-# ---- Score weights (SKILL.md, "The Four-Factor..." block; scoring.md header) ----
+# ---- Score weights (SKILL.md, "The Two-Factor..." block; scoring.md header) ----
+# v69/P11.38: this comment cited the heading as "The Four-Factor..." — the name it carried
+# before v33 dissolved M and S. The heading is now "The Two-Factor Investment Opportunity
+# Score", so the citation named a block that no longer existed. The weights below did not
+# move and never have; only the pointer to the rule they come from was stale.
 W_E = 0.70                  # Factor E
 W_Q = 0.30                  # Factor Q
                             # v33: M and S dissolved (rules 205-206)

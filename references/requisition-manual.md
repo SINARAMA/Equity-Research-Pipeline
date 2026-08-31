@@ -2,7 +2,7 @@
 
 **New in v25.** This file exists for one reader: the person at the terminal. `data-sources.md` §3 remains the **authority for every setting** — this file never restates a value, it points at the row and adds what §3 does not carry: where the report lives, what to click, and what to hand over for a scope smaller than a full run.
 
-**Print it scoped.** A full run prints the Required set; an F1-only run prints the CORE block and nothing else. Printing fourteen rows when five are wanted is the failure this route exists to avoid.
+**Print it scoped.** A full run prints the Required set; an F1-only run prints the CORE block and nothing else. Printing the full Required set when only the CORE block is wanted is the failure this route exists to avoid. *(P11.22, v69 — this sentence read "fourteen rows when **five** are wanted"; the F1-only set is **seven** rows, because row 12 is CORE in every scope and `f1_engine.adequacy()` raises without the drawdown analogue it supplies. The counts are not restated here at all now: `data-sources.md` §3's CORE tags are the authority, per this file's own opening line, **superseded**.)*
 
 ---
 

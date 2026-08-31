@@ -265,11 +265,30 @@ ok("makedirs" not in _cline,
    _cline)
 
 
+# v69 / P11.50: episodes() now REQUIRES research.md:17(c)'s segment input, so every fixture in this
+# file that predates the gate GAINS that input. None of them gains an expectation: each is about a
+# different limb of the rule, and `_seg_all` is the caller STATING what those fixtures always
+# silently assumed — this synthetic issuer's current dominant segment was 100% of revenue at every
+# date, so limb (c) admits every episode and the limb under test is the only one deciding. The
+# fixtures that are ABOUT the gate state something else, and they are further down under P11.50.
+def _seg_all(_d):
+    """research.md:17(c), STATED for a fixture whose subject is another limb: 100% throughout."""
+    return 1.0
+
+
 # ================================================================ P4.17 · rel_depth
 print("\n-- P4.17 · an unmeasurable relative depth is None, and the table says so")
 def _series():
+    # v69 / P11.51: this series began 300 days before its only peak and the bar that admitted its
+    # -45% episode was a "3-yr" sigma measured over ten months. It now opens with 1150 days of a
+    # strictly rising quiet ramp — the fixture GAINS the three years of prior history the label
+    # always claimed, opens no episode of its own (a rising series is never underwater), and every
+    # assertion below is unchanged.
     d, p = [], []
-    day = dt.date(2024, 1, 1)
+    day = dt.date(2020, 11, 8)
+    for i in range(1150):                      # 90 -> 100, quiet and strictly rising: no episode
+        d.append(day + dt.timedelta(days=i)); p.append(90.0 + 10.0 * i / 1150)
+    day = d[-1] + dt.timedelta(days=1)
     for i in range(300):                       # 100 -> 200, a clean rise
         d.append(day + dt.timedelta(days=i)); p.append(100.0 + i / 3.0)
     for i in range(100):                       # 200 -> 110, a -45% drawdown
@@ -278,7 +297,7 @@ def _series():
         d.append(d[-1] + dt.timedelta(days=1)); p.append(110.0 + i)
     return d, p
 SD, SP = _series()
-eps, err = call(lambda: DD.episodes(SD, SP))                    # NO benchmark passed
+eps, err = call(lambda: DD.episodes(SD, SP, segment_share_at=_seg_all))                    # NO benchmark passed
 ok(err is None and eps and all(e["rel_depth"] is None for e in eps),
    "P4.17 rel_depth is None with no benchmark — it reported the ABSOLUTE depth as the relative one",
    f"{err!r} {[(round(e['depth'], 3), e['rel_depth']) for e in (eps or [])]}")
@@ -432,7 +451,7 @@ def _grind():
     p[d.index(k)] = 68.47; p[d.index(t)] = 18.99
     return d, p
 GD, GP = _grind()
-geps, err = call(lambda: DD.episodes(GD, GP))
+geps, err = call(lambda: DD.episodes(GD, GP, segment_share_at=_seg_all))
 _g = (geps or [None])[0]
 ok(err is None and _g is not None and abs(_g["depth"] - (_g["trough"] / _g["peak"] - 1)) < 1e-12,
    "P8.10 depth is arithmetic on the row's own two prices — it was minimised against the ROLLING "
@@ -461,7 +480,7 @@ def _flat_after_crash():
     p[499] = 100.0
     return d, p
 FD, FP = _flat_after_crash()
-feps, err = call(lambda: DD.episodes(FD, FP))
+feps, err = call(lambda: DD.episodes(FD, FP, segment_share_at=_seg_all))
 _f = (feps or [None])[0]
 ok(err is None and _f is not None and _f["end"] is None and _f["recovery_days"] is None,
    "P8.11 a stock 40% below its peak and flat forever is OPEN — it was closed the day its peak "
@@ -477,7 +496,7 @@ def _recovers():
           (60.0 + 45.0 * (i - 399) / 200 if i < 600 else 105.0)) for i in range(len(d))]
     return d, p
 RD, RP = _recovers()
-reps, err = call(lambda: DD.episodes(RD, RP))
+reps, err = call(lambda: DD.episodes(RD, RP, segment_share_at=_seg_all))
 _r2 = (reps or [None])[0]
 ok(err is None and _r2 is not None and _r2["end"] is not None
    and RP[RD.index(_r2["end"])] >= _r2["peak"] and _r2["recovery_days"] == 250,
@@ -489,9 +508,21 @@ ok(err is None and _r2 is not None and _r2["end"] is not None
 print("\n-- P8.12 · qualification is research.md:17's two triggers, not a bare 0.20")
 def _highvol():
     """~53% trailing sigma at the first peak: a -31.9% leg is BELOW its own bar (39.8%) and must
-    not qualify; a later -45.0% leg is above its bar (32.0%) and must."""
-    p = [100.0 * (1.034 if i % 2 == 0 else 1.0) for i in range(780)]
-    if p[-1] < p[-2]: p.append(p[-2])
+    not qualify; a later -45.0% leg is above its bar (32.0%) and must.
+
+    v69 / P11.51: this ran 780 alternating bars before the first peak — 1092 calendar days, three
+    days short of the 1095 research.md:17(a) names — so the sigma that sets the 39.8% bar was
+    measured over a window that does not reach three years. It is 800 bars now: the fixture GAINS
+    the history the 3-yr label always required, and no assertion below moved.
+    v69: the alternating tops were EXACTLY equal, and `peak_date=dates[px.index(hi, j, i+1)]` takes
+    the FIRST bar in the rolling window attaining the high, so the -31.9% episode's peak_date
+    resolved to a tied bar 14 months before the episode began and its sigma was read as of that
+    date. `_DRIFT` breaks the tie so each top is strictly higher than the last and the peak IS the
+    episode's own peak, which is what this fixture was always asserting about. (The engine's
+    tie-resolution is a separate finding, registered rather than fixed here.)"""
+    _DRIFT = 1e-4
+    p = [100.0 * (1 + _DRIFT * i) * (1.034 if i % 2 == 0 else 1.0) for i in range(800)]
+    if p[-1] < p[-2]: p.append(p[-2] * (1 + _DRIFT))
     k1 = p[-1]
     p += [k1 * (1 - 0.319 * (i + 1) / 120) for i in range(120)]
     lo = p[-1]
@@ -501,7 +532,7 @@ def _highvol():
     p += [p[-1]] * 120
     return _weekdays(dt.date(2018, 1, 1), len(p)), p
 VD, VP = _highvol()
-veps, err = call(lambda: DD.episodes(VD, VP))
+veps, err = call(lambda: DD.episodes(VD, VP, segment_share_at=_seg_all))
 # v66 / P9.10: this asserted `all(e["company_leg"] or e["market_leg"])` on episodes() called with NO
 # benchmark, and on a pool built with no benchmark the market leg is UNMEASURED — so the assertion
 # was satisfied by an unmeasured leg reading falsy, which is the defect P9.10 names, standing inside
@@ -649,7 +680,7 @@ print("\n-- P8.11 · an episode closes when it regains ITS OWN peak, never the d
 # onto the rising price, so `dd >= 0` fired while the stock was still ~37% below its peak.
 GD, GP = _px_series([(0, 60.0), (560, 105.00), (100, 52.50), (900, 73.50)],
                     start=dt.date(2016, 1, 4))
-geps, err = call(lambda: DD.episodes(GD, GP))
+geps, err = call(lambda: DD.episodes(GD, GP, segment_share_at=_seg_all))
 _deep = [e for e in (geps or []) if e["depth"] < -0.45]
 ok(err is None and len(_deep) == 1 and _deep[0]["end"] is None and _deep[0]["recovery_days"] is None,
    "P8.11  a -50% drawdown that never regains its peak is NOT completed — it closed on the rolling "
@@ -673,7 +704,7 @@ print("\n-- P8.10 · depth is measured from the episode's OWN peak, so the row r
 # where the frozen peak and the rolling denominator part company.
 LD, LP = _px_series([(0, 30.0), (400, 100.00), (784, 40.00), (60, 44.0)],
                     start=dt.date(2016, 6, 1))
-leps, err = call(lambda: DD.episodes(LD, LP))
+leps, err = call(lambda: DD.episodes(LD, LP, segment_share_at=_seg_all))
 _worst = max(leps or [], key=lambda e: -e["depth"], default=None)
 ok(err is None and _worst is not None and abs(_worst["depth"] - (_worst["trough"] / _worst["peak"] - 1)) < 1e-9,
    "P8.10  depth == trough/peak - 1 exactly — depth was min(p / rolling_2y_high - 1) against a peak "
@@ -689,7 +720,7 @@ ok(err is None and leps is not None
 print("\n-- P8.73 · an unmeasurable sigma is None, never the 20% floor wearing a measurement")
 # The peak sits 30 bars into the series, so _sigma3 has <= 60 returns and returns nan.
 ND, NP = _px_series([(0, 100.0), (30, 130.0), (40, 84.5), (30, 88.0)], start=dt.date(2020, 1, 6))
-neps, err = call(lambda: DD.episodes(ND, NP))
+neps, err = call(lambda: DD.episodes(ND, NP, segment_share_at=_seg_all))
 ok(err is None and len(neps or []) == 1 and neps[0]["sigma3"] != neps[0]["sigma3"]
    and neps[0]["bar"] is None and neps[0]["company_leg"] is None,
    "P8.73  bar and company_leg are None when sigma3 is nan — `max(0.20, 0.75*s) if s == s else 0.20` "
@@ -699,7 +730,7 @@ ntbl, err = call(lambda: DD.episode_table(neps))
 ok(err is None and "unmeasurable" in (ntbl or ""),
    "P8.73  and episode_table NAMES it in the bar and leg columns, exactly as P4.17 made rel_depth do",
    f"{err!r} {(ntbl or '')[-220:]}")
-meps, err = call(lambda: DD.episodes(SD, SP))          # the P4.17 series: sigma IS measurable
+meps, err = call(lambda: DD.episodes(SD, SP, segment_share_at=_seg_all))          # the P4.17 series: sigma IS measurable
 ok(err is None and meps and all(isinstance(e["company_leg"], bool) and e["bar"] is not None
                                 for e in meps),
    "P8.73  a MEASURED sigma still yields a bool leg and a numeric bar — the contract changed only "
@@ -708,11 +739,14 @@ ok(err is None and meps and all(isinstance(e["company_leg"], bool) and e["bar"] 
 
 # ---------------------------------------------------------------- P8.76 · the band boundary
 print("\n-- P8.76 · a drawdown of exactly 20.00% is IN, and binary floating point does not decide")
-BD_ = [dt.date(2022, 1, 3) + dt.timedelta(days=i) for i in range(400)]
+BD_ = [dt.date(2022, 1, 3) + dt.timedelta(days=i) for i in range(1300)]
 # The peak is the LAST bar before the drop, so sigma3 at that peak is measurable and the bar is
 # the 20% floor — this limb is about the boundary, not about P8.73's unmeasurable case.
-BP_ = [90.0] * 250 + [95.0] * 49 + [100.0] + [80.0] * 100   # 80.0/100.0-1 == -0.19999999999999996
-beps, err = call(lambda: DD.episodes(BD_, BP_))
+# v69 / P11.51: "measurable" used to mean 250 flat bars, i.e. a 3-yr sigma read off ten months.
+# The flat run is 1150 bars now so the window FITS; the flat prefix opens no episode and the two
+# price paths below, the boundary they test and the 20% floor they land on are all unchanged.
+BP_ = [90.0] * 1150 + [95.0] * 49 + [100.0] + [80.0] * 100  # 80.0/100.0-1 == -0.19999999999999996
+beps, err = call(lambda: DD.episodes(BD_, BP_, segment_share_at=_seg_all))
 ok(err is None and len(beps or []) == 1 and abs(beps[0]["depth"] + 0.20) < 1e-9,
    "P8.76  the episode the rule admits AT the 20% boundary is returned — `depth > -min_depth` was "
    "True on -0.19999999999999996 and the pool came back []",
@@ -720,8 +754,8 @@ ok(err is None and len(beps or []) == 1 and abs(beps[0]["depth"] + 0.20) < 1e-9,
 ok(err is None and len(beps or []) == 1 and beps[0]["company_leg"] is True,
    "P8.76  and it QUALIFIES on the company leg at the same boundary, consistently with the filter",
    f"{err!r} {[(e['bar'], e['company_leg']) for e in (beps or [])]}")
-SP_ = [90.0] * 250 + [95.0] * 49 + [100.0] + [80.5] * 100   # -19.5%: still OUT
-sh, err = call(lambda: DD.episodes(BD_, SP_))
+SP_ = [90.0] * 1150 + [95.0] * 49 + [100.0] + [80.5] * 100  # -19.5%: still OUT
+sh, err = call(lambda: DD.episodes(BD_, SP_, segment_share_at=_seg_all))
 ok(err is None and sh == [],
    "P8.76  a -19.5% drawdown is still excluded — the fix is a 1e-9 band, not a widened rule",
    f"{err!r} {sh!r}")
@@ -986,9 +1020,16 @@ importlib.reload(M)
 print("\n-- P9.10 · an unmeasurable benchmark is None, and an episode is never deleted on it")
 def _vol45():
     """~45% trailing sigma (bar 33.8%) with ONE -30% drawdown: the register's measured shape — the
-    episode fails its own company bar and lives or dies on the market leg."""
-    p = [100.0 * (1.02876 if i % 2 == 0 else 1.0) for i in range(800)]
-    if p[-1] < p[-2]: p.append(p[-2])
+    episode fails its own company bar and lives or dies on the market leg.
+
+    v69: the alternating tops were EXACTLY equal here too, so the -30% episode's peak_date resolved
+    to a tied bar two years earlier (2019-01-30 for an episode that starts 2021-01-27) and the bar
+    this fixture is named for was read as of the wrong date. `_DRIFT` makes each top strictly
+    higher, so the episode's peak is its own peak and sigma 45.1% / bar 33.8% is measured where the
+    docstring says it is. No assertion below moved."""
+    _DRIFT = 1e-4
+    p = [100.0 * (1 + _DRIFT * i) * (1.02876 if i % 2 == 0 else 1.0) for i in range(800)]
+    if p[-1] < p[-2]: p.append(p[-2] * (1 + _DRIFT))
     k = p[-1]
     p += [k * (1 - 0.30 * (i + 1) / 100) for i in range(100)]
     p += [p[-1]] * 60
@@ -1003,12 +1044,12 @@ def _bench_for(d, drop_from, drop_over=100, drop=0.08):
         else: bp.append(100.0 * (1 - drop))
     return list(d), bp
 BWD, BWP = _bench_for(WD, _deep_i)
-wb, err = call(lambda: DD.episodes(WD, WP, BWD, BWP, bench_bar=0.05))
+wb, err = call(lambda: DD.episodes(WD, WP, BWD, BWP, bench_bar=0.05, segment_share_at=_seg_all))
 _w30 = [e for e in (wb or []) if e["depth"] < -0.25]
 ok(err is None and len(_w30) == 1 and _w30[0]["market_leg"] is True,
    "P9.10  (control) WITH a benchmark the -30% episode is in the pool on the market leg — this is "
    "the episode the no-benchmark call used to delete", f"{err!r} {[(round(e['depth'],4), e['company_leg'], e['market_leg']) for e in (wb or [])]}")
-_wn = call(lambda: DD.episodes(WD, WP))
+_wn = call(lambda: DD.episodes(WD, WP, segment_share_at=_seg_all))
 ok(isinstance(_wn[1], RuntimeError)
    and getattr(_wn[1], "code", None) == "drawdowns.market_leg_unmeasurable",
    "P9.10  an UNMEASURABLE benchmark leg is None, never False — with no benchmark the same "
@@ -1016,7 +1057,7 @@ ok(isinstance(_wn[1], RuntimeError)
    "in the return said an episode had gone on an unmeasured limb. Rule 210's analogue is the worst "
    "COMPLETED episode's depth and rule 40c's trough reads the same pool, so it REFUSES instead",
    f"{_wn[0]!r} {type(_wn[1]).__name__ if _wn[1] else None}: {str(_wn[1])[:160]}")
-_wc, err = call(lambda: DD.episodes(WD, WP, company_leg_only=True))
+_wc, err = call(lambda: DD.episodes(WD, WP, company_leg_only=True, segment_share_at=_seg_all))
 # v67 / P10.18: this read `DD.exclusions()` — the bare, unkeyed read. By this point in the suite a
 # dozen other subjects have run episodes(), and the receipt of the last of them is exactly what the
 # unkeyed read used to hand back; the series is named now, which is what makes this assertion about
@@ -1027,7 +1068,7 @@ ok(err is None and err2 is None and _wx is not None
    "P9.10  and the caller who STATES the pool is company-leg-only gets it, with the undecided "
    "episodes in a receipt rather than deleted in silence",
    f"{err!r} {err2!r} {None if _wx is None else [(round(b['depth'],4), b['market_leg']) for b in _wx][:4]}")
-veps2, err = call(lambda: DD.episodes(VD, VP))          # the P8.12 series, no benchmark
+veps2, err = call(lambda: DD.episodes(VD, VP, segment_share_at=_seg_all))          # the P8.12 series, no benchmark
 ok(err is None and veps2 and all(e["market_leg"] is None for e in veps2),
    "P9.10  every returned episode carries market_leg=None where no benchmark measured it — it "
    "read False, one line below P8.73's fix for sigma and one line above P4.17's for rel_depth",
@@ -1046,13 +1087,13 @@ FULLD, FULLP = list(ED), [100.0 if i <= _pk else (100.0 * (1 - 0.12 * min((i - _
                           for i in range(len(ED))]
 _start_in = _pk + 57                                   # the export starts 3 bars before the trough
 PARTD, PARTP = FULLD[_start_in:], FULLP[_start_in:]
-efull, err = call(lambda: DD.episodes(ED, EP, FULLD, FULLP, bench_bar=0.05))
+efull, err = call(lambda: DD.episodes(ED, EP, FULLD, FULLP, bench_bar=0.05, segment_share_at=_seg_all))
 _ef = (efull or [None])[0]
 ok(err is None and _ef is not None and _ef["market_leg"] is True
    and abs(_ef["bench_mdd"] + 0.12) < 5e-3 and _ef["rel_depth"] is not None,
    "P9.11  (control) a benchmark that SPANS the episode measures it: bmdd -12%, market leg fires, "
    "relative depth is a number", f"{err!r} {_ef and (round(_ef['bench_mdd'], 4), _ef['market_leg'], _ef['rel_depth'])}")
-epart, err = call(lambda: DD.episodes(ED, EP, PARTD, PARTP, bench_bar=0.05))
+epart, err = call(lambda: DD.episodes(ED, EP, PARTD, PARTP, bench_bar=0.05, segment_share_at=_seg_all))
 _ep = (epart or [None])[0]
 ok(err is None and _ep is not None and _ep["bench_mdd"] != _ep["bench_mdd"]
    and _ep["market_leg"] is None and _ep["rel_depth"] is None,
@@ -1073,15 +1114,15 @@ QD, QP = _px_series([(0, 90.0), (200, 100.0), (40, 87.6), (150, 101.0)], start=d
 _qpk = QP.index(100.0)
 QBD, QBP = list(QD), [100.0 if i <= _qpk else (100.0 * (1 - 0.065 * min((i - _qpk) / 40.0, 1.0)))
                       for i in range(len(QD))]
-_qn = call(lambda: DD.episodes(QD, QP, QBD, QBP))
+_qn = call(lambda: DD.episodes(QD, QP, QBD, QBP, segment_share_at=_seg_all))
 ok(isinstance(_qn[1], RuntimeError) and getattr(_qn[1], "code", None) == "drawdowns.bench_bar_unstated",
    "P9.18  bench_bar is STATED by the caller or refused — it defaulted to 0.05 with no knowledge "
    "of WHICH benchmark was passed, while research.md:17 sets 8% for QQQ where the issuer is IN "
    "that index and 5% for SPY, and this CLI passed a QQQ file at the 5% default while "
    "public_px.py:11 documents 0.08: two callers in the corpus, two different bars",
    f"{_qn[0]!r} {type(_qn[1]).__name__ if _qn[1] else None}: {str(_qn[1])[:160]}")
-q5, err = call(lambda: DD.episodes(QD, QP, QBD, QBP, bench_bar=0.05))
-q8, err8 = call(lambda: DD.episodes(QD, QP, QBD, QBP, bench_bar=0.08))
+q5, err = call(lambda: DD.episodes(QD, QP, QBD, QBP, bench_bar=0.05, segment_share_at=_seg_all))
+q8, err8 = call(lambda: DD.episodes(QD, QP, QBD, QBP, bench_bar=0.08, segment_share_at=_seg_all))
 ok(err is None and err8 is None and len(q5 or []) == 1 and q5[0]["market_leg"] is True
    and q8 == [] and q5[0].get("bench_bar") == 0.05,
    "P9.18  and the bar decides whether the episode EXISTS: a -6.5% benchmark drawdown against a "
@@ -1725,13 +1766,13 @@ def _sawtooth(n_dips, deepest, start):
 
 AD, AP = _sawtooth(18, 0.1284, dt.date(2019, 1, 2))
 CD, CP = _sawtooth(30, 0.0900, dt.date(2019, 2, 4))
-_ea, erra = call(lambda: DD.episodes(AD, AP))
+_ea, erra = call(lambda: DD.episodes(AD, AP, segment_share_at=_seg_all))
 _xa, errxa = call(lambda: DD.exclusions(AD, AP))
 ok(erra is None and errxa is None and len(_xa or []) == 18
    and abs(min(b["depth"] for b in _xa) + 0.1284) < 1e-9,
    "P10.18 subject A's blind-exclusion receipt is 18 episodes, deepest -0.1284",
    f"{erra!r} {errxa!r} {None if _xa is None else (len(_xa), round(min(b['depth'] for b in _xa), 4))}")
-_ec, errc = call(lambda: DD.episodes(CD, CP))
+_ec, errc = call(lambda: DD.episodes(CD, CP, segment_share_at=_seg_all))
 _xc, errxc = call(lambda: DD.exclusions(CD, CP))
 _xa2, errxa2 = call(lambda: DD.exclusions(AD, AP))
 ok(errc is None and errxc is None and errxa2 is None and len(_xc or []) == 30 and len(_xa2 or []) == 18,
@@ -1741,7 +1782,7 @@ ok(errc is None and errxc is None and errxa2 is None and len(_xc or []) == 30 an
    "more stocks', so two subjects in one process is a designed-for case",
    f"{errc!r} {errxc!r} {errxa2!r} C={len(_xc or [])} A={len(_xa2 or [])}")
 CBD, CBP = list(CD), [100.0 - 0.02 * i for i in range(len(CD))]      # a benchmark that SPANS C
-_ecb, errcb = call(lambda: DD.episodes(CD, CP, CBD, CBP, bench_bar=0.05))
+_ecb, errcb = call(lambda: DD.episodes(CD, CP, CBD, CBP, bench_bar=0.05, segment_share_at=_seg_all))
 _xcb, errxcb = call(lambda: DD.exclusions(CD, CP))
 _xa3, errxa3 = call(lambda: DD.exclusions(AD, AP))
 ok(errcb is None and errxcb is None and errxa3 is None and _xcb == [] and len(_xa3 or []) == 18,

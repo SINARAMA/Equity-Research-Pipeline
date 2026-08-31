@@ -1311,37 +1311,38 @@ if os.path.exists(_V66):
         # reaches the caller, so filtering on the row id would silently match nothing and
         # this assertion would pass by examining an empty set. That is the C0 failure mode
         # one level down, inside a test written to catch it.
-        # v69 EXTENDS THE SPLIT RATHER THAN MOVING THE LINE. Nine entries were written this pass
-        # — eight for the delivery-instrument strikes P11.9-P11.17 and one for P11.25's
-        # capital-structure reroute — and every one of them fires on v66, which is the release
-        # that shipped those phrasings as live instruction. That is the (ii) claim again, and it
-        # is the only evidence there is that a new entry catches anything: an entry verified
-        # only against the corpus it was written for is an entry nobody has tested.
-        _V67_ENTRIES = ("a second provider for a pinned field",
-                        "web search is a rung on the market-data hierarchy",
-                        "the memo checklist certifies a degraded source",
-                        "too few guides discards the guided anchor")
-        _V69_ENTRIES = ("the leading-indicator cap named as a live memo line",
-                        "the hypothesis register's stale wording stamp",
-                        "the run-log budget and route lines from a retired shape",
-                        "the route line that offers a scope with no value",
-                        "the memo's judgment row naming dissolved factors",
-                        "the carry-forward row's dissolved-factor enumeration",
-                        "the peer-attribution test banded two ways",
-                        "the no-word-count instruction stated as a fact about the run",
-                        "a pinned field rerouted to a second terminal on failure")
+        # v69 · THE SPLIT IS DERIVED FROM THE TABLE, NOT ENUMERATED BESIDE IT. `_V67_ENTRIES`
+        # was a four-name hand allowlist, and the nine entries written in the v69 pass broke it
+        # the moment they landed — a hand list going stale one release later, which is the
+        # defect this whole pass keeps finding (P11.48 is the same argument one check over).
+        # An entry's VINTAGE is in its canonical-rule field, which is where this module already
+        # writes it: "220 (v45) / P9.52 (v67)" is a v67 entry. An entry written AFTER the
+        # package under test was built may legitimately fire on it; one that predates the
+        # package may not. The threshold is read from the package FILENAME, the same string C7
+        # parses, so the next release's entries cannot re-break this.
+        _PKGV = int(re.search(r"-v(\d+)", os.path.basename(_V66)).group(1))
+
+        def _vintage(rule):
+            """The latest release named in an entry's canonical-rule field, or 0 for one that
+            names none. `\\(v(\\d+)` and not a bare `v\\d+`: `consistency v44` is a module
+            description, `(v44)` is a vintage."""
+            return max([int(x) for x in re.findall(r"\(v(\d+)", str(rule))] or [0])
+
+        _AFTER = {lab for lab, rule, _ph in C.CONTRADICTIONS if _vintage(rule) > _PKGV}
         _fclean = C.check(package=_V66, tree=None, verbose=False)
         _c1c3 = [(lab, _t, _d) for lab, _t, _d in _fclean if lab in ("C1", "C3")]
-        _old = [(lab, _t) for lab, _t, _d in _c1c3
-                if not any(e in str(_t) for e in _V67_ENTRIES + _V69_ENTRIES)]
-        _new = [(lab, _t) for lab, _t, _d in _c1c3
-                if any(e in str(_t) for e in _V67_ENTRIES)]
+        _old = [(lab, _t) for lab, _t, _d in _c1c3 if str(_t) not in _AFTER]
+        _new = [(lab, _t) for lab, _t, _d in _c1c3 if str(_t) in _AFTER]
         _v69 = [(lab, _t) for lab, _t, _d in _c1c3
-                if any(e in str(_t) for e in _V69_ENTRIES)]
+                if str(_t) in _AFTER and _vintage(
+                    next(r for l, r, _p in C.CONTRADICTIONS if l == str(_t))) >= 69]
         ok(not _old,
-           "P9.40 and NO PRE-v67 C1/C3 entry fires on the shipped v66 corpus under the narrowed "
-           "excuse — measured, not argued: research.md:31, valuation.md:260, data-sources.md:466 "
-           "and both R² hits at SKILL.md:430 all keep their markers within 200 characters",
+           f"P9.40 and NO C1/C3 entry PREDATING v{_PKGV} fires on the shipped v{_PKGV} corpus "
+           f"under the narrowed excuse — measured, not argued: research.md:31, "
+           f"valuation.md:260, data-sources.md:466 and both R² hits at SKILL.md:430 all keep "
+           f"their markers within 200 characters. The split is derived from each entry's own "
+           f"vintage now, because the hand allowlist that used to express it went stale one "
+           f"release later",
            str(_old)[:300])
         ok(len(_new) >= 2,
            "P9.54/P9.52 and the rule-220 entries added in v67 DO fire on v66 — CONTRADICTIONS "
@@ -1349,12 +1350,14 @@ if os.path.exists(_V66):
            "catalogue could name a SECOND PROVIDER for six pinned fields with nothing in the "
            "gate able to see it. An entry that fires on no corpus is an entry nobody has tested",
            str(_new)[:300])
-        ok(len(_v69) >= 8,
-           "P11.49/P11.25 and the nine entries written in THIS pass fire on v66 too — eight "
-           "delivery-instrument strikes and the capital-structure reroute, which P9.55 "
-           "corrected in memo.md in v67 while the same ACT stayed live at its source in "
-           "data-sources.md because the entry banned one worded example of it",
-           f"{len(_v69)} of 9 fired: {str(_v69)[:250]}")
+        _n69 = sum(1 for _l, r, _p in C.CONTRADICTIONS if _vintage(r) >= 69)
+        ok(len(_v69) >= 20,
+           f"P11.49/P11.25 and the v69 entries FIRE on v66, which shipped every one of those "
+           f"phrasings as live instruction — {len(_v69)} of the {_n69} written this pass. Among "
+           f"them P11.25's, the capital-structure reroute P9.55 corrected in memo.md in v67 "
+           f"while the same ACT stayed live at its source in data-sources.md, because that "
+           f"entry banned one worded example of it rather than the act",
+           f"{len(_v69)} of {_n69} fired: {str(_v69)[:200]}")
     finally:
         shutil.rmtree(_t940, ignore_errors=True)
 else:
@@ -1435,10 +1438,25 @@ try:
        "P9.47 and a member counts only where it stands as itself, not as the head of a longer "
        "stamp")
     if os.path.exists(_V66):
-        ok(_c2fails(_V66) == [],
-           "P9.47 while the SHIPPED corpus still PASSES C2 on both of its segments — the fix "
-           "reads the rulebook's own five-stamp sentence, it does not invent a sixth",
-           str(_c2fails(_V66)))
+        # v69 · SPLIT BY ENTRY, for the reason the P9.40 block above states in full: v69 added
+        # a SECOND C2 entry (the five-member topology block, P11.31) and v66 GENUINELY VIOLATES
+        # it — that release printed "Topology, four lines" and then named five, with the
+        # Firecrawl line written as a parenthetical. Asserting "v66 passes C2 entirely" would
+        # now be asserting v66 was clean when it was not, and weakening it to make the build
+        # green would throw the finding away. The claim under test here is P9.47's and is about
+        # the PROVENANCE STAMPS.
+        _c2v66 = [(lab, det) for l, lab, det in C.check(package=_V66, tree=None, verbose=False)
+                  if l == "C2"]
+        _stamps = [d for lab, det in _c2v66 if "provenance" in str(lab) for d in det]
+        _topo = [d for lab, det in _c2v66 if "topology" in str(lab) for d in det]
+        ok(_stamps == [],
+           "P9.47 while the SHIPPED corpus still PASSES C2's provenance entry on both of its "
+           "segments — the fix reads the rulebook's own five-stamp sentence, it does not invent "
+           "a sixth", str(_stamps))
+        ok(_topo != [],
+           "P11.31 and the topology entry added in v69 DOES fire on v66, which shipped the "
+           "block at four lines while naming five — an entry that fires on no corpus is an "
+           "entry nobody has tested", str(_topo)[:200])
     else:
         ok(False, "P9.47 no v66 package to re-check C2 against")
 finally:
@@ -1780,6 +1798,13 @@ def _c13(root=None, verbose=False):
         return None
 
 
+def _probs(res):
+    """C13's problems, or [] where C13 could not be run with a corpus at all. Every assertion
+    below reads through this: a build whose C13 cannot open a document must be reported as a
+    FAILED ASSERTION and not as an exception that aborts the file (the P8.57 rule)."""
+    return res[0] if res else []
+
+
 def _corpus_copy(dest, edit=None):
     """The SHIPPED corpus, copied, with one edit applied. The tamper is made on a copy of the
     real twelve documents rather than on a synthetic pair, because a synthetic corpus proves the
@@ -1813,19 +1838,18 @@ try:
 
     _res_clean = _c13(_clean)
     _res_tamper = _c13(_tamper)
-    ok(_res_tamper is not None
-       and any("factor-Q-weight" in p and "TWO VALUES" in p for p in _res_tamper[0]),
+    ok(any("factor-Q-weight" in p and "TWO VALUES" in p for p in _probs(_res_tamper)),
        "P11.49 P6.8 RE-INTRODUCED AT A SECOND LIVE SITE FAILS C13 — 'Factor Q at 20%' written "
        "into memo.md while scoring.md keeps 30% is one governed quantity with two values. The "
        "same tampered corpus was rebuilt into a package and passed the full gate and 11/11 "
        "suites, because C13 opened no document and C1 had no entry for a phrasing nobody had "
        "found yet",
-       str(_res_tamper[0])[:300] if _res_tamper else "check() takes no root: it opens nothing")
-    ok(_res_clean is not None and not [p for p in _res_clean[0]
+       str(_probs(_res_tamper))[:300] if _res_tamper else "check() takes no root: it opens nothing")
+    ok(_res_clean is not None and not [p for p in _probs(_res_clean)
                                        if "GOVERNED QUANTITY" in p or "governed quantit" in p],
        "P11.49 and the UNTAMPERED shipped corpus is CLEAN on the same limb — the fix is a check "
        "that fires, not one that cries wolf on the rulebook as it stands",
-       str(_res_clean[0])[:300] if _res_clean else "no root parameter")
+       str(_probs(_res_clean))[:300] if _res_clean else "no root parameter")
 
     # (a) THE DENOMINATOR IS DECLARED, WITH A FLOOR. A check with no floor cannot report
     # vacuity: that is P1.8, C10's empty denominator invisible for seven releases, and it is the
@@ -1839,10 +1863,13 @@ try:
        str(sorted(_fl)) if _fl else "C13 has no FLOORS at all")
     _stated = X.quantity_statements() if _has(X, "quantity_statements") else {}
     _nst = sum(len(v) for v in _stated.values())
-    ok(_nst >= _fl["corpus quantity statements compared"] and _nst >= 40,
+    # `(_fl or {})` — a build whose C13 has NO floors at all must be reported as a failed
+    # assertion, not as a TypeError that aborts the file and leaves every later fixture unrun.
+    _stfloor = (_fl or {}).get("corpus quantity statements compared")
+    ok(_stfloor is not None and _nst >= _stfloor and _nst >= 40,
        f"P11.49(a) and the floor is set at today's real value: {_nst} statements of "
        f"{len(_stated)} governed quantities across the twelve shipped documents, against a "
-       f"floor of {_fl['corpus quantity statements compared'] if _fl else None}", str(_nst))
+       f"floor of {_stfloor}", str(_nst))
     # AND THE FLOOR BINDS. A corpus with the governed quantities stripped out must FAIL, or the
     # floor is decoration — which is the P1.8 shape exactly.
     _empty = os.path.join(_t1149, "hollow")
@@ -1850,12 +1877,11 @@ try:
     open(os.path.join(_empty, "SKILL.md"), "w").write("# a rulebook that states no quantity\n")
     open(os.path.join(_empty, "references", "scoring.md"), "w").write("# nothing here either\n")
     _res_hollow = _c13(_empty)
-    ok(_res_hollow is not None
-       and any("EXAMINED TOO LITTLE" in p for p in _res_hollow[0]),
+    ok(any("EXAMINED TOO LITTLE" in p for p in _probs(_res_hollow)),
        "P11.49(a) a corpus stating none of the governed quantities FAILS C13 by name instead of "
        "passing with an empty denominator — 'I checked and found nothing wrong' and 'I checked "
        "nothing' are the two verdicts this gate exists to tell apart",
-       str(_res_hollow[0])[:200] if _res_hollow else "no root parameter")
+       str(_probs(_res_hollow))[:200])
 
     # (b) THE EXCUSE IS KEYED TO THE REGISTER. The corpus carries known contradictions reserved
     # to the owner; a limb that blocked the build on them would be bypassed inside one release,
@@ -1873,31 +1899,31 @@ try:
        "and three in research.md — and does not block the build", str(_dec)[:250])
     # AND A COLLISION WITH NO ROW FAILS. The excuse table is re-pointed at an id the register
     # does not carry; the same corpus must now be a FAILURE, not a decision.
-    _save = dict(X.KNOWN_DISAGREEMENTS)
-    try:
-        X.KNOWN_DISAGREEMENTS.clear()
-        X.KNOWN_DISAGREEMENTS["years-since-high-structural-impairment"] = "P99.99"
-        _res_norow = _c13(_clean)
-    finally:
-        X.KNOWN_DISAGREEMENTS.clear()
-        X.KNOWN_DISAGREEMENTS.update(_save)
-    ok(_res_norow is not None
-       and any("P99.99" in p and "DOES NOT CARRY" in p for p in _res_norow[0]),
+    _save = dict(_known or {})
+    _res_norow = None
+    if _known is not None:
+        try:
+            _known.clear()
+            _known["years-since-high-structural-impairment"] = "P99.99"
+            _res_norow = _c13(_clean)
+        finally:
+            _known.clear()
+            _known.update(_save)
+    ok(any("P99.99" in p and "DOES NOT CARRY" in p for p in _probs(_res_norow)),
        "P11.49(b) and an excuse naming a row the shipped register does not carry FAILS — the "
-       "binding is to the register or it is not a binding", str(_res_norow[0])[:250]
-       if _res_norow else "no root parameter")
+       "binding is to the register or it is not a binding", str(_probs(_res_norow))[:250])
     _res_none = None
-    try:
-        X.KNOWN_DISAGREEMENTS.clear()
-        _res_none = _c13(_clean)
-    finally:
-        X.KNOWN_DISAGREEMENTS.clear()
-        X.KNOWN_DISAGREEMENTS.update(_save)
-    ok(_res_none is not None
-       and any("ONE GOVERNED QUANTITY, TWO VALUES" in p for p in _res_none[0]),
+    if _known is not None:
+        try:
+            _known.clear()
+            _res_none = _c13(_clean)
+        finally:
+            _known.clear()
+            _known.update(_save)
+    ok(any("ONE GOVERNED QUANTITY, TWO VALUES" in p for p in _probs(_res_none)),
        "P11.49(b) with the excuse removed the SAME collision blocks — so the excuse is what "
        "makes it a report, and an unregistered disagreement is a failure",
-       str(_res_none[0])[:200] if _res_none else "no root parameter")
+       str(_probs(_res_none))[:200])
 finally:
     shutil.rmtree(_t1149, ignore_errors=True)
 
@@ -1944,11 +1970,11 @@ for _fld in ("splits", "filings_8k", "transcript"):
         S.REGISTRY[_fld] = _orig
     break
 ok(_flipped is not None and any(repr(_flipped[0]) in p and "REGISTRY FORBIDS" in p
-                                for p in _flipped[1][0]),
+                                for p in _probs(_flipped[1])),
    f"P11.48 flipping {_flipped[0] if _flipped else '?'!r} to post_lock FAILS C13 by name — a "
    f"field outside the hand list was outside the limb whose own message is THE REGISTRY "
    f"FORBIDS WHAT THE RULEBOOK REQUIRES, which is where P2.1 lived",
-   str([p for p in (_flipped[1][0] if _flipped else []) if "FORBIDS" in p])[:250])
+   str([p for p in _probs(_flipped[1] if _flipped else None) if "FORBIDS" in p])[:250])
 # AND THE DERIVATION MUST TOLERATE GROWTH. A registry key added pre_lock enters the CHECKED set
 # on its own; what it needs in the same pass is its citation, and the message says which.
 _grow = None
@@ -1960,13 +1986,11 @@ try:
     _grow = _c13()
 finally:
     del S.REGISTRY["fixture_new_field"]
-ok(_grow is not None
-   and any("fixture_new_field" in p and "PRE_LOCK_BY_RULE names no rule" in p
-           for p in _grow[0]),
+ok(any("fixture_new_field" in p and "PRE_LOCK_BY_RULE names no rule" in p
+       for p in _probs(_grow)),
    "P11.48 a NEW pre_lock registry key is checked immediately and is reported until a row "
    "names the rule that requires it — the derivation is what stops the list going stale in "
-   "silence, and this is the case that used to be invisible", str(_grow[0])[-300:] if _grow
-   else "no result")
+   "silence, and this is the case that used to be invisible", str(_probs(_grow))[-300:])
 
 print("\n-- v69 / P11.54: C13 counts COMPARISONS, and carries floors of its own")
 _buf54 = io.StringIO()
@@ -2066,14 +2090,17 @@ ok("C14 prose-sited FIXED rows" in C.FLOORS
    and "C14 prose rows named by a C1 entry" in C.FLOORS,
    "P11.49 both halves are declared to C0: how many prose-sited FIXED rows there are, and how "
    "many of them a C1 entry names", str(sorted(C.FLOORS)))
-ok(C._c1_names("P9.52") and not C._c1_names("P6.8"),
+# `_has`, not a bare attribute: a build with no naming test at all must be reported as a
+# failed assertion, not as an AttributeError that aborts the file (the P8.57 rule).
+_c1n = _has(C, "_c1_names") or (lambda _i: None)
+ok(_c1n("P9.52") and not _c1n("P6.8"),
    "P11.49 the naming test is by REGISTER ID against the entries — P9.52 is named by rule 220's "
    "entry, P6.8 is named by none, which is why it could be re-introduced at a second site",
-   f"P9.52={C._c1_names('P9.52')} P6.8={C._c1_names('P6.8')}")
-ok(C._c1_names("P11.25") and C._c1_names("P11.17"),
+   f"P9.52={_c1n('P9.52')} P6.8={_c1n('P6.8')}")
+ok(_c1n("P11.25") and _c1n("P11.17"),
    "P11.49 and the entries written in THIS pass name their rows, which is the discipline being "
    "enforced rather than described")
-ok(not C._c1_names("P11.2"),
+ok(_has(C, "_c1_names") is not None and not _c1n("P11.2"),
    "P11.49 an id must stand as ITSELF — `P11.2` is not satisfied by the `P11.25` beside it, the "
    "same boundary discipline P9.47 applied to the enumeration stamps")
 _t1149b = tempfile.mkdtemp()
@@ -2094,6 +2121,66 @@ try:
        "entry is caught here before C11 sees it", str(_c01149))
 finally:
     shutil.rmtree(_t1149b, ignore_errors=True)
+
+print("\n-- v69 / P11.30 + P11.31: C2 gains a second and third entry, and a presence guard")
+# C2's table carried EXACTLY ONE entry through this entire audit, and three rows this pass
+# (P11.13, P11.31, P11.43) name that emptiness as the reason they survived. P11.31's topology
+# block said "four lines" and then named five. P11.30 is a different shape again: nothing was
+# struck, the reroutes are RESERVED TO THE OWNER on P10.22, and what is needed is that the
+# reservation STAY — which C1 cannot express, because C1 bans text.
+ok(len(C.ENUMERATIONS) >= 2 and any("topology" in lab for lab, _m, _p in C.ENUMERATIONS),
+   "P11.31 C2 carries the topology block beside the provenance stamps — its table had exactly "
+   "ONE entry through this entire audit", str([lab for lab, _m, _p in C.ENUMERATIONS]))
+_reqp = _has(C, "REQUIRED_PASSAGES")
+ok(_reqp is not None and any("reservation" in lab for lab, _w, _p in _reqp)
+   and any("C14 probe" in lab for lab, _w, _p in _reqp),
+   "P11.30 and the PRESENCE guard is its own instrument, not C2 bent into a shape it does not "
+   "have: C1 and C3 both ban text, and what a reserved decision needs is that its text STAY",
+   str([lab for lab, _w, _p in (_reqp or [])]))
+_t1131 = tempfile.mkdtemp()
+try:
+    _docs31 = dict(C._docs(HERE))
+    # (a) A MEMBER DROPPED FROM THE TOPOLOGY BLOCK. The Firecrawl line is the one P11.31 found
+    # written as a parenthetical afterthought while the count said four.
+    def _pkg31(mutate):
+        d = tempfile.mkdtemp(dir=_t1131)
+        files = {k: (mutate(k, v) if mutate else v) for k, v in _docs31.items()}
+        files["pipeline/defects.py"] = _register([])
+        return _mkpkg(d, "stock-analysis-v82", files)
+    _drop = _pkg31(lambda k, v: v.replace("· **`Firecrawl: n credits this run`**", "·") )
+    _f31 = C.check(package=_drop, tree=None, verbose=False)
+    _c2 = [str(d) for lab, _t, det in _f31 if lab == "C2" for d in det]
+    ok(any("Firecrawl" in d for d in _c2),
+       "P11.31 a member deleted from the topology block FAILS C2 by name — the block a run "
+       "prints on EVERY execution had nothing mechanically holding its membership",
+       str(_c2)[:250])
+    # (b) THE PRESENCE GUARD. Delete the reservation and C3b must fail by name.
+    _gone = _pkg31(lambda k, v: v.replace("OPEN, REGISTERED, AND NOT DECIDED HERE",
+                                          "resolved in passing"))
+    _f30 = C.check(package=_gone, tree=None, verbose=False)
+    _c3b = [t for lab, t, _d in _f30 if lab == "C3b"]
+    ok(any("reservation" in str(t) for t in _c3b),
+       "P11.30 deleting the reserved-decision marker FAILS C3b by name — C11 watches tokens, "
+       "C14 watches the register, C1 watches for text that should be GONE, and nothing watched "
+       "for text that must STAY. A run may not quietly inherit a decision the owner has not "
+       "taken", str(_c3b)[:250])
+    # AND THE ANCHORS OTHER CHECKS STAND ON. P6.13's C14 probe is the case that would have gone
+    # wrong this very pass: P11.39 completed the enumeration clause beside it and left the
+    # general half verbatim ON PURPOSE, and nothing but a commit message said so.
+    _probe = _pkg31(lambda k, v: v.replace(
+        "BAND CONVENTION, STATED ONCE AND GOVERNING EVERY DISCRETE TIER", "band convention"))
+    _f613 = C.check(package=_probe, tree=None, verbose=False)
+    ok(any("C14 probe" in str(t) for lab, t, _d in _f613 if lab == "C3b"),
+       "P11.30/P6.13 and rewording the sentence C14 GREPS to attest P6.13 fails C3b — an "
+       "attestation anchor is load-bearing text and had no guard of its own",
+       str([t for lab, t, _d in _f613 if lab == "C3b"])[:200])
+    _fok = C.check(package=_pkg31(None), tree=None, verbose=False)
+    ok(not [d for lab, _t, det in _fok if lab in ("C2", "C3b") for d in det],
+       "P11.30/P11.31 and the UNTOUCHED corpus passes both C2 entries and all three required "
+       "passages, so neither addition blocks the build it was written for",
+       str([d for lab, _t, det in _fok if lab in ("C2", "C3b") for d in det])[:200])
+finally:
+    shutil.rmtree(_t1131, ignore_errors=True)
 
 print("\n-- v69 / P11.47: the resolver's ten concepts are not the rulebook's nine primitives")
 sys.path.insert(0, os.path.join(HERE, "scripts"))
