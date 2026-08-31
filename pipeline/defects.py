@@ -151,3 +151,12 @@ D("P7.9",  "pipeline/primitives.py:40 + test_identity.py:24", "a RUNTIME module 
 D("P7.10", "pipeline/consensus.py:63,185 + pipeline/state/consensus_cache/", "the consensus cache is WRITTEN INSIDE THE PACKAGE at run time (2 files per company) and 10 files for 5 tickers SHIP inside the skill, byte-verified by C8. A skill that accumulates vendor payloads for every company it has ever analysed grows without bound and carries another account's cached data to whoever installs it. State does not belong inside the artifact", "BLOCKING", "OPEN", note="ARCHITECTURAL — raised by the owner 2026-08-31. The cache directory must move outside the package (XDG cache dir or an explicit STOCK_ANALYSIS_CACHE), the shipped payloads must become named TEST FIXTURES under harvest/, and C6/C8 must stop counting a cache as part of the corpus."),
 D("P7.11", "harvest/probe.py:24,326 · probe4.py · probe6.py · taxonomy.py", "the fixture-harvest tools hard-coded '/home/claude/v37/scripts', '/home/claude/pipeline' and '/home/claude/harvest/out' — the same reclaimed session. They cannot run anywhere but the machine that wrote them", "SERIOUS", "FIXED", "v63", "pipeline/test_identity.py", "P7.9"),
 ]
+
+
+# ================================================================ PART 8 · pass 5, lens L1 (arithmetic and units)
+# The first pass run entirely inside the repository, on a machine with no data.sec.gov access.
+# That is not an accident of this run: it is the ordinary condition of every machine but the
+# one that wrote the suite, and it is what P8.1 is about.
+DEFECTS += [
+D("P8.1", "pipeline/test_identity.py:41", "the suite opened with SEVEN LIVE data.sec.gov fetches and the first one's URLError was unhandled, so on any machine without SEC access the WHOLE file died at line 41 — losing the entire synthetic half beneath it, which needs no network and which carries the P5.14 and P7.9 checks. release.sh runs this suite as step 1 of 4, so the only sanctioned build path could not build AT ALL off-network", "BLOCKING", "OPEN"),
+]
