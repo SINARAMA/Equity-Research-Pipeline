@@ -47,6 +47,58 @@ CONCEPTS = {
  "leases":  ["OperatingLeaseLiabilityNoncurrent", "NoncurrentLeaseLiabilities", "LeaseLiabilities"],
 }
 
+# WHICH OF THESE TEN CONCEPTS IS ONE OF THE RULEBOOK'S NINE PRIMITIVES, term by term
+# (v69 / P11.47). SKILL.md:956's nine are: revenue, CFO, capex, SBC, cash, total debt, diluted
+# share count, latest guidance, share price. `coverage()` used to call its table "all
+# primitives" over these ten, so one name covered two lists of two different lengths with a
+# 7-of-9 hard scoring gate hanging on the shorter one. `None` means the concept is a MODELLING
+# input this resolver carries and the rulebook does not count as a primitive; the two
+# primitives with no row here are named beneath, because a mapping that only records what it
+# HAS is how a list silently goes short (P9.47).
+PRIMITIVE_OF = {
+ "revenue": "revenue", "cfo": "CFO", "capex": "capex", "cash": "cash",
+ "debt": "total debt", "sbc": "SBC", "shares": "diluted share count",
+ "ebit": None, "equity": None, "leases": None,
+}
+
+# The two primitives that CANNOT come out of this table and must be counted elsewhere: guidance
+# is `guidance_history` (rule 197, pinned pre-lock) and the share price is `current_close`
+# (post-lock, behind the price wall). Neither is an XBRL concept, which is precisely why a
+# resolver's denominator may not be read as the rulebook's.
+PRIMITIVES_NOT_IN_THIS_TABLE = ("latest guidance", "share price")
+
+
+def primitive_map():
+    """`PRIMITIVE_OF`, verified against `CONCEPTS` rather than trusted to have kept up.
+
+    A hand map beside a table it describes goes stale the first time the table grows — which is
+    the whole finding of P11.48 one module over, and of P8.55 and P8.83 before it. A concept
+    with no row RAISES rather than being skipped: a resolver that cannot say whether a concept
+    is a primitive must not be quoted at a primitive count at all."""
+    missing = sorted(set(CONCEPTS) - set(PRIMITIVE_OF))
+    extra = sorted(set(PRIMITIVE_OF) - set(CONCEPTS))
+    if missing or extra:
+        raise XbrlError(
+            "xbrl.primitive_map_stale",
+            f"PRIMITIVE_OF and CONCEPTS have drifted apart: {missing} carry no row and {extra} "
+            f"name concepts this resolver no longer has. Add the row in the same edit that "
+            f"adds the concept — coverage() is printed as a rule-214 receipt and the rulebook "
+            f"counts nine primitives against this table's ten concepts (P11.47).")
+    return dict(PRIMITIVE_OF)
+
+
+class XbrlError(RuntimeError):
+    """A resolver failure this module can NAME, carrying a `.code`.
+
+    v69 / P11.47: an unclassified RuntimeError cannot be routed by `interventions.Handler`,
+    which routes on `.code`, so a caller could not tell a stale concept map from a payload with
+    no recognisable taxonomy in it."""
+
+    def __init__(self, code, msg):
+        super().__init__(f"{code}: {msg}")
+        self.code = code
+
+
 # Concepts the IFRS taxonomy tags inconsistently. Named so a run states a REAL omission.
 IFRS_WEAK = {
  "capex": "IFRS cash-flow statements tag capex variably. Fallback, in order: the R-file "
@@ -110,7 +162,24 @@ def _latest_end(points):
 
 
 def coverage(facts):
-    """Resolution table for all primitives. Print it in the topology block on route (c).
+    """Resolution table for the TEN XBRL CONCEPTS above — NOT for "the primitives".
+
+    v69 / P11.47. This line read "Resolution table for all primitives", and the rulebook's
+    primitives are a DIFFERENT LIST OF A DIFFERENT LENGTH with a hard scoring gate hanging on
+    it: SKILL.md:956 prints "Primitives sourced: n / 9 — revenue, CFO, capex, SBC, cash, total
+    debt, diluted share count, latest guidance, share price" and :959 makes fewer than 7 of
+    those 9 a refusal to publish any numeric score at all. The two lists share SEVEN of twelve
+    distinct names. Measured on a synthetic filer resolving 7 of the ten with capex, sbc and
+    shares absent: this receipt reads 7/10 while the rulebook's own count on the same filer is
+    6/9 — so a leg reading this table against "fewer than 7" PUBLISHES A SCORE and a leg
+    counting the rulebook's nine REFUSES. What was at stake is whether an Investment
+    Opportunity Score exists.
+    `PRIMITIVE_OF` above records the mapping term by term and is the thing to read before
+    quoting this table at a primitive count. The printed label is NOT changed here:
+    `references/data-sources.md:510` mandates "resolved n/10" and the two halves of that pair
+    move together or not at all.
+
+    Print it in the topology block on route (c).
 
     v37 / P-C13 (entry #13). This used to report `resolved 10/10` for a concept whose tag the
     issuer ABANDONED years ago -- POOL's `cash` resolved to CashAndCashEquivalentsAtCarrying-
@@ -123,6 +192,7 @@ def coverage(facts):
     reported period by more than STALE_DAYS, and stale concepts are counted OUT of
     `resolved`, listed in `stale`, and marked in the detail rows.
     """
+    primitive_map()      # v69 / P11.47: a stale map RAISES before a receipt is printed from it
     tax = taxonomy_of(facts)
     out, missing, stale, undated = {}, [], [], []
     resolved_pts = {}

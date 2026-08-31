@@ -1839,6 +1839,10 @@ present(DS, "`sources.truncate_series(dates, values, at=as_of)`",
         "the argument that carries the as-of date (P10.39's form)")
 present(DS, "the price-history NARRATIVE and every price LEVEL read off the series",
         "P11.21 rule 182 names the object it fences")
+present(DS, "OPEN and registered as P11.20, and it is not answered here",
+        "P11.21 …and the correction is bounded to the PHASE: whether the pinned public series is "
+        "a substitute route for row 12's 'Pause and ask' is a separate question, left open and "
+        "named rather than answered by a neighbouring edit")
 
 # -- P11.22 · a scope preset that cannot complete
 _adq = call(lambda: FE.adequacy(bear_iv=78.0, floor=60.0, analogue=None, mib=65.0, price=100.0))[1]

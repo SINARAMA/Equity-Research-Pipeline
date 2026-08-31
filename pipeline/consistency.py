@@ -157,6 +157,44 @@ CONTRADICTIONS = [
      ["quantities: four factor weights"]),
     ("rule 214's drift evidence overstated 17x", "214 / v64 P8.71",
      ["Two thousandths, immaterial to any score"]),
+    # v69 additions. Every rule this release changed gets its entry in the same pass that
+    # changed it — which is SKILL.md:769's mandate and this module's own extension protocol,
+    # and which the register measures the corpus failing 43 times over (P11.49). The eleven
+    # delivery-instrument phrasings below were struck by this pass's memo / research /
+    # runlog-template fixer and each was verified to return zero live hits before it was
+    # entered here; the three that survive only inside `~~ ~~` quotes are excused by
+    # `_live_hits` at the quote, which is the discipline, not an exception to it.
+    ("the leading-indicator cap named as a live memo line", "P11.9 (v69)",
+     ["whether the **leading-indicator cap on E** bound"]),
+    ("the hypothesis register's stale wording stamp", "P11.10 (v69)",
+     ["## Hypothesis register rows — current wording (v27)"]),
+    ("the run-log budget and route lines from a retired shape", "P11.11 (v69)",
+     ["pull xx (budget 15) · lock xx (30)", "Route: connected-folder / manual-attach"]),
+    ("the route line that offers a scope with no value", "P11.12 (v69)",
+     ["route (a) agentic / (b) supplied · scope:"]),
+    ("the memo's judgment row naming dissolved factors", "P11.13 (v69)",
+     ["Factors 3–7, the terminal ROIC"]),
+    ("the carry-forward row's dissolved-factor enumeration", "P11.14 (v69)",
+     ["factor running hot: [none|E|Q|M|S]"]),
+    ("the peer-attribution test banded two ways", "P11.16 (v69)",
+     ["company worse by ≥10pp → company-specific; within ±10pp of a peer median itself "
+      "down ≥5% → industry-wide"]),
+    ("the no-word-count instruction stated as a fact about the run", "P11.17 (v69)",
+     ["no word count is run at any point in the run",
+      "confirm no word count was run and no section was revisited"]),
+    # v69 / P11.25 · BAN THE ACT, NOT ONE WORDED EXAMPLE OF IT. P9.55 corrected a runtime
+    # reroute of a pinned field in `memo.md` in v67 and the entry it earned banned that memo's
+    # worked example — "Capital IQ substituted" — so the SAME ACT survived at its source in
+    # `data-sources.md:117`, instructing a reroute of `capital_structure` to Capital IQ classic
+    # for two more releases. C14 attested P9.55 by finding its probe in `memo.md` and stopped,
+    # which is the one-site attestation P8.69 and P9.47 both record. The phrasings here are the
+    # DISPOSITION forms — a second terminal named as what to do when the pinned one is empty —
+    # rather than the sentence one file happened to use. Capital structure sets the D/E that
+    # relevers the industry beta under rule 202b: two legs on two ladders lock two discount
+    # rates with nothing raising.
+    ("a pinned field rerouted to a second terminal on failure", "220 / P9.55 / P11.25 (v69)",
+     ["reroute to Capital IQ", "Capital IQ classic `CapStructureSummary`",
+      "substitute Capital IQ", "If unavailable, use Capital IQ"]),
 ]
 
 # v66 / P9.40 · THE SUPERSESSION EXCUSE WAS PER-LINE, AND IN THIS CORPUS A LINE IS A PARAGRAPH.

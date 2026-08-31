@@ -1311,16 +1311,33 @@ if os.path.exists(_V66):
         # reaches the caller, so filtering on the row id would silently match nothing and
         # this assertion would pass by examining an empty set. That is the C0 failure mode
         # one level down, inside a test written to catch it.
+        # v69 EXTENDS THE SPLIT RATHER THAN MOVING THE LINE. Nine entries were written this pass
+        # — eight for the delivery-instrument strikes P11.9-P11.17 and one for P11.25's
+        # capital-structure reroute — and every one of them fires on v66, which is the release
+        # that shipped those phrasings as live instruction. That is the (ii) claim again, and it
+        # is the only evidence there is that a new entry catches anything: an entry verified
+        # only against the corpus it was written for is an entry nobody has tested.
         _V67_ENTRIES = ("a second provider for a pinned field",
                         "web search is a rung on the market-data hierarchy",
                         "the memo checklist certifies a degraded source",
                         "too few guides discards the guided anchor")
+        _V69_ENTRIES = ("the leading-indicator cap named as a live memo line",
+                        "the hypothesis register's stale wording stamp",
+                        "the run-log budget and route lines from a retired shape",
+                        "the route line that offers a scope with no value",
+                        "the memo's judgment row naming dissolved factors",
+                        "the carry-forward row's dissolved-factor enumeration",
+                        "the peer-attribution test banded two ways",
+                        "the no-word-count instruction stated as a fact about the run",
+                        "a pinned field rerouted to a second terminal on failure")
         _fclean = C.check(package=_V66, tree=None, verbose=False)
         _c1c3 = [(lab, _t, _d) for lab, _t, _d in _fclean if lab in ("C1", "C3")]
         _old = [(lab, _t) for lab, _t, _d in _c1c3
-                if not any(e in str(_t) for e in _V67_ENTRIES)]
+                if not any(e in str(_t) for e in _V67_ENTRIES + _V69_ENTRIES)]
         _new = [(lab, _t) for lab, _t, _d in _c1c3
                 if any(e in str(_t) for e in _V67_ENTRIES)]
+        _v69 = [(lab, _t) for lab, _t, _d in _c1c3
+                if any(e in str(_t) for e in _V69_ENTRIES)]
         ok(not _old,
            "P9.40 and NO PRE-v67 C1/C3 entry fires on the shipped v66 corpus under the narrowed "
            "excuse — measured, not argued: research.md:31, valuation.md:260, data-sources.md:466 "
@@ -1332,6 +1349,12 @@ if os.path.exists(_V66):
            "catalogue could name a SECOND PROVIDER for six pinned fields with nothing in the "
            "gate able to see it. An entry that fires on no corpus is an entry nobody has tested",
            str(_new)[:300])
+        ok(len(_v69) >= 8,
+           "P11.49/P11.25 and the nine entries written in THIS pass fire on v66 too — eight "
+           "delivery-instrument strikes and the capital-structure reroute, which P9.55 "
+           "corrected in memo.md in v67 while the same ACT stayed live at its source in "
+           "data-sources.md because the entry banned one worded example of it",
+           f"{len(_v69)} of 9 fired: {str(_v69)[:250]}")
     finally:
         shutil.rmtree(_t940, ignore_errors=True)
 else:
@@ -1734,6 +1757,382 @@ if _BP1020 is not None:
 else:
     ok(False, "P10.20 no build_package block to check the epoch derivation against")
     ok(False, "P10.20 no build_package block to check the unparsable-version refusal against")
+
+ps8 = ("\n" + "=" * 70
+       + "\n  PASS 8 / LENS L4 — the gate turned on the corpus it ships\n" + "=" * 70)
+print(ps8)
+
+# Imported the way every helper in this file is reached: by name, with the absence of one
+# reported as a FAILED ASSERTION rather than as an AttributeError that aborts the file and
+# leaves every later fixture unrun. A crash is not a verdict (the rule the P8.57 block states).
+import crossrules as X
+import sources as S
+
+
+def _c13(root=None, verbose=False):
+    """C13's (problems, decisions), or None where this build's C13 cannot be given a root.
+
+    The pre-P11.49 `check()` had no `root` parameter at all — it opened no document — so a
+    fixture pointing it at a corpus is exactly the thing that could not be expressed."""
+    try:
+        return X.check(verbose=verbose, with_decisions=True, root=root)
+    except TypeError:
+        return None
+
+
+def _corpus_copy(dest, edit=None):
+    """The SHIPPED corpus, copied, with one edit applied. The tamper is made on a copy of the
+    real twelve documents rather than on a synthetic pair, because a synthetic corpus proves the
+    extractor works and proves nothing about the rulebook the gate ships (the _variant rule)."""
+    os.makedirs(os.path.join(dest, "references"), exist_ok=True)
+    shutil.copy(os.path.join(HERE, "SKILL.md"), os.path.join(dest, "SKILL.md"))
+    for p in glob.glob(os.path.join(HERE, "references", "*.md")):
+        shutil.copy(p, os.path.join(dest, "references", os.path.basename(p)))
+    if edit:
+        edit(dest)
+    return dest
+
+
+print("\n-- v69 / P11.49: C13 reads the SHIPPED CORPUS and compares its numbers")
+# THE HEADLINE REPRO, VERBATIM FROM THE REGISTER: this register's own P6.8 re-introduced at a
+# SECOND LIVE SITE — "Factor E at 70% and Factor Q at 20%" inserted into references/memo.md
+# while references/scoring.md:163's corrected "At 30%" stays put. Measured before this fix:
+# C13 problems [], full gate fails [], 11/11 suites PASS. C13 opened no document at all —
+# `open(` did not occur in crossrules.py — so the corpus's 602 unit-bearing quantities were
+# outside the whole gate's denominator and C1, a 25-entry hand list of already-found phrasings,
+# was the only prose-vs-prose limb there was.
+_t1149 = tempfile.mkdtemp()
+try:
+    def _reintroduce_P68(root):
+        p = os.path.join(root, "references", "memo.md")
+        open(p, "a", encoding="utf-8").write(
+            "\n\n**The weights.** The score is built with Factor E at 70% and Factor Q at 20%, "
+            "which is how the scorecard reads it.\n")
+    _clean = _corpus_copy(os.path.join(_t1149, "clean"))
+    _tamper = _corpus_copy(os.path.join(_t1149, "tampered"), _reintroduce_P68)
+
+    _res_clean = _c13(_clean)
+    _res_tamper = _c13(_tamper)
+    ok(_res_tamper is not None
+       and any("factor-Q-weight" in p and "TWO VALUES" in p for p in _res_tamper[0]),
+       "P11.49 P6.8 RE-INTRODUCED AT A SECOND LIVE SITE FAILS C13 — 'Factor Q at 20%' written "
+       "into memo.md while scoring.md keeps 30% is one governed quantity with two values. The "
+       "same tampered corpus was rebuilt into a package and passed the full gate and 11/11 "
+       "suites, because C13 opened no document and C1 had no entry for a phrasing nobody had "
+       "found yet",
+       str(_res_tamper[0])[:300] if _res_tamper else "check() takes no root: it opens nothing")
+    ok(_res_clean is not None and not [p for p in _res_clean[0]
+                                       if "GOVERNED QUANTITY" in p or "governed quantit" in p],
+       "P11.49 and the UNTAMPERED shipped corpus is CLEAN on the same limb — the fix is a check "
+       "that fires, not one that cries wolf on the rulebook as it stands",
+       str(_res_clean[0])[:300] if _res_clean else "no root parameter")
+
+    # (a) THE DENOMINATOR IS DECLARED, WITH A FLOOR. A check with no floor cannot report
+    # vacuity: that is P1.8, C10's empty denominator invisible for seven releases, and it is the
+    # most repeated defect in this register. C13 runs OUTSIDE consistency.py, so C0 cannot reach
+    # it and the floors are its own (P11.54, on P9.41's argument for C11).
+    _fl = _has(X, "FLOORS")
+    ok(_fl is not None and "corpus quantity statements compared" in _fl
+       and "governed quantities compared" in _fl,
+       "P11.49(a) C13 declares the corpus limb's denominator — the number of governed "
+       "quantities and the number of statements actually compared — with floors of its own",
+       str(sorted(_fl)) if _fl else "C13 has no FLOORS at all")
+    _stated = X.quantity_statements() if _has(X, "quantity_statements") else {}
+    _nst = sum(len(v) for v in _stated.values())
+    ok(_nst >= _fl["corpus quantity statements compared"] and _nst >= 40,
+       f"P11.49(a) and the floor is set at today's real value: {_nst} statements of "
+       f"{len(_stated)} governed quantities across the twelve shipped documents, against a "
+       f"floor of {_fl['corpus quantity statements compared'] if _fl else None}", str(_nst))
+    # AND THE FLOOR BINDS. A corpus with the governed quantities stripped out must FAIL, or the
+    # floor is decoration — which is the P1.8 shape exactly.
+    _empty = os.path.join(_t1149, "hollow")
+    os.makedirs(os.path.join(_empty, "references"))
+    open(os.path.join(_empty, "SKILL.md"), "w").write("# a rulebook that states no quantity\n")
+    open(os.path.join(_empty, "references", "scoring.md"), "w").write("# nothing here either\n")
+    _res_hollow = _c13(_empty)
+    ok(_res_hollow is not None
+       and any("EXAMINED TOO LITTLE" in p for p in _res_hollow[0]),
+       "P11.49(a) a corpus stating none of the governed quantities FAILS C13 by name instead of "
+       "passing with an empty denominator — 'I checked and found nothing wrong' and 'I checked "
+       "nothing' are the two verdicts this gate exists to tell apart",
+       str(_res_hollow[0])[:200] if _res_hollow else "no root parameter")
+
+    # (b) THE EXCUSE IS KEYED TO THE REGISTER. The corpus carries known contradictions reserved
+    # to the owner; a limb that blocked the build on them would be bypassed inside one release,
+    # and a free-text allowlist would never expire. So an OPEN row in the SHIPPED defects.py
+    # excuses a collision BY ID, and a collision with no row FAILS.
+    _known = _has(X, "KNOWN_DISAGREEMENTS")
+    ok(_known is not None and _known and all(re.match(r"^P\d+\.\d+$", v)
+                                             for v in _known.values()),
+       "P11.49(b) every excuse names a REGISTER ROW, not a free-text reason — an allowlist that "
+       "says 'this is allowed' names nothing that can ever be closed", str(_known))
+    _dec = _res_clean[1] if _res_clean else []
+    ok(any("P11.15" in d for d in _dec),
+       "P11.49(b) a KNOWN contradiction reserved to the owner REPORTS as an open decision "
+       "against its OPEN row — the time-since-high diagnostic banded at five years in memo.md "
+       "and three in research.md — and does not block the build", str(_dec)[:250])
+    # AND A COLLISION WITH NO ROW FAILS. The excuse table is re-pointed at an id the register
+    # does not carry; the same corpus must now be a FAILURE, not a decision.
+    _save = dict(X.KNOWN_DISAGREEMENTS)
+    try:
+        X.KNOWN_DISAGREEMENTS.clear()
+        X.KNOWN_DISAGREEMENTS["years-since-high-structural-impairment"] = "P99.99"
+        _res_norow = _c13(_clean)
+    finally:
+        X.KNOWN_DISAGREEMENTS.clear()
+        X.KNOWN_DISAGREEMENTS.update(_save)
+    ok(_res_norow is not None
+       and any("P99.99" in p and "DOES NOT CARRY" in p for p in _res_norow[0]),
+       "P11.49(b) and an excuse naming a row the shipped register does not carry FAILS — the "
+       "binding is to the register or it is not a binding", str(_res_norow[0])[:250]
+       if _res_norow else "no root parameter")
+    _res_none = None
+    try:
+        X.KNOWN_DISAGREEMENTS.clear()
+        _res_none = _c13(_clean)
+    finally:
+        X.KNOWN_DISAGREEMENTS.clear()
+        X.KNOWN_DISAGREEMENTS.update(_save)
+    ok(_res_none is not None
+       and any("ONE GOVERNED QUANTITY, TWO VALUES" in p for p in _res_none[0]),
+       "P11.49(b) with the excuse removed the SAME collision blocks — so the excuse is what "
+       "makes it a report, and an unregistered disagreement is a failure",
+       str(_res_none[0])[:200] if _res_none else "no root parameter")
+finally:
+    shutil.rmtree(_t1149, ignore_errors=True)
+
+print("\n-- v69 / P11.49 third limb: route (b) is run against a pin")
+_routes = X._routes(S) if _has(X, "_routes") else ()
+ok(tuple(_routes) == ("a", "b", "c"),
+   "P11.49 C13 walks every route `sources.pin_for_route` accepts, READ OUT OF IT — the limb "
+   "iterated a hand-written ('a', 'c') while the pin function took three, so a third of the "
+   "mandated plans were never compared against a pin at all", str(_routes))
+_buf13 = io.StringIO()
+with contextlib.redirect_stdout(_buf13):
+    X.check(verbose=True)
+_out13 = _buf13.getvalue()
+ok("route (b):" in _out13 and "route (a):" in _out13 and "route (c):" in _out13,
+   "P11.49 and the receipt names all three routes with the rows each compared — a route that "
+   "prints nothing is a route nobody can tell went unchecked", _out13[:400])
+
+print("\n-- v69 / P11.48: the pre-lock set is DERIVED from the registry, not enumerated")
+_plbr = _has(X, "PRE_LOCK_BY_RULE")
+_pinned_pre = {f for f, v in S.REGISTRY.items() if v[2] == "pre_lock"}
+ok(_plbr is not None and set(_plbr) >= _pinned_pre,
+   "P11.48 every field rule 220 pins pre_lock is NAMED in PRE_LOCK_BY_RULE with the rule that "
+   "requires it there — the table held 14 keys against 23 pre-lock fields, and nine of them "
+   "(earnings_surprise, envelope_close, filings_8k, fiscal_calendar, insider_form4, "
+   "report_calendar, segment_history, splits, transcript) had no row at all",
+   f"unnamed: {sorted(_pinned_pre - set(_plbr or {}))}")
+ok(_plbr is not None and X.__dict__.get("PRE_LOCK_BY_RULE") is _plbr,
+   "P11.48 and the table is READABLE FROM OUTSIDE `check()` — it was a local, and a table that "
+   "cannot be read from outside the function cannot be asserted about, which is the sentence "
+   "beside KEYFIELD and the reason P9.43 moved that one out")
+# THE MUTATION. Flip a field with no row under the old table — `splits`, which rule 216's
+# severance runs on — to post_lock and the limb must fire BY NAME. Measured before the fix:
+# five such flips gave C13 [], the full gate [], 11/11 suites PASS, while sources.plan() raised
+# phase_violation on every one of them at run time.
+_flipped = None
+for _fld in ("splits", "filings_8k", "transcript"):
+    if _fld not in S.REGISTRY:
+        continue
+    _orig = S.REGISTRY[_fld]
+    try:
+        S.REGISTRY[_fld] = tuple(_orig[:2]) + ("post_lock",) + tuple(_orig[3:])
+        _flipped = (_fld, _c13())
+    finally:
+        S.REGISTRY[_fld] = _orig
+    break
+ok(_flipped is not None and any(repr(_flipped[0]) in p and "REGISTRY FORBIDS" in p
+                                for p in _flipped[1][0]),
+   f"P11.48 flipping {_flipped[0] if _flipped else '?'!r} to post_lock FAILS C13 by name — a "
+   f"field outside the hand list was outside the limb whose own message is THE REGISTRY "
+   f"FORBIDS WHAT THE RULEBOOK REQUIRES, which is where P2.1 lived",
+   str([p for p in (_flipped[1][0] if _flipped else []) if "FORBIDS" in p])[:250])
+# AND THE DERIVATION MUST TOLERATE GROWTH. A registry key added pre_lock enters the CHECKED set
+# on its own; what it needs in the same pass is its citation, and the message says which.
+_grow = None
+try:
+    # Shaped exactly like a real pin — provider, endpoint, phase, av_cost, rationale — because
+    # a fixture row of the wrong arity tests the unpacker, not the limb.
+    S.REGISTRY["fixture_new_field"] = ("edgar", "fixture endpoint", "pre_lock", 0,
+                                       "a field Fixer E might add tomorrow")
+    _grow = _c13()
+finally:
+    del S.REGISTRY["fixture_new_field"]
+ok(_grow is not None
+   and any("fixture_new_field" in p and "PRE_LOCK_BY_RULE names no rule" in p
+           for p in _grow[0]),
+   "P11.48 a NEW pre_lock registry key is checked immediately and is reported until a row "
+   "names the rule that requires it — the derivation is what stops the list going stale in "
+   "silence, and this is the case that used to be invisible", str(_grow[0])[-300:] if _grow
+   else "no result")
+
+print("\n-- v69 / P11.54: C13 counts COMPARISONS, and carries floors of its own")
+_buf54 = io.StringIO()
+with contextlib.redirect_stdout(_buf54):
+    X.check(verbose=True)
+_out54 = _buf54.getvalue()
+ok("declared dependencies checked" not in _out54 and "pair(s) COMPARED" in _out54,
+   "P11.54 the dependency limb reports the (field, input) pairs it COMPARED, not the size of "
+   "the table — one of the three declared rows is post_lock and is skipped before any "
+   "comparison, so the two numbers coincided by accident and the receipt overstated by 33%",
+   _out54[_out54.find("2b."):_out54.find("2b.") + 300])
+# The mutation: move `beta_own` off pre_lock and the limb has one row left to compare. The old
+# receipt printed three.
+_bo = S.REGISTRY["beta_own"]
+_buf54b = io.StringIO()
+try:
+    S.REGISTRY["beta_own"] = tuple(_bo[:2]) + ("post_lock",) + tuple(_bo[3:])
+    with contextlib.redirect_stdout(_buf54b):
+        X.check(verbose=True)
+finally:
+    S.REGISTRY["beta_own"] = _bo
+_line54 = [l for l in _buf54b.getvalue().split("\n") if "COMPARED" in l]
+ok(_line54 and _line54[0].strip().startswith("1 (field, input) pair(s) COMPARED"),
+   "P11.54 with `beta_own` moved off pre_lock the limb says it compared ONE — it used to say "
+   "'3 declared dependencies checked' having compared one", str(_line54))
+ok(_fl is not None and set(_fl) >= {"plan rows compared against a pin", "pre-lock fields "
+                                    "checked", "dependency pairs compared"},
+   "P11.54 and C13 declares a floor for every limb — it runs OUTSIDE consistency.py, so C0's "
+   "vacuity guard never reached it, which is stated in this file's own limb-1 note and was "
+   "registered nowhere until now (P9.41's argument for C11, on the same grounds)",
+   str(sorted(_fl)) if _fl else "no FLOORS")
+
+print("\n-- v69 / P11.52: C0 must declare the PHRASINGS C1 and C3 examined, not the docs opened")
+# P8.60 fixed exactly this for C2 one check over and its own note — "the doc count stays only as
+# C1's and C3's, which is whose it always was" — is the sentence showing the neighbours were
+# considered and left. Reproduced by emptying both tables in the packaged consistency.py:
+# 0 entries either side, GATE fails [], C0 printing PASS C1 docs 12 (floor 5) beside it.
+ok("C1 phrasings" in C.FLOORS and "C3 phrasings" in C.FLOORS,
+   "P11.52 C0 carries a floor on the quantity each verdict depends on", str(sorted(C.FLOORS)))
+_t1152 = tempfile.mkdtemp()
+try:
+    _docs1152 = {"SKILL.md": "> **Version v80**\n\nrule text\n"}
+    for _n in ("scoring", "memo", "research", "valuation", "evidence"):
+        _docs1152[f"references/{_n}.md"] = f"# {_n}\n"
+    _p1152 = _mkpkg(_t1152, "stock-analysis-v80", _docs1152)
+    _saveC, _saveD = list(C.CONTRADICTIONS), list(C.DELETIONS)
+    try:
+        C.CONTRADICTIONS[:] = []
+        C.DELETIONS[:] = []
+        _buf1152 = io.StringIO()
+        with contextlib.redirect_stdout(_buf1152):
+            _f1152 = C.check(package=_p1152, tree=None, verbose=True)
+    finally:
+        C.CONTRADICTIONS[:] = _saveC
+        C.DELETIONS[:] = _saveD
+    _c01152 = [str(d) for lab, _t, det in _f1152 if lab == "C0" for d in det]
+    ok(any("C1 phrasings" in d for d in _c01152) and any("C3 phrasings" in d for d in _c01152),
+       "P11.52 emptying CONTRADICTIONS and DELETIONS now FAILS C0 by name on both — the doc "
+       "count was the whole of what these two checks declared, and it is not a quantity either "
+       "verdict depends on", str(_c01152))
+    ok("C1 docs" in _buf1152.getvalue(),
+       "P11.52 and the document count is still declared beside it — a corpus of five documents "
+       "is also something C1 examined; what was missing was the other half")
+finally:
+    shutil.rmtree(_t1152, ignore_errors=True)
+
+# THE SECOND HALF: a dropped C1 entry must become a C11 LOSS. CONTRADICTIONS is a list of
+# tuples, so it stood in no PATTERN and in no REGISTRY_DICT, and all 25 entries could leave the
+# package with no report from C0, C11 or C14. Twelve register rows stand behind them.
+ok("CONTRADICTIONS" in R.REGISTRY_DICTS and "DELETIONS" in R.REGISTRY_DICTS,
+   "P11.52 C1's and C3's tables are inside C11's comparison", str(R.REGISTRY_DICTS))
+if os.path.exists(_V66):
+    _t1152b = tempfile.mkdtemp()
+    try:
+        _cut1152 = _variant(
+            _t1152b, "stock-analysis-v66",
+            lambda root: _cut_entry(os.path.join(root, "pipeline", "consistency.py"),
+                                    '("R-squared as a beta dropout trigger"'))
+        _p1152b, _c1152b = R.compare(_cut1152, _V66, verbose=False)
+        ok(any("R-squared as a beta dropout trigger" in x for x in _p1152b),
+           "P11.52 a C1 ENTRY DELETED from the shipped package is a C11 loss, named — the only "
+           "prose-vs-prose check in the gate could be emptied entry by entry with nothing "
+           "reported anywhere", str([x for x in _p1152b if "vanished" in x])[:250])
+    finally:
+        shutil.rmtree(_t1152b, ignore_errors=True)
+else:
+    ok(False, "P11.52 no v66 package in this tree to cut a C1 entry out of")
+
+print("\n-- v69 / P11.49 second limb: a FIXED prose row that no C1 entry names is COUNTED")
+# SKILL.md:769 mandates the C1 entry in the same pass as the change. Measured on the shipped
+# register: 55 FIXED rows sited in SKILL.md or references/*.md, exactly 12 named by an entry —
+# so 43 corrected rules can be restated the old way at a second site with the gate clean, which
+# is what P6.8 did. Landed as a DECLARED, COUNTED REPORT with a ratcheting floor: failing the
+# build on day one for 43 rows of pre-existing debt is a gate people learn to bypass, and a
+# check that never counts is P1.8 again.
+ok("C14 prose-sited FIXED rows" in C.FLOORS
+   and "C14 prose rows named by a C1 entry" in C.FLOORS,
+   "P11.49 both halves are declared to C0: how many prose-sited FIXED rows there are, and how "
+   "many of them a C1 entry names", str(sorted(C.FLOORS)))
+ok(C._c1_names("P9.52") and not C._c1_names("P6.8"),
+   "P11.49 the naming test is by REGISTER ID against the entries — P9.52 is named by rule 220's "
+   "entry, P6.8 is named by none, which is why it could be re-introduced at a second site",
+   f"P9.52={C._c1_names('P9.52')} P6.8={C._c1_names('P6.8')}")
+ok(C._c1_names("P11.25") and C._c1_names("P11.17"),
+   "P11.49 and the entries written in THIS pass name their rows, which is the discipline being "
+   "enforced rather than described")
+ok(not C._c1_names("P11.2"),
+   "P11.49 an id must stand as ITSELF — `P11.2` is not satisfied by the `P11.25` beside it, the "
+   "same boundary discipline P9.47 applied to the enumeration stamps")
+_t1149b = tempfile.mkdtemp()
+try:
+    _rows1149 = [_row(f"Z{i}", "FIXED", test="pipeline/test_z.py", probe="z probe")
+                 for i in range(45)]
+    for _r in _rows1149:
+        _r["where"] = "references/scoring.md:1"
+    _pk1149 = _mkpkg(_t1149b, "stock-analysis-v81",
+                     {"pipeline/defects.py": _register(_rows1149),
+                      "pipeline/test_z.py": "# z probe\n",
+                      "SKILL.md": "> **Version v81**\n"})
+    _f1149b = C.check(package=_pk1149, tree=None, verbose=False)
+    _c01149 = [str(d) for lab, _t, det in _f1149b if lab == "C0" for d in det]
+    ok(any("C14 prose rows named by a C1 entry" in d for d in _c01149),
+       "P11.49 a register of 45 prose-sited FIXED rows that NO C1 entry names FAILS C0 — the "
+       "floor ratchets at today's twelve and may only be raised, so a release that deletes an "
+       "entry is caught here before C11 sees it", str(_c01149))
+finally:
+    shutil.rmtree(_t1149b, ignore_errors=True)
+
+print("\n-- v69 / P11.47: the resolver's ten concepts are not the rulebook's nine primitives")
+sys.path.insert(0, os.path.join(HERE, "scripts"))
+import xbrl as _XB
+ok(_XB.coverage.__doc__.splitlines()[0].strip().startswith("Resolution table for the TEN"),
+   "P11.47 coverage()'s first line no longer calls its table 'all primitives' — SKILL.md:956 "
+   "makes the primitives NINE with a hard 7-of-9 scoring gate, and this table is TEN concepts "
+   "sharing seven names with it. On a filer resolving 7 of the ten with capex, sbc and shares "
+   "absent the receipt reads 7/10 while the rulebook's count is 6/9: one leg publishes a score "
+   "and the other refuses", _XB.coverage.__doc__.splitlines()[0])
+_pm = _has(_XB, "PRIMITIVE_OF")
+ok(_pm is not None and set(_pm) == set(_XB.CONCEPTS)
+   and sum(1 for v in _pm.values() if v) == 7,
+   "P11.47 and the site RECORDS which of the ten map onto which of the nine — seven do; ebit, "
+   "equity and leases are modelling inputs and are not primitives",
+   str(sorted(k for k, v in (_pm or {}).items() if v)))
+ok(tuple(_has(_XB, "PRIMITIVES_NOT_IN_THIS_TABLE") or ()) == ("latest guidance", "share price"),
+   "P11.47 and the two primitives that CANNOT come out of an XBRL table are named, because a "
+   "map that records only what it has is how a list silently goes short (P9.47)")
+_dsm = open(os.path.join(HERE, "references", "data-sources.md"), encoding="utf-8").read()
+ok("resolved n/10" in _dsm,
+   "P11.47 the PRINTED RECEIPT LABEL is untouched: references/data-sources.md:510 mandates "
+   "'resolved n/10' and changing one side of that pair alone would break it. The code half of "
+   "this row is the docstring and the map; the prose half is reported, not edited here")
+_savec = dict(_XB.CONCEPTS)
+_pmerr = None
+try:
+    _XB.CONCEPTS["fixture_concept"] = ["FixtureTag"]
+    try:
+        _XB.primitive_map()
+    except Exception as e:
+        _pmerr = e
+finally:
+    _XB.CONCEPTS.clear()
+    _XB.CONCEPTS.update(_savec)
+ok(getattr(_pmerr, "code", None) == "xbrl.primitive_map_stale",
+   "P11.47 a concept added with no primitive row RAISES, CODED — interventions.Handler routes "
+   "on .code, and a resolver that cannot say whether a concept is a primitive must not be "
+   "quoted at a primitive count at all", f"{type(_pmerr).__name__}: {_pmerr}")
 
 print(f"\n  test_regression: {P}/{P+F}")
 sys.exit(1 if F else 0)
