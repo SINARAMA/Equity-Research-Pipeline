@@ -401,15 +401,22 @@ ok(_btp == [] and _btn >= 6,
 
 print("\n-- v67 / P10.21 secondary: the quiz that exists to find rule ambiguity had never posed a backtest")
 _tt = _docs["references/tabletop.md"]
-_qs = [l for l in _tt.split("\n") if _re3.match(r"^\d+\.\s", l)]
+# The QUESTIONS, not every numbered line: the protocol above them is numbered too, and counting
+# it would have flattered this limb by thirteen.
+_qs = [l for l in _tt.split("\n")[_tt.split("\n").index("## Questions"):]
+       if _re3.match(r"^\d+\.\s", l)]
 _asof_qs = [l for l in _qs if _re3.search(r"as-of|as of|T₀|backtest", l, _re3.I)]
+_new_block = _tt.split("**v67 additions — the as-of wall", 1)
+_new_qs = [l for l in _new_block[-1].split("\n") if _re3.match(r"^\d+\.\s", l)] \
+    if len(_new_block) == 2 else []
 ok(len(_qs) >= 52 and len(_asof_qs) >= 6,
    f"P10.21 tabletop.md poses {len(_asof_qs)} as-of questions of {len(_qs)} — a case-insensitive "
-   f"grep for as-of, T0 and backtest across 46 questions returned ZERO for six releases, on a "
-   f"skill whose stated feature is as-of analysis", f"{len(_asof_qs)}/{len(_qs)}")
-ok(all(_re3.search(r"P10\.2[1345]", q) for q in _asof_qs[-6:]) if len(_asof_qs) >= 6 else False,
-   "P10.21 …and each new question tags the defect it would have caught, the way every other "
-   "block in this quiz tags its pair finding")
+   f"grep for as-of, T0 and backtest across its 46 questions returned ZERO for six releases, on "
+   f"a skill whose stated feature is as-of analysis", f"{len(_asof_qs)}/{len(_qs)}")
+ok(len(_new_qs) >= 6 and all(_re3.search(r"P10\.2[13456]", q) for q in _new_qs),
+   f"P10.21 …and each of the {len(_new_qs)} new questions tags the defect it would have caught, "
+   f"the way every other block in this quiz tags its pair finding",
+   str([q[:20] for q in _new_qs]))
 
 print("\n-- v67 / P10.26: a backtest run-log entry is distinguishable from a live one ON SIGHT")
 _rl = _docs["references/runlog-template.md"]
