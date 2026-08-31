@@ -480,5 +480,74 @@ ok(("run_ceiling" in _b89) and ("within_run_ceiling" in _b89)
    "P8.9  route (c) costs 3 of a 5-call run ceiling AND still runs 8 names against the 25/day "
    "cap — two questions, two answers, neither doing the other's job", str(_b89))
 
+print("\n-- v64 · P8.49: the RUNTIME half of the price-blind wall, at one decimal place")
+# P8.7 closed this hole in C12/C12b (the GATE). Every detector in sources.py — the half a live
+# analysis actually calls — still hard-required two decimals, so `$180.5` and `USD 1,306.3`
+# went through `assert_clean` and past `strip_quote_banner` untouched.
+raises(lambda: S.assert_clean("Latest Price $180.5"), "sources.price_leak",
+       "P8.49  a ONE-DECIMAL quote `$180.5` is a price — the detector hard-required cents and "
+       "returned False on it, the same one-decimal hole P8.7 closed on the gate side")
+raises(lambda: S.assert_clean("Latest Price\nUSD 1,306.3"), "sources.derived_price_leak",
+       "P8.49  and so is the workstation's own `USD 1,306.3` rendering")
+raises(lambda: S.assert_clean("$ 180.5"), "sources.price_leak",
+       "P8.49  with the whitespace forms too — the v60 `\\s*` fix and the decimal fix are on "
+       "the SAME pattern and neither may undo the other")
+for _keep in ("market cap >= $10bn", "$10.5bn of revenue", "a seat costs $50/month",
+              "the yield was 2.5%", "revenue of $26.275 billion in the quarter"):
+    ok(S.assert_clean(_keep) is True,
+       f"P8.49  and a MAGNITUDE is still not a quote: {_keep!r} — the widening is one-or-two "
+       f"decimals, never one-or-more, so a threshold is refused as before")
+# THE STRIP AND THE DETECT MOVE TOGETHER. A widened detector over an unwidened stripper is the
+# v60 failure inverted: `assert_clean` would raise on a banner `strip_quote_banner` cannot
+# remove, and the run has no way through.
+_B49 = ("Grainger W W Inc (GWW-US) $ 1,306.3  -4.55 (-0.35%)\n"
+        "Net cash provided by operating activities\n2,000\n")
+raises(lambda: S.assert_clean(_B49), "sources.price_leak",
+       "P8.49  a one-decimal banner is DETECTED")
+_c49, _n49 = S.strip_quote_banner(_B49)
+ok(_n49 >= 1 and "1,306.3" not in _c49 and "2,000" in _c49,
+   "P8.49  …and STRIPPED by the same amount pattern, so detect and strip move together — "
+   "the stripper required cents and would have left it standing", f"{_n49} blocks removed")
+ok(S.assert_clean(_c49) is True, "P8.49  and the stripped text passes, so a run gets through")
+# The P2.3 guard, made properly: the patterns the two probes above point at must be the ones
+# `assert_clean` and `strip_quote_banner` actually call. A test aimed at a dead detector is how
+# `\s?` survived v59 with 140/140 green.
+ok({"QUOTE_STRICT", "DERIVED_PRICE"} <= set(S.assert_clean.__code__.co_names),
+   "P8.49  the detectors this block exercises are the ones assert_clean CALLS",
+   str(sorted(S.assert_clean.__code__.co_names)))
+ok({"BANNER_RE", "SHELL_LEAK_RE"} <= set(S.strip_quote_banner.__code__.co_names),
+   "P8.49  and the strippers are the ones strip_quote_banner CALLS")
+_pa49 = S._PRICE_AMOUNT if hasattr(S, "_PRICE_AMOUNT") else "(no shared amount pattern)"
+ok(S.QUOTE_STRICT.pattern.count(_pa49) == 1
+   and S.BANNER_RE.pattern.count(_pa49) == 1
+   and S.DERIVED_PRICE[-1][0].pattern.count(_pa49) == 1,
+   "P8.49  all three price detectors are built from ONE amount pattern — two copies that "
+   "merely agree today is how P8.7 happened", S.QUOTE_STRICT.pattern)
+# ONE PREDICATE ACROSS THE WALL'S TWO HALVES. sources.py cannot import the gate (it ships and
+# runs inside an analysis; consistency.py does not), so the equality is asserted here instead.
+import re, glob, consistency as _C49
+ok(_pa49 == _C49._PRICE_AMOUNT,
+   "P8.49  the runtime amount pattern is BYTE-IDENTICAL to the gate's `_PRICE_AMOUNT` — the "
+   "gate refusing a price the runtime accepts is what P8.49 records",
+   f"{_pa49!r} vs {_C49._PRICE_AMOUNT!r}")
+# MEASURED, NOT ARGUED (P1.9/P2.3 are why). The widening must add nothing on the real runtime
+# corpus — SKILL.md plus references/*.md, exactly what C12b reads.
+_root49 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_paths49 = [os.path.join(_root49, "SKILL.md")] + \
+           sorted(glob.glob(os.path.join(_root49, "references", "*.md")))
+_paths49 = [p for p in _paths49 if os.path.exists(p)]
+ok(len(_paths49) >= 10, "P8.49  the runtime corpus is present to measure against — a "
+   "measurement that did not run has not passed", f"{len(_paths49)} files")
+_text49 = "\n".join(open(p, encoding="utf-8").read() for p in _paths49)
+_old49 = re.compile(r"\$\s*\d[\d,]*\.\d{2}\b" + S._MAGNITUDE, re.I)
+_oldc49 = re.compile(r"\b(?:USD|CAD|EUR|GBP)\s*\d[\d,]*\.\d{2}\b" + S._MAGNITUDE)
+_extra49 = sorted(set(S.QUOTE_STRICT.findall(_text49)) - set(_old49.findall(_text49))) + \
+           sorted(set(S.DERIVED_PRICE[-1][0].findall(_text49)) - set(_oldc49.findall(_text49)))
+ok(not _extra49,
+   f"P8.49  over the {len(_text49)}-character runtime corpus the widened detectors report "
+   f"EXACTLY what the two-decimal form reported — zero additional hits, so this closes a hole "
+   f"without widening the wall onto legitimate text",
+   f"NEW HITS (say so loudly, do not exempt): {_extra49[:10]}")
+
 print(f"\n  test_sources: {P}/{P+F}")
 sys.exit(1 if F else 0)

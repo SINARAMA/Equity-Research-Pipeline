@@ -43,6 +43,7 @@ INPUTS SCHEMA (all judgment/sourcing upstream; billions or per-share as noted):
 """
 
 import datetime as _dt
+import math as _math
 from constants import (W_E, W_Q, E_HOLD, E_INT, E_ASYM, E_HOLD_NM, E_INT_NM,
                        PRIOR, PROB_STEP, GROUP_W_START, GROUP_W_STEP, GROUP_W_CAP,
                        BEAR_FLOOR_MULT, E_CAP, C_DEFAULT)
@@ -67,8 +68,19 @@ def beta_blend(own_5y_daily, industry_sources, override_fired,
     named = [own_5y_daily, *industry_sources, *other_named_estimates]
     lo = min(beta - band_half, *named)
     hi = max(beta + band_half, *named)
+    # v64 / P8.41. THE BAND WAS WIDENED TO SPAN EVERY NAMED ESTIMATE AND THEN ROUNDED
+    # TO NEAREST, WHICH CAN ROUND IT BACK INSIDE THEM. `round(hi, 2)` on a named estimate of
+    # 2.1549 returned 2.15, and 2.15 < 2.1549 — the band no longer spans the figure it was
+    # widened for, which is the ONE property this docstring promises. The existing selftest
+    # control never caught it because its adversarial estimate is 2.157 and round(2.157, 2)
+    # happens to round UP; a tenth of a basis point the other way and the control passes over
+    # a broken band. Rounding is now OUTWARD — floor the low end, ceil the high end — so the
+    # printed band always contains the exact one. The inner round() re-quantises first because
+    # 1.16 * 100 is 115.99999999999999 in binary and a raw floor would drop it to 1.15.
+    _floor2 = lambda x: _math.floor(round(x * 100.0, 9)) / 100.0
+    _ceil2 = lambda x: _math.ceil(round(x * 100.0, 9)) / 100.0
     return dict(beta=round(beta, 2), industry_composite=round(industry, 4),
-                band=(round(lo, 2), round(hi, 2)), override_fired=override_fired)
+                band=(_floor2(lo), _ceil2(hi)), override_fired=override_fired)
 
 
 def rates(rf, beta, erp, crp=0.0, size=0.0, illiq=0.0,
@@ -86,6 +98,12 @@ def rates(rf, beta, erp, crp=0.0, size=0.0, illiq=0.0,
     _assert_decimal_rate("rates(): size", size, allow_zero=True)
     _assert_decimal_rate("rates(): illiq", illiq, allow_zero=True)
     _assert_decimal_rate("rates(): kd_pretax", kd_pretax, allow_zero=True)
+    # v64 / P8.36. `tax` was the one rate on this signature P4.15 did not guard, and it is a
+    # rate: at tax = 21 rather than 0.21 the after-tax cost of debt becomes kd x (1 - 21),
+    # i.e. a large NEGATIVE contribution to the WACC, and the function returned it. The guard
+    # is applied by NAME now, and pipeline/test_engine.py enumerates the names rather than
+    # re-typing the list that left four other entry points out for three releases.
+    _assert_decimal_rate("rates(): tax", tax, allow_zero=True)
     ke = rf + beta * erp + crp + size + illiq
     wacc = ke * (1 - w_debt) + kd_pretax * (1 - tax) * w_debt
     return dict(ke=ke, wacc=wacc)
@@ -94,14 +112,42 @@ def rates(rf, beta, erp, crp=0.0, size=0.0, illiq=0.0,
 
 def ntm_weights(from_date, fy_end_next):
     """Day-count pro-rata straddle (207b, v35). fy_end_next = the first fiscal
-    year-end strictly after from_date. Returns (w_current_fy, w_next_fy)."""
+    year-end strictly after from_date. Returns (w_current_fy, w_next_fy).
+
+    v64 / P8.40: a 366-day straddle is DEGENERATE, NOT INADMISSIBLE. The guard read
+    `not 0 < days <= 365` and refused 366, which happens on every name whose analysis
+    date is a fiscal year end with a Feb 29 in the following twelve months —
+    ntm_weights("2027-02-28", "2028-02-29") raised while the neighbouring
+    ntm_weights("2027-03-01", "2028-02-29") returned (1.0, 0.0). So a MANDATORY 207b
+    construction hard-stopped on a calendar, and 217b makes a raise a reported failure
+    rather than something a leg routes around. The guard was right about the arithmetic
+    (days/365 > 1 would give w2 = -0.0027, a negative weight on the next FY) and wrong
+    about the input: the entire NTM window falls inside the current fiscal year, so the
+    answer is (1.0, 0.0) and it is stated rather than refused. Past 366 the raise stands —
+    that is a second FY end inside the window, which is a mis-identified fy_end_next.
+
+    v64 / P7.6: the raise carries `.code` so `interventions.Handler` can classify it.
+    `getattr(exc, "code", "unclassified")` was returning "unclassified" for this one, which
+    is the one bucket the promotion gate can never learn from."""
     if isinstance(from_date, str):
         from_date = _dt.date.fromisoformat(from_date)
     if isinstance(fy_end_next, str):
         fy_end_next = _dt.date.fromisoformat(fy_end_next)
     days = (fy_end_next - from_date).days
-    if not 0 < days <= 365:
-        raise ValueError("fy_end_next must be the first FY end within 365 days after from_date")
+    if not 0 < days <= 366:
+        err = ValueError(
+            f"rule 207b: fy_end_next {fy_end_next} is {days} days after from_date "
+            f"{from_date}; the first FY end strictly after the analysis date is at most 366 "
+            f"days away (366 only across a Feb 29). A longer span means fy_end_next is not "
+            f"the FIRST fiscal year end after from_date — re-derive it; the straddle cannot "
+            f"be built from a window containing two of them.")
+        err.code = "F1-207B-STRADDLE-WINDOW"      # v64/P7.6: routable by interventions.Handler
+        err.klass = "STRUCTURAL"
+        raise err
+    if days > 365:
+        # The leap-day case: the whole next-twelve-months window sits inside the current
+        # fiscal year, so the next FY carries no weight. Stated, not refused.
+        return (1.0, 0.0)
     w1 = days / 365.0
     return (w1, 1.0 - w1)
 
@@ -192,9 +238,29 @@ def exit_multiples(current_mult, warranted, own_trough, eps_cut, full_scale,
                    c, bull_choice=None, bull_named_argument=False, pct75=None):
     """All three exits (rule 40/40c, C18). bull_choice: the leg's bull multiple;
     engine enforces the cap and the C18 ordering clause."""
+    # v64 / P8.43. `cap` read `max(pct75 if pct75 is not None else warranted, warranted)`, so
+    # an omitted pct75 quietly collapsed the cap onto the warranted multiple — and rule 40's
+    # cap is max(75th PERCENTILE, warranted), a strictly wider object. The failure is not a
+    # softer test but a FALSE RAISE: on (12.5, 12.0, 8.0, 0.25, 0.40, 1/3, bull_choice=15.0)
+    # the substituted cap is 12.0 and the engine refused a legitimate bull with "rule 40: bull
+    # exit above max(75th pct, warranted) needs a named structural argument", where the real
+    # pct75 of 16.0 makes the cap 16.0 and the same call clean. A leg that trusts the message
+    # then invents a structural argument for a multiple that never needed one. The 5-year 75th
+    # percentile is a MANDATORY route-scoped object under rule 40c and every shipped fixture
+    # supplies it, so an absent one raises — the same reasoning that made divs_window (P4.1)
+    # and recognition_share (P4.19) raise.
+    if pct75 is None:
+        raise ValueError(
+            "rule 40c: pct75 is missing. The bull cap is max(5-year 75th percentile of the "
+            "own-multiple series, warranted), and until v64 an absent percentile silently "
+            "collapsed that cap onto `warranted` — which does not loosen the test, it RAISES "
+            "on legitimate bull choices that sit between the two (cap 12.00 against a real "
+            "16.00 on the certification fixture). The percentile is a mandatory route-scoped "
+            "40c construction with a stated window; pass it. There is no default value for a "
+            "measurement that was not taken.")
     bear = bear_exit_multiple(current_mult, warranted, own_trough, eps_cut, full_scale)
     base = current_mult + c * (warranted - current_mult)
-    cap = max(pct75 if pct75 is not None else warranted, warranted)
+    cap = max(pct75, warranted)
     bull = bull_choice if bull_choice is not None else min(cap, max(base, warranted))
     if bull > cap + 1e-9 and not bull_named_argument:
         raise ValueError("rule 40: bull exit above max(75th pct, warranted) needs a named structural argument")
@@ -280,14 +346,16 @@ def f1_block(price, locked, hp_prices, divs, probs, cap_bound=False):
 
 # ---------------------------------------------------------------- reverse rate
 
-def solve_reverse_rate(inp, scen_base, price, lo=0.005, hi=0.60, tol=1e-6):
-    """Reverse-DCF r*: the rate at which the base path prices at `price`.
-    Diagnostic + the MIB's rate — never fair value."""
-    f = lambda r: dcf(inp, scen_base, r=r)["ps"] - price
-    a, b = max(lo, inp.g + 0.005), hi   # r must sit above terminal g or the perpetuity flips sign
+def _bisect_rate(f, a, b, tol, what):
+    """Shared bisection for both reverse-rate solves, so the blend solve and the diagnostic
+    cannot drift apart in their bracketing or their tolerance (v64/P8.34)."""
     fa, fb = f(a), f(b)
     if fa * fb > 0:
-        raise ValueError("reverse rate not bracketed in [0.5%, 60%]")
+        raise ValueError(
+            f"reverse rate not bracketed in [{a:.4%}, {b:.4%}] for {what}: the value is "
+            f"{fa + 0:+.4f} at the low end and {fb + 0:+.4f} at the high end, both the same "
+            f"sign, so no rate in the interval prices at the target. Widen the interval or "
+            f"check the price and the cells; a bisection cannot be run on this bracket.")
     for _ in range(200):
         m = (a + b) / 2
         fm = f(m)
@@ -298,6 +366,77 @@ def solve_reverse_rate(inp, scen_base, price, lo=0.005, hi=0.60, tol=1e-6):
         else:
             a, fa = m, fm
     return (a + b) / 2
+
+
+def solve_reverse_rate(inp, scen_base, price, blend=None, lo=0.005, hi=0.60, tol=1e-6):
+    """Rule 209's reverse rate, SOLVED ON THE LOCKED BLEND (SKILL.md:1029).
+
+    *** v64 / P8.34 — THIS BISECTED ON ONE DCF CELL AND CALLED THE ANSWER "the MIB's rate". ***
+    SKILL.md:1029 settles the question in terms: "`solve_reverse_rate` is a single-DCF
+    bisection and the locked base is a 55/45 or 60/40 blend of four cells, two of them
+    non-DCF — so 'the rate at which the locked base equals the price' had no executable
+    meaning ... **The rule: solve on the blend.**" The POOL legs split on exactly this and
+    landed 9.7% apart on a rule-209 reference. The shipped function did the half the rule
+    names as the DIAGNOSTIC and its docstring asserted that half IS the MIB's rate. Measured
+    on a 60/40 blend of dcf() and residual_income() over one Inputs(r=0.09, g=0.02,
+    shares=100, book0=400): the single-cell solve returns r* = 11.6031% where the mandated
+    blend solve returns 9.1463% — 245.7bp — and the bear leg re-run at the two rates is a
+    rule-209 adequacy reference apart. Nothing in the package computed the blend solve, so a
+    leg had to hand-derive it, which 217(ii)/(iii) prohibits outright.
+
+    All three quantities the rule requires printed are returned, so none of them is
+    hand-derived: r*, the single-DCF r* beside it as a diagnostic, and the Δr applied.
+
+    blend: THE LOCKED BLEND, as [(weight, cell), ...] summing to weight 1.0, where `cell` is
+           either a CALLABLE f(r) -> per-share value (a rate-bearing cell) or a FLOAT (a cell
+           that cannot take a rate — rule 209: "hold that cell's operating legs fixed").
+           A rate-bearing cell built on a different base rate applies the SAME Δr in its own
+           closure, e.g. `lambda r: dcf(inp_fcff, s, r=r - inp.r + wacc0)`.
+           It is REQUIRED. There is no single-cell fallback: the fallback WAS the defect.
+    scen_base / inp: the owner-earnings DCF cell, used for the named diagnostic and for the
+           basis of Δr (Δr is measured from `inp.r`, the rate the run locked).
+    """
+    if blend is None:
+        raise ValueError(
+            "solve_reverse_rate(): `blend` is required. Rule 209 (SKILL.md:1029) solves the "
+            "reverse rate ON THE LOCKED BLEND — 'the rate at which the locked base equals the "
+            "price' has no executable meaning against one cell of a four-cell blend, and until "
+            "v64 this function bisected the owner-earnings DCF alone and returned that as the "
+            "MIB's rate (11.6031% against the blend's 9.1463% on the certification fixture, "
+            "245.7bp, a rule-209 adequacy reference apart). Pass the blend as "
+            "[(weight, cell), ...]: a callable f(r) for each rate-bearing cell, a float for "
+            "each cell whose operating legs are held fixed. The single-DCF answer comes back "
+            "in `r_star_single_dcf` as the diagnostic the rule names it.")
+    blend = list(blend)
+    wsum = sum(w for w, _ in blend)
+    if abs(wsum - 1.0) > 1e-9:
+        raise ValueError(
+            f"solve_reverse_rate(): the blend weights sum to {wsum:.6f}, not 1.0. The locked "
+            f"base is a weighted MEAN of its cells (rule 213's 50/50-to-60/40 ladder), so a "
+            f"weight set that does not sum to 1 prices a different object than the run locked. "
+            f"State every cell, including any cell weighted zero.")
+    if not any(callable(cell) for _, cell in blend):
+        raise ValueError(
+            "solve_reverse_rate(): no cell in the blend is rate-bearing (every entry is a "
+            "fixed value), so there is no rate to solve for. Rule 209 shifts EVERY "
+            "rate-bearing cell by the same Δr; a blend with none of them cannot be inverted.")
+    # r must sit above terminal g or the perpetuity flips sign
+    a, b = max(lo, inp.g + 0.005), hi
+    blended = lambda r: sum(w * (cell(r) if callable(cell) else cell) for w, cell in blend)
+    r_star = _bisect_rate(lambda r: blended(r) - price, a, b, tol, "the locked blend")
+    # The DIAGNOSTIC the rule names, printed beside r* — not the answer, and no longer
+    # described as one.
+    r_single = _bisect_rate(lambda r: dcf(inp, scen_base, r=r)["ps"] - price, a, b, tol,
+                            "the owner-earnings DCF cell (diagnostic)")
+    return dict(r_star=r_star,
+                r_star_single_dcf=r_single,
+                delta_r=r_star - inp.r,
+                delta_r_vs_single=r_star - r_single,
+                blend_base_at_locked_r=blended(inp.r),
+                blend_at_r_star=blended(r_star),
+                price=price,
+                basis="rule 209 / SKILL.md:1029 — solved on the LOCKED BLEND; "
+                      "r_star_single_dcf is the single-DCF diagnostic, never the MIB's rate")
 
 # ---------------------------------------------------------------- run + sensitivities
 
@@ -318,7 +457,9 @@ def run(i):
                         i["eps_cut"], i["full_scale"], i.get("c", C_DEFAULT),
                         bull_choice=i.get("bull_choice"),
                         bull_named_argument=i.get("bull_named_argument", False),
-                        pct75=i.get("pct75"))
+                        # v64 / P8.43: `i.get("pct75")` handed exit_multiples a None it then
+                        # substituted `warranted` for. The key is required; it raises here.
+                        pct75=i["pct75"])
     bear_submitted = i.get("bear_iv_override", locked["bear"])
     adq = adequacy(bear_submitted, i["references"]["floor"],
                    i["references"]["analogue"], i["references"]["mib"], i["price"])

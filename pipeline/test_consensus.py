@@ -49,8 +49,19 @@ except SourcingRaise as e:
 
 # ---- V2: split conventions in the estimate history -------------------------
 print("\nV2  split-convention normalization (filed date, never a ratio)")
-hist = [{"fiscalDateEnding": "2022-03-31", "estimatedEPS": "25.96", "reportedEPS": "24.62"},
-        {"fiscalDateEnding": "2022-09-30", "estimatedEPS": "1.30",  "reportedEPS": "1.06"}]
+# v64 / P8.12: THIS FIXTURE WAS PART OF THE DEFECT. The second row took the vendor's real
+# 1.3000 and relabelled it from its own 2022-06-30 onto 2022-09-30, which sits AFTER the
+# 20:1 ex-date and so came through untouched for the wrong reason — the one row per split
+# that the period-end cut got wrong is precisely the one that ends BEFORE the ex-date and
+# is published after it, and moving it out of the fixture is what hid the 20x error for
+# three releases. Both rows are the vendor's own now, verbatim from the shipped cache
+# (GOOGL.EARNINGS_ESTIMATES.json 2022-06-30 = 1.3000; GOOGL.EARNINGS.json 2022-06-30
+# reportedEPS 1.21, reportedDate 2022-07-26), and they carry the publication dates the
+# lattice actually cuts on.
+hist = [{"fiscalDateEnding": "2022-03-31", "estimatedEPS": "25.96", "reportedEPS": "24.62",
+         "reportedDate": "2022-04-26"},
+        {"fiscalDateEnding": "2022-06-30", "estimatedEPS": "1.30",  "reportedEPS": "1.21",
+         "reportedDate": "2022-07-26"}]
 norm, touched = C.normalize_estimate_history(hist, [("2022-07-18", 20.0)])
 check("GOOGL pre-split row rescaled 20:1",
       abs(float(norm[0]["estimatedEPS"]) - 1.298) < 1e-6, f"{norm[0]['estimatedEPS']}")
@@ -378,6 +389,98 @@ try:
 except SourcingRaise as e:
     got, detail = e.code == "asof.required", e.code
 check("P4.3 year1_anchor(payload, earnings, None) raises asof.required", got, detail)
+
+
+# ---- P8.11: the resolution floor is the vendor's granularity FOR THE NAME ----
+# `decimals = min(ticks)` pinned the floor to the COARSEST print in the window, where the
+# comment two lines above it says "the smallest decimal step the vendor actually prints for
+# this name". WSO prints reportedEPS '4' for 2026-06-30 — one row of sixteen — and that one
+# row moved the floor from +/-0.1520% to +/-15.1979% and buried a measurable -5.2806% bias.
+print("\nP8.11  the resolution floor is the vendor's granularity FOR THE NAME, not its coarsest print")
+_wso = C.load_cached("WSO", "EARNINGS")
+_wq = _wso["payload"]["quarterlyEarnings"]
+_prints = [p for r in _wq[:8] for p in (r["estimatedEPS"], r["reportedEPS"])]
+check("P8.11 the shipped WSO window really does carry the one-print '4' and fifteen cents",
+      _prints.count("4") == 1 and sum(1 for p in _prints
+                                      if "." in p and len(p.split(".")[-1]) == 2) >= 13,
+      f"{_prints}")
+bw = C.bias_and_resolution(_wq, AS_OF)
+check("P8.11 WSO's floor is a cent, not a dollar: decimals 2 and +/-0.152%, not 0 and +/-15.198%",
+      bw["decimals"] == 2 and abs(bw["resolution"] - 0.001520) < 5e-6,
+      f"decimals {bw['decimals']} resolution +/-{bw['resolution']:.4%}")
+check("P8.11 and WSO's -5.28% surprise bias IS assertable — the year-1 anchor takes it",
+      bw["assertable"] is True and abs(bw["bias"] + 0.052806) < 5e-6,
+      f"bias {bw['bias']:+.4%} vs floor +/-{bw['resolution']:.4%} · {bw['note'][:48]}")
+# The mode, not max(): the same window carries an estimate printed '2.1895', and taking the
+# FINEST print would assert a $0.0001 tick on a name printed to the cent 15 times in 16 —
+# min()'s mistake in the other direction, and this file is where that is pinned.
+check("P8.11 a single 4-decimal print does NOT drag the floor below the vendor's cent",
+      bw["decimals"] == 2 and any(len(p.split(".")[-1]) == 4 for p in _prints if "." in p),
+      f"decimals {bw['decimals']} from prints {sorted({p for p in _prints})}")
+
+# ---- P8.12: the split cut is the PUBLICATION date, never the period end ------
+# One quarter per split ends before the ex-date and is published after it. It is ALREADY on
+# the new convention, and the period-end cut divided it by the whole factor a second time.
+print("\nP8.12  the split cut is the PUBLICATION date, never the fiscal period end")
+n812, t812 = C.normalize_estimate_history(hist, [("2022-07-18", 20.0)])
+_by = {r["fiscalDateEnding"]: r for r in n812}
+check("P8.12 GOOGL 2022-06-30 (period pre-ex-date, PUBLISHED 2022-07-26) stays 1.30, not 0.065",
+      abs(float(_by["2022-06-30"]["estimatedEPS"]) - 1.30) < 1e-9,
+      f"{_by['2022-06-30']['estimatedEPS']} (a 20x error in the surprise record)")
+check("P8.12 and its reportedEPS 1.21 is left alone with it",
+      abs(float(_by["2022-06-30"]["reportedEPS"]) - 1.21) < 1e-9,
+      f"{_by['2022-06-30']['reportedEPS']}")
+check("P8.12 the row published BEFORE the ex-date is still rescaled 20:1",
+      abs(float(_by["2022-03-31"]["estimatedEPS"]) - 1.298) < 1e-6
+      and [d for d, _ in t812] == ["2022-03-31"],
+      f"{_by['2022-03-31']['estimatedEPS']} touched={t812}")
+_undated = [{k: v for k, v in r.items() if k != "reportedDate"} for r in hist]
+try:
+    C.normalize_estimate_history(_undated, [("2022-07-18", 20.0)])
+    got, detail = False, "no raise — an undated row fell back to its period end"
+except SourcingRaise as e:
+    got, detail = e.code == "consensus.publication_row_undated", e.code
+check("P8.12 a row with no publication date RAISES rather than falling back to the period end",
+      got, detail)
+
+# ---- P8.13: drop_ytd_stubs compares like with like ---------------------------
+# `partial_year = d < str(fy)` put the row's RAW date against a fy_containing() month end.
+# Only one side was normalised, so on a filer whose year end is not a month end the row that
+# IS the year end read as a partial one — and 197c raises only on annual.quarter_missing.
+print("\nP8.13  drop_ytd_stubs compares like with like (52/53-week and January-crossing filers)")
+# (a) the P5.10 filer — fy end 2026-12-26, its own quarters — fed to drop_ytd_stubs at last.
+# The vendor is short Q3, so the annual 3.70 is a three-quarter sum reported as a full year.
+p813a_q = [{"fiscalDateEnding": d, "reportedEPS": v} for d, v in
+           [("2026-03-28", "1.10"), ("2026-06-27", "1.20"), ("2026-12-26", "1.40")]]
+p813a_a = [{"fiscalDateEnding": "2026-12-26", "reportedEPS": "3.70"},
+           {"fiscalDateEnding": "2025-12-27", "reportedEPS": "5.02"}]
+_kept, _drop = C.drop_ytd_stubs(p813a_a, p813a_q)
+_r = {d["period"]: d["reason"] for d in _drop}
+check("P8.13a a 52/53-week year end with a lost quarter is annual.quarter_missing, not a stub",
+      _r.get("2026-12-26") == "annual.quarter_missing", str(_drop))
+check("P8.13a and the complete prior year 2025-12-27 is kept",
+      [r["fiscalDateEnding"] for r in _kept] == ["2025-12-27"],
+      str([r["fiscalDateEnding"] for r in _kept]))
+# (b) the January-crossing filer: FY2025 ends 2026-01-03 while its quarters end in 2025, so
+# the raw row and its own quarters landed in DIFFERENT fiscal years and V3 never fired at
+# all — the understated 6.50 survived as a complete fiscal year.
+p813b_q = [{"fiscalDateEnding": d, "reportedEPS": v} for d, v in
+           [("2025-04-05", "2.00"), ("2025-10-04", "2.00"), ("2026-01-03", "2.50")]]
+p813b_a = [{"fiscalDateEnding": "2026-01-03", "reportedEPS": "6.50"},
+           {"fiscalDateEnding": "2024-12-28", "reportedEPS": "8.00"},
+           {"fiscalDateEnding": "2023-12-30", "reportedEPS": "7.50"}]
+_kept, _drop = C.drop_ytd_stubs(p813b_a, p813b_q)
+_r = {d["period"]: d["reason"] for d in _drop}
+check("P8.13b a January-crossing year end is seen at all, and as annual.quarter_missing",
+      _r.get("2026-01-03") == "annual.quarter_missing", f"dropped {_drop}")
+check("P8.13b and a quarter ending 2025-04-05 belongs to the year ending 2026-01-03",
+      str(C.fy_containing("2025-04-05", 12)) == str(C.fy_containing("2026-01-03", 12))
+      == "2025-12-31",
+      f"{C.fy_containing('2025-04-05', 12)} vs {C.fy_containing('2026-01-03', 12)}")
+# and the genuine partial year is still a stub: ROL's H1 row is 184 days short of its end.
+_kept, _drop = C.drop_ytd_stubs(rol_a, rol_q)
+check("P8.13 a genuinely unfinished year is still annual.ytd_stub",
+      len(_drop) == 1 and _drop[0]["reason"] == "annual.ytd_stub", str(_drop))
 
 
 print(f"\n{'='*58}\n  {ok} passed, {fail} failed\n{'='*58}")

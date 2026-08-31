@@ -280,6 +280,77 @@ check("P4.3 and next_fy_end refuses a None as-of on the same terms",
       (r.code if kind == "raise" else f"{kind}: {r}"))
 
 
+# ---- P8.10: the rounding guard reads the SERIES, not one float ----------------
+# `dec = len(str(e).split(".")[1])` per value, and a float cannot carry a trailing zero:
+# $0.20 printed '0.2' -> dec 1 -> res 25% -> floor max(0.05, 0.50) = 0.50, so a ratio of
+# exactly 0.500 fell through `continue` and released. The same quarter at $0.21 got floor
+# 0.05 and blocked. Ten-fold, on the last digit of the value, inside one series.
+print("\nP8.10  the EPS rounding guard's granularity is a property of the TAG")
+_EPS, _SH = "EarningsPerShareDiluted", "WeightedAverageNumberOfDilutedSharesOutstanding"
+_NIT, _SPL = "NetIncomeLoss", "StockholdersEquityNoteStockSplitConversionRatio1"
+
+
+def _identity_facts(eps, shares, net, factor, per=("2026-01-01", "2026-12-31")):
+    """One period whose EPS x shares / net income is a chosen ratio, plus a TAGGED factor.
+    Synthetic by requirement: data.sec.gov is unreachable here and every live case above
+    SKIPs, so the shape — not a ticker — is what this pins."""
+    s, e = per
+    return _facts({_EPS: {"USD/shares": [(s, e, eps)]},
+                   _SH:  {"shares":     [(s, e, shares)]},
+                   _NIT: {"USD":        [(s, e, net)]},
+                   _SPL: {"pure":       [(s, e, factor)]}})
+
+
+# EPS 0.20, ratio exactly 0.500, tagged 2.0 — the residual IS the tagged factor.
+p810 = _identity_facts(0.20, 1_000_000.0, 400_000.0, 2.0)
+kind, r = _verdict(P.per_share_or_raise, p810)
+check("P8.10 a tagged 2:1 convention break at EPS $0.20 BLOCKS (it was released clean)",
+      kind == "raise" and r.code == "per_share.convention_break",
+      (r.code if kind == "raise" else f"{kind}: released with breaks="
+       f"{len(P.per_share_identity(p810)['breaks'])}"))
+# The same break one cent up already blocked, which is the whole complaint: one series,
+# one instrument, two thresholds an order of magnitude apart.
+p810b = _identity_facts(0.21, 1_000_000.0, 420_000.0, 2.0)
+kind, rb = _verdict(P.per_share_or_raise, p810b)
+check("P8.10 and $0.21 blocks on the same ratio — the threshold no longer moves with the digit",
+      kind == "raise" and rb.code == "per_share.convention_break",
+      (rb.code if kind == "raise" else f"{kind}: {rb}"))
+# `hasattr` guards, not a getattr default: the helper's ABSENCE is one of the two states
+# this check distinguishes, and the original module has no such function at all — reaching
+# for it unguarded aborted the file here and took the four checks below it with it.
+_dec = getattr(P, "_print_decimals", None)
+check("P8.10 both periods are read at the same granularity",
+      P.per_share_identity(p810)["checked"] == P.per_share_identity(p810b)["checked"] == 1
+      and _dec is not None and _dec([0.20]) == _dec([0.21]) == 2,
+      f"dec(0.20)={_dec([0.20]) if _dec else 'no _print_decimals — read per value'} "
+      f"dec(0.21)={_dec([0.21]) if _dec else 'no _print_decimals — read per value'}")
+
+# THE ORLY CASE, which is why this module exists: EPS 0.10, ratio 1/15, tagged 15.0.
+# Old floor: dec 1 -> res 50% -> floor 1.00, and |0.0667 - 1| = 0.933 < 1.00. Released.
+p810c = _identity_facts(0.10, 1_000_000.0, 1_500_000.0, 15.0)
+kind, rc = _verdict(P.per_share_or_raise, p810c)
+_ic = P.per_share_identity(p810c)
+check("P8.10 a TAGGED 15:1 break at EPS $0.10 BLOCKS — the ORLY 15x error, released clean",
+      kind == "raise" and rc.code == "per_share.convention_break"
+      and abs(_ic["worst"] - 15.0) < 1e-6,
+      (f"{rc.code} implied {_ic['worst']}" if kind == "raise" else f"{kind}: breaks="
+       f"{len(_ic['breaks'])} unresolvable={_ic['unresolvable']}"))
+
+# AND THE DOCSTRING'S OWN WORKED EXAMPLE MUST NOT MOVE. POOL 2011Q1: EPS -0.01 against net
+# income -638k on ~48.7m shares, true EPS about -0.0131. A two-decimal print carries +/-50%
+# resolution, the floor is 1.00, and the period is UNRESOLVABLE under both readings — the
+# guard is not being tightened into a false positive on the control that motivated it.
+p810d = _identity_facts(-0.01, 48_700_000.0, -638_000.0, 2.0, ("2011-01-01", "2011-03-31"))
+_id = P.per_share_identity(p810d, window_years=None)
+check("P8.10 POOL 2011Q1 (EPS -0.01, +/-50% resolution) is still UNRESOLVABLE, not a break",
+      _id["breaks"] == [] and _id["scale"] == [] and _id["unresolvable"] == 1,
+      f"breaks={len(_id['breaks'])} scale={len(_id['scale'])} "
+      f"unresolvable={_id['unresolvable']}")
+_kind, _r = _verdict(_dec, []) if _dec else ("error", "no _print_decimals")
+check("P8.10 an empty series RAISES its own code rather than dividing by an assumed tick",
+      _kind == "raise" and _r.code == "per_share.print_precision_unknown", f"{_kind}: {_r}")
+
+
 print("\n-- v63 / P7.9: no runtime module may reach for a reclaimed session's absolute path")
 import glob as _g, re as _re
 _bad = []

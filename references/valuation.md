@@ -408,7 +408,13 @@ The terminal margin is the highest-leverage free parameter in an operating-compa
 >
 > **Rule 3 — the bear terminal margin may not fall below the level already demonstrated in reported results.** A bear case is "the improvement stalls," not "the improvement never happened." Where a company has printed a margin, that print is the bear floor unless a named mechanism reverses it.
 >
-> **Rule 4 — state where the base sits between the trailing actual and management's target**, as a percentage of the gap closed.
+> **Rule 4 — state where the base sits between the trailing actual and management's target. The FORM of that statement is set by the sign of `(target − trailing)` and is not a drafting choice (v64 / P8.19):**
+>
+> - **`target > trailing`, an expansion is guided → as a PERCENTAGE OF THE GAP CLOSED**, `n = (base − trailing) ÷ (target − trailing)`.
+> - **`target < trailing`, rule 218(ii)'s giveback branch → in PERCENTAGE POINTS: “x.xpp of the y.ypp giveback to the target absorbed”**, `y.y = trailing − target`, `x.x = trailing − base`. The percentage form reads **`n/a (no expansion guided)`** here and is not printed.
+> - **`target = trailing` → `n/a (no expansion guided)`.** There is no gap to take a fraction of.
+>
+> *(v64 / P8.19: Rule 4 said ~~as a percentage of the gap closed~~ with no branch, and `memo.md`'s mandatory terminal-margin line delivers it. That denominator is **≤ 0 across the whole giveback branch and exactly zero at its entry boundary**: base 10.0% / trailing 12.0% / target 10.5% printed “133% of the guided expansion assumed achieved and held” on a run modelling a contraction, and `target = trailing` was a ZeroDivisionError in a delivered sentence. Only the printed statistic is repaired here. **Whether the corridor should be able to order the base terminal margin below the bear at all is P8.17 — jointly unsatisfiable with Rules 2 and 3 in that shape, OWNER'S CALL, deliberately OPEN** — so a run that meets it reports it and does not re-derive the corridor.)*
 
 ---
 

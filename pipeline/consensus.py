@@ -712,7 +712,12 @@ def drop_ytd_stubs(annual_rows, quarterly_rows, value_key="reportedEPS",
                     reason="annual.ytd_stub" if partial_year else "annual.quarter_missing",
                     detail=(f"period ends {4 - len(same)} quarter(s) before the fiscal year "
                             f"end {fy} — a year-to-date partial") if partial_year else
-                           (f"row IS the fiscal year end {fy}, but only {len(same)} quarters "
+                           # v64 / P8.13: this said "the fiscal year end {fy}" and printed the
+                           # LATTICE point, so on the filer this branch now reaches at all the
+                           # message named 2026-12-31 for a year that ends 2026-12-26. The
+                           # recorded end leads and the lattice point follows it in brackets.
+                           (f"row IS the fiscal year end {d} (the year ending on the {fy} "
+                            f"lattice point), but only {len(same)} quarters "
                             f"({', '.join(same)}) exist in the record and they sum to it — the "
                             f"vendor's annual figure inherits its own missing quarter and is "
                             f"understated by one")))

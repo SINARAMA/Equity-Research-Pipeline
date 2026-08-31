@@ -169,10 +169,15 @@ FLOORS = {"C1 docs": 5, "C3 docs": 5,
           # returned PASS. The floor stays as a coarse shrink alarm; the row-level guard is
           # `C14 prior OPEN rows` below, which compares ID SETS against the previous package.
           "C14 defects tracked": 85,
-          # The count of previous-release OPEN ids actually compared. A comparison that
-          # examined nothing may not print PASS: that is C0's whole contract, and this limb
-          # is exactly the shape of check that had been evading it.
-          "C14 prior OPEN rows": 1}
+          # The count of previous-release ids actually compared. A comparison that examined
+          # nothing may not print PASS: that is C0's whole contract, and this limb is exactly
+          # the shape of check that had been evading it.
+          # v64 / P8.48: `C14 prior OPEN rows` was the only denominator here, which declared
+          # the size of the OPEN subset and said nothing about the ninety rows the comparison
+          # was not making. The whole-register denominator is the one that binds now; the OPEN
+          # count stays beside it because the OPEN promise is worded separately and is checked
+          # separately, and a reader is entitled to see both numbers.
+          "C14 prior rows compared": 1, "C14 prior OPEN rows": 1}
 
 
 # ---------------------------------------------------------------- C12 · the price-blind wall
@@ -692,9 +697,19 @@ def check(package=None, root=None, tree=TREE, verbose=True):
             # does so by becoming FIXED or SUPERSEDED, and both keep the row -- so every id
             # that was OPEN in the previous package must still be SOMEWHERE in this one,
             # whatever its status. Absent means deleted, and deleted is the finding.
+            # v64 / P8.48: the comparison landed for P8.3 covering the OPEN rows ONLY, and that
+            # left the other ninety rows guarded by nothing but the coarse total-count floor
+            # this limb was written because it could not bind. A FIXED row IS the record that a
+            # repair has a test — id, test file and probe string — so deleting one deletes the
+            # only thing C14 checks a repair against, and the row's own claim with it. Every id
+            # in the previous register is compared now, whatever its status. The two failures
+            # stay worded apart: an OPEN row deleted breaks the promise CLAUDE.md makes in so
+            # many words, a FIXED or SUPERSEDED row deleted breaks the register's other one,
+            # and a message that blurred them would leave the reader guessing which.
             prev_pkg, prev_why = _previous_package(package)
             if prev_pkg is None:
-                counts["C14 prior OPEN rows"] = 0
+                counts["C14 prior rows compared"] = counts["C14 prior OPEN rows"] = 0
+                skipped["C14 prior rows compared"] = prev_why
                 skipped["C14 prior OPEN rows"] = prev_why
                 say(f"  SKIP  the previous-release OPEN-row comparison DID NOT RUN: {prev_why}. "
                     f"Nothing here can see an OPEN row deleted, so the register is UNVERIFIED "
@@ -705,26 +720,46 @@ def check(package=None, root=None, tree=TREE, verbose=True):
                     prev_rows = _register_rows(proot, os.path.basename(prev_pkg))
                 finally:
                     shutil.rmtree(ptmp, ignore_errors=True)
-                prev_open = sorted({d["id"] for d in prev_rows if d["status"] == "OPEN"})
+                pname = os.path.basename(prev_pkg)
+                # d["status"] indexed, never .get: a prior row with no status is a broken
+                # register, and guessing a status for it would be inventing the very fact the
+                # comparison turns on.
+                prev_status = {d["id"]: d["status"] for d in prev_rows}
+                prev_open = sorted(i for i, s in prev_status.items() if s == "OPEN")
+                prev_ids = sorted(prev_status)
+                counts["C14 prior rows compared"] = len(prev_ids)
                 counts["C14 prior OPEN rows"] = len(prev_open)
+
+                lost_open = [i for i in prev_open if i not in seen]
+                lost_other = [i for i in prev_ids if i not in seen and i not in prev_open]
+                for i in lost_open:
+                    bad_reg.append(
+                        f"{i}: was OPEN in {pname} and is GONE from "
+                        f"this register — a row leaves OPEN by becoming FIXED or "
+                        f"SUPERSEDED, which keeps it visible; deleting it loses the defect")
+                for i in lost_other:
+                    bad_reg.append(
+                        f"{i}: stood in {pname} as {prev_status[i]} and is GONE from this "
+                        f"register — a row may change status, it may not disappear. A FIXED "
+                        f"row is the record that the repair has a test, and C14 cannot check "
+                        f"a test it can no longer see named")
+                say(f"  {'PASS' if not (lost_open or lost_other) else 'FAIL'}  "
+                    f"{len(prev_ids)} row(s) in {pname} ({prev_why}); still present here: "
+                    f"{len(prev_ids) - len(lost_open) - len(lost_other)}; "
+                    f"DELETED: {sorted(lost_open + lost_other) or 'none'}")
                 if not prev_open:
                     # Not a pass and not a failure: the prior register had nothing OPEN to
                     # lose. Saying so beats a floor that fails a release for a clean history --
-                    # a gate that cries wolf is a gate people learn to bypass (P7.7).
+                    # a gate that cries wolf is a gate people learn to bypass (P7.7). The
+                    # WHOLE-SET line above still binds, so the register is not unwatched here;
+                    # only this one sub-limb has nothing to look at (v64 / P8.48).
                     skipped["C14 prior OPEN rows"] = (
-                        f"{os.path.basename(prev_pkg)} carries {len(prev_rows)} row(s), none OPEN")
-                    say(f"  SKIP  {os.path.basename(prev_pkg)} has no OPEN rows to compare "
+                        f"{pname} carries {len(prev_rows)} row(s), none OPEN")
+                    say(f"  SKIP  {pname} has no OPEN rows to compare "
                         f"against ({len(prev_rows)} rows read)")
                 else:
-                    lost = [i for i in prev_open if i not in seen]
-                    for i in lost:
-                        bad_reg.append(
-                            f"{i}: was OPEN in {os.path.basename(prev_pkg)} and is GONE from "
-                            f"this register — a row leaves OPEN by becoming FIXED or "
-                            f"SUPERSEDED, which keeps it visible; deleting it loses the defect")
-                    say(f"  {'PASS' if not lost else 'FAIL'}  {len(prev_open)} row(s) OPEN in "
-                        f"{os.path.basename(prev_pkg)} ({prev_why}); still present here: "
-                        f"{len(prev_open) - len(lost)}; DELETED: {lost or 'none'}")
+                    say(f"  {'PASS' if not lost_open else 'FAIL'}  {len(prev_open)} of them "
+                        f"OPEN; DELETED: {lost_open or 'none'}")
             for h in bad_reg[:5]:
                 say(f"          {h}")
         if bad_reg:

@@ -44,6 +44,17 @@ class Inputs:
     roll_days: int = 0          # valuation-date roll from balance-sheet date
     basis: str = "oe"           # "oe" | "fcfe" (cost of equity) or "fcff" (WACC)
 
+    def __post_init__(self):
+        # v64 / P8.36. The percent/decimal guard was fitted to dcf(), rates() and
+        # cost_of_equity() in v61 and stopped there, so the CONSTRUCTOR that carries the rate
+        # into every one of them was never checked: `Inputs(r=9.7, g=0.02, ...)` built
+        # cleanly and each downstream method then had to re-discover the unit for itself.
+        # The boundary is guarded where the object is made, which is one place instead of
+        # nine. Rates are decimals here -- 9.7% is 0.097, never 9.7.
+        _assert_decimal_rate("Inputs(): r", self.r)
+        _assert_decimal_growth("Inputs(): g", self.g)
+        _assert_decimal_rate("Inputs(): tax", self.tax, allow_zero=True)
+
 @dataclass
 class Scenario:
     """One operating path = one lattice cell (rule 20(c): cause, revenue,
@@ -59,10 +70,33 @@ class Scenario:
     da: list = field(default_factory=list)       # D&A path
     capex_pct: bool = False
     da_pct: bool = False
-    term_opm: float = 0.0
+    # v64 / P8.39. THIS DEFAULTED TO 0.0 AND A ZERO TERMINAL MARGIN IS A ZERO TERMINAL VALUE.
+    # `dcf()` computes `nopat_T1 = rev * (1 + g) * s.term_opm * (1 - tax)`, so a Scenario built
+    # without `term_opm` returned a DCF whose whole terminal block was EXACTLY ZERO, with no
+    # raise anywhere: on rev0 1000 / g 5% / opm 12% / capex 5% / da 4% at r 9%, ps came back
+    # $3.7954 with pv_tv 0.00 and tv_share 0.0000, against $12.7075 and tv_share 0.7013 at
+    # term_opm = 0.12 -- +234.8%. The sibling `term_roic = 0.0` on the next line looks like the
+    # same kind of default and is NOT: it is a documented sentinel meaning "use the discount
+    # rate" (218z row 18). dcf() already raises on a percent r, on a percent g and on
+    # term_roic <= g; it accepted the one input that silently deletes 70% of the value.
+    # The default is now a SENTINEL and an absent terminal margin RAISES at the construction
+    # site -- the same reasoning that made divs_window (P4.1) and recognition_share (P4.19)
+    # raise. A company with no terminal margin states 0.0; it does not stay silent.
+    term_opm: float = None
     term_roic: float = 0.0      # 0 = USE THE DISCOUNT RATE (218z row 18, v60).
                                 # reinvestment = g / term_roic (rule 130)
     label: str = ""
+
+    def __post_init__(self):
+        if self.term_opm is None:
+            raise ValueError(
+                "Scenario(): term_opm is missing. It is the TERMINAL operating margin and it "
+                "is required -- until v64 it defaulted to 0.0, which makes the terminal value "
+                "exactly zero and deletes about 70% of a typical DCF ($3.7954/share against "
+                "$12.7075, +234.8%) with no error anywhere. Unlike term_roic (0.0 is the "
+                "documented 'use the discount rate' sentinel, 218z row 18), 0.0 here is not a "
+                "sentinel -- it is a claim. State the terminal margin explicitly; state 0.0 "
+                "only where the terminal really carries no operating margin.")
 
 # ---------------------------------------------------------------- units guard (v61 / P4.15)
 
@@ -87,6 +121,34 @@ def _assert_decimal_rate(name, x, allow_zero=False):
             f"against $2.43 at r = 0.097, and rates(4.25, 1.10, 4.33) returns ke = 9.013.")
 
 
+def _assert_decimal_growth(name, x):
+    """The same boundary for a GROWTH rate, which differs from a discount rate in one way
+    only: it may be negative. v64 / P8.36 — this check was written INLINE in dcf() and
+    nowhere else, so `ddm(inp, path, g_term=7.5)` computed a terminal on (1 + 7.5)/(r - 7.5),
+    returned a negative per-share number and raised nothing. A rule that lives in one
+    function's body is a rule that stops at that function; it lives here now and every
+    growth-taking entry point calls it."""
+    if not (isinstance(x, (int, float)) and x == x and -1.0 < x < 1.0):
+        raise ValueError(
+            f"{name} = {x!r} is not a DECIMAL growth rate (-1 < {name} < 1 required). 2% "
+            f"terminal growth is 0.02, never 2.0 — the same percent/decimal boundary as r "
+            f"(v61/P4.15, extended to every entry point v64/P8.36).")
+
+
+# THE ENUMERATION, v64 / P8.36. P4.15's guard was applied to dcf(), rates() and
+# cost_of_equity() by HAND, from a list written in a report — and epv_floor(), epv(), ddm()
+# and residual_income() were simply not on that list, so all four still took a PERCENT
+# silently (epv_floor(8000.0, 0.25, 7.5, 0.0, 1000.0)['ps'] = 0.40 against 40.00 at 0.075,
+# a 100x error in the constructor rule 211 names as owning the structural floor). A
+# hand-written list of guarded call sites is exactly the artefact that let four of them
+# survive, so the parameter NAMES are declared here instead and pipeline/test_engine.py
+# enumerates every public entry point through inspect.signature rather than re-typing them.
+DECIMAL_RATE_PARAMS = frozenset({"r", "rf", "erp", "crp", "size", "illiq",
+                                 "kd_pretax", "wacc", "tax"})
+DECIMAL_GROWTH_PARAMS = frozenset({"g", "g_term"})
+RATE_PARAMS = DECIMAL_RATE_PARAMS | DECIMAL_GROWTH_PARAMS
+
+
 # ---------------------------------------------------------------- core DCF
 
 def dcf(inp: Inputs, s: Scenario, r=None, g=None):
@@ -106,10 +168,9 @@ def dcf(inp: Inputs, s: Scenario, r=None, g=None):
     # discounting collapses and ps comes back $0.02/share against $2.43 at r = 0.097 —
     # a plausible-looking number, no warning, and the whole chain downstream of it moves.
     _assert_decimal_rate("dcf(): r", r)
-    if not -1.0 < g < 1.0:
-        raise ValueError(
-            f"dcf(): g = {g!r} is not a DECIMAL growth rate (-1 < g < 1 required). 2% terminal "
-            f"growth is 0.02, never 2.0 — the same percent/decimal boundary as r (v61/P4.15).")
+    # v64 / P8.36: the growth check that used to be written out here is now the shared
+    # _assert_decimal_growth, because ddm() needed the identical rule and did not have it.
+    _assert_decimal_growth("dcf(): g", g)
     rev, pv, rows = s.rev0, 0.0, []
     n = len(s.growth)
     for i in range(n):
@@ -155,6 +216,11 @@ def residual_income(inp: Inputs, roe_path, payout_path, omega, r=None):
     """RI = NI - r*B; TV = last RI * omega / (1 + r - omega). Book-quality
     trap (rule 133): impaired book overstates RI — audit before weighting."""
     r = inp.r if r is None else r
+    # v64 / P8.36. P4.15's percent/decimal guard was fitted to dcf/rates/cost_of_equity only
+    # and this entry point was not on that hand-written list, so a percent `r` arrived here
+    # unchallenged: the RI charge r*B and the terminal omega/(1 + r - omega) both invert and
+    # the function returned a per-share number rather than an error. Same boundary, same rule.
+    _assert_decimal_rate("residual_income(): r", r)
     B, pv = inp.book0, 0.0
     for i, roe in enumerate(roe_path):
         ni = B * roe
@@ -168,19 +234,45 @@ def residual_income(inp: Inputs, roe_path, payout_path, omega, r=None):
 
 # ---------------------------------------------------------------- EPV floor
 
-def epv(inp: Inputs, ebit_norm_lines: dict, r=None):
+def epv(inp: Inputs, ebit_norm_lines: dict, wacc=None):
     """Growth-free floor (rule 119; gate-exempt, NOT one of the four central
     methods). ebit_norm_lines: {label: amount} — print as the add-back audit
     table (rule 134); each line carries its own disclosed/estimated tag.
     NOTE (v35): the lines passed here must already be ANNUAL amounts. For the
     rule-211 trailing-8Q construction use epv_floor(), which owns the ÷2
-    annualization and is conformance-gated — do not re-derive that bridge."""
-    r = inp.r if r is None else r
+    annualization and is conformance-gated — do not re-derive that bridge.
+
+    *** v64 / P8.37 — THIS CAPITALISED AN ENTERPRISE STREAM AT THE COST OF EQUITY. ***
+    The parameter was `r=None` defaulting to `inp.r`, and `inp.r` is the COST OF EQUITY on
+    this module's own default `basis="oe"`. The body then discounted EBIT x (1 - tax) — an
+    ENTERPRISE stream — at that rate and added `inp.net_cash`, which is exactly the pairing
+    dcf()'s v32 warning forbids in terms: "enterprise stream + WACC + net_cash, or equity
+    stream + Ke + net_cash=0." Measured on normalized EBIT 4000, tax 25%, net cash -8000,
+    shares 1000: $22.9278/share at Ke 9.7% against $32.0000 from epv_floor() at WACC 7.5%
+    on the SAME earnings base — $9.07/share, 39.6%, between two shipped constructors of one
+    object, with nothing asserting they agree. The rate is now NAMED `wacc` so the call site
+    states the basis, `inp.r` is only taken where `inp.basis == "fcff"` (i.e. inp.r IS the
+    WACC), and every other basis has to say the rate out loud."""
+    if wacc is None:
+        if inp.basis != "fcff":
+            raise ValueError(
+                f"epv(): no `wacc` given and inp.basis = {inp.basis!r}, so inp.r = "
+                f"{inp.r!r} is a COST OF EQUITY. This function capitalises an ENTERPRISE "
+                f"stream (EBIT x (1 - tax)) and then adds net_cash as an equity bridge, so "
+                f"the rate must be the WACC — dcf()'s v32 warning names the mismatched "
+                f"pairing as forbidden. Until v64 it silently used inp.r: measured $22.9278 "
+                f"per share against epv_floor()'s $32.0000 on the same earnings base, 39.6% "
+                f"apart. Pass wacc=<the run's WACC>, or build Inputs with basis='fcff' where "
+                f"inp.r already is it.")
+        wacc = inp.r
+    # v64 / P8.36: same percent/decimal boundary as dcf() — this entry point was not on
+    # P4.15's hand-written list, so epv(inp, lines, 7.5) returned ps 0.40 against 40.00.
+    _assert_decimal_rate("epv(): wacc", wacc)
     ebit = sum(ebit_norm_lines.values())
-    ops = ebit * (1 - inp.tax) / r
+    ops = ebit * (1 - inp.tax) / wacc
     equity = ops + inp.net_cash
-    return dict(ps=equity / inp.shares * (1 + r) ** (inp.roll_days / 365),
-                equity=equity, ebit_norm=ebit, audit=ebit_norm_lines)
+    return dict(ps=equity / inp.shares * (1 + wacc) ** (inp.roll_days / 365),
+                equity=equity, ebit_norm=ebit, audit=ebit_norm_lines, wacc=wacc)
 
 
 def epv_floor(ebit_8q_sum, tax, wacc, net_cash, shares, addback_lines=None,
@@ -207,6 +299,16 @@ def epv_floor(ebit_8q_sum, tax, wacc, net_cash, shares, addback_lines=None,
     Returns the printable bridge, every line visible (rule 211: a floor a reader
     cannot reconstruct is not a floor)."""
     from constants import EPV_WINDOW_QUARTERS
+    # v64 / P8.36. THIS IS THE ONE THAT MATTERED MOST AND IT WAS THE ONE LEFT OUT.
+    # P4.15 guarded dcf(), rates() and cost_of_equity() from a hand-written list; epv_floor()
+    # -- the constructor rule 211 names as OWNING the structural-floor bridge, and the floor
+    # is a rule-209 bear-adequacy reference -- was not on it. `epv_floor(8000.0, 0.25, 7.5,
+    # 0.0, 1000.0)['ps']` returned 0.40 against 40.00 at wacc = 0.075: a floor 100x too small,
+    # printed with its full audit bridge, every line of it internally consistent. macro.py
+    # emits PERCENT, so this boundary is live and not hypothetical. `tax` is guarded on the
+    # same line for the same reason -- a tax of 25 rather than 0.25 flips nopat's sign.
+    _assert_decimal_rate("epv_floor(): wacc", wacc)
+    _assert_decimal_rate("epv_floor(): tax", tax, allow_zero=True)
     q = EPV_WINDOW_QUARTERS if quarters is None else quarters
     lines = dict(addback_lines or {})
     adj = ebit_8q_sum + sum(lines.values())
@@ -232,6 +334,12 @@ def ddm(inp: Inputs, div_path, g_term, r=None):
     """Dividend discount — Tier 1 only where payout is the actual value driver;
     buyback trap per rule 133 (count net buybacks or don't use DDM)."""
     r = inp.r if r is None else r
+    # v64 / P8.36. Neither rate was checked here — P4.15's guard was fitted to three named
+    # functions and ddm() was not one of them. `ddm(Inputs(r=7.5, ...), [100.]*5, 0.02)['ps']`
+    # returned 0.0133 against 1.6964 at r = 0.075, and a percent `g_term` inverts the Gordon
+    # terminal outright ((1 + 7.5)/(r - 7.5) is negative) without a word.
+    _assert_decimal_rate("ddm(): r", r)
+    _assert_decimal_growth("ddm(): g_term", g_term)
     pv = sum(d / (1 + r) ** (i + 1) for i, d in enumerate(div_path))
     tv = div_path[-1] * (1 + g_term) / (r - g_term)
     pv += tv / (1 + r) ** len(div_path)
@@ -245,9 +353,10 @@ def lattice(values: dict, leg_probs: dict, cond: dict = None, overrides: dict = 
                cell key = sorted leg letters, e.g. {"g":..,"m":..,"gm":..,"gmc":..}
     leg_probs: {leg: p} conditional on the regime (evidenced -> justified;
                unevidenced -> <=0.6 per rule 72)
-    cond:      optional named conditional probabilities {("m","c"): p_m_given_c, ...}
-               — a stated dependency, never a silent correlation. Applied as
-               p(m | c in cell) where provided.
+    cond:      named conditional probabilities, BOTH BRANCHES REQUIRED (v64/P8.42):
+               {("m","c"): p(m | c), ("m","!c"): p(m | not c), ...} — a stated
+               dependency with its own evidence on each side, never a silent
+               correlation. Supplying one branch without the other RAISES.
     overrides: optional {cell: weight} judgment re-weights (stated reason in memo);
                renormalized to sum 1 with the computed cells.
     Returns dict(composite=..., table=[(cell, weight, value)...]).
@@ -257,16 +366,49 @@ def lattice(values: dict, leg_probs: dict, cond: dict = None, overrides: dict = 
     values = {norm(k): v for k, v in values.items()}
     cells = [''.join(c) for r in range(1, len(legs) + 1)
              for c in itertools.combinations(legs, r)]
+    # v64 / P8.42. `cond` USED TO CARRY ONE HALF OF A CONDITIONAL AND THE CODE INVENTED THE
+    # OTHER. The loop below read `if leg == a and b in cell: pl = pab`, so p(m | c) was applied
+    # in the cells containing c and the UNCONDITIONAL leg_probs[m] was used everywhere else --
+    # i.e. p(margin | NO capex) could not be entered at all and was fixed by fiat at the
+    # marginal. SKILL.md:794 is explicit that the two are different objects: "p(margin | capex)
+    # != p(margin | no capex), STATED WITH EVIDENCE — never a silent correlation." The
+    # substitution is not neutral: on leg_probs {"g":0.5,"m":0.6} with cond {("m","g"):0.9} it
+    # lifts the EFFECTIVE marginal p(m) from the stated 0.60 to 0.75 -- past SKILL.md:840's 0.6
+    # ceiling for an unevidenced leg -- and moves the composite 128.7500 -> 131.9231 (2.41%)
+    # against the same lattice with p(m | not g) stated at 0.30. Both branches are now
+    # required and a half-supplied pair raises, because the missing half was never absent from
+    # the arithmetic; it was only absent from the caller's evidence.
+    paired = {}
+    for key, p in (cond or {}).items():
+        a, b = key
+        if b.startswith("!"):
+            continue
+        if (a, "!" + b) not in (cond or {}):
+            raise ValueError(
+                f"lattice(): cond gives p({a} | {b}) = {p!r} but no p({a} | not {b}). Until "
+                f"v64 the not-{b} branch silently reused the UNCONDITIONAL leg_probs[{a!r}] = "
+                f"{leg_probs.get(a)!r}, which states a dependency on one side and denies it on "
+                f"the other and lifted the effective marginal p({a}) past the stated one "
+                f"(0.60 -> 0.75 measured, worth 2.41% of the composite). SKILL.md:794 requires "
+                f"both, each with its own evidence. Add ({a!r}, {'!' + b!r}): p({a} | not {b}).")
+        paired[(a, b)] = (p, cond[(a, "!" + b)])
+    for key in (cond or {}):
+        a, b = key
+        if b.startswith("!") and (a, b[1:]) not in cond:
+            raise ValueError(
+                f"lattice(): cond gives p({a} | not {b[1:]}) but no p({a} | {b[1:]}). Both "
+                f"branches of a stated dependency are required (SKILL.md:794, v64/P8.42); a "
+                f"lattice that states one and leaves the other to leg_probs is asserting a "
+                f"correlation it has not evidenced. Add ({a!r}, {b[1:]!r}).")
     w = {}
     for cell in cells:
         p = 1.0
         for leg in legs:
             inc = leg in cell
             pl = leg_probs[leg]
-            if cond:
-                for (a, b), pab in cond.items():
-                    if leg == a and b in cell:
-                        pl = pab
+            for (a, b), (p_given, p_not_given) in paired.items():
+                if leg == a:
+                    pl = p_given if b in cell else p_not_given
             p *= pl if inc else (1 - pl)
         w[cell] = p
     # v61 / P4.16. `values` was normalised through norm() and `overrides` was not, so an
@@ -564,7 +706,7 @@ T_INT  = [(-0.20, 0), (-0.20 + 1e-9, 2), (-0.05, 4), (0.05, 5), (0.15, 6), (0.25
 # which is the case scoring.md's justification was actually written about.
 T_ASYM = [(0.0, 0), (0.5, 2), (1.0, 4), (1.5, 5.5), (2.0, 7), (3.0, 8.5), (4.0, 10)]
 
-def f1_at_price(price, values, hp_prices, probs, divs=0.0):
+def f1_at_price(price, values, hp_prices, probs, divs=0.0, cap_bound=False):
     """F1 at a given price. In range: 0.60 hold + 0.25 intrinsic + 0.15 asymmetry.
 
     *** v34 FIX — the script contradicted the rulebook and the gap was 1.05 of E. ***
@@ -592,6 +734,17 @@ def f1_at_price(price, values, hp_prices, probs, divs=0.0):
                         bull and negative at or above it; T_ASYM is continuous through the
                         origin and floors at 0. An above-bull price is not unmeasurable --
                         it is maximally unfavourable, and it is scored that way.
+
+    *** v64 / P8.35 — AND THE RULE-206 CAP WAS THE SECOND TERM THIS FUNCTION DID NOT CARRY. ***
+    P3.2 fixed the missing dividend here in v60; the leading-indicator cap on E (rule 206,
+    `f1_block`'s `cap_bound`) was still absent, so the two F1s went on disagreeing on any
+    cap_bound run. `exit_targets` solves against THIS function, and on a cap_bound run it
+    published a buy price and a T1 at which the run's own `f1_block` chain scores 1.20 and
+    0.20 BELOW the target it named them for. Under the cap E <= 6.0, so the maximum
+    attainable total is 4.2 + 0.3Q and at Q = 2.0 no price reaches 6.0 or 5.0 at all. The
+    flag is carried here and applied exactly as f1_block applies it, so the structural
+    identity `f1_at_price(p, ...) == f1_block(p, ...)["f1"]` holds for BOTH values of it —
+    which is the only check that keeps these two F1s from drifting apart a third time.
     """
     # v60: `divs` WAS ABSENT. The scored chain's `f1_engine.f1_block` uses
     # (hp + divs - price)/price and this used (hp - price)/price, so every delivered
@@ -606,16 +759,20 @@ def f1_at_price(price, values, hp_prices, probs, divs=0.0):
     if price > values["bear"]:
         asym = _interp((values["bull"] - price) / (price - values["bear"]), T_ASYM)
         from constants import E_HOLD, E_INT, E_ASYM
-        return E_HOLD * hold_s + E_INT * int_s + E_ASYM * asym
-    # price <= bear: asymmetry n/m -> pro-rata redistribution, rule 209a(iii). NEVER 0.0 x 0.15.
-    # Weights come from constants.py, derived, never hand-typed: hand-typing 0.706/0.294
-    # is what put this number in three files at once and is why they drift.
-    from constants import E_HOLD_NM, E_INT_NM
-    return E_HOLD_NM * hold_s + E_INT_NM * int_s
+        e = E_HOLD * hold_s + E_INT * int_s + E_ASYM * asym
+    else:
+        # price <= bear: asymmetry n/m -> pro-rata redistribution, rule 209a(iii). NEVER
+        # 0.0 x 0.15. Weights come from constants.py, derived, never hand-typed: hand-typing
+        # 0.706/0.294 is what put this number in three files at once and is why they drift.
+        from constants import E_HOLD_NM, E_INT_NM
+        e = E_HOLD_NM * hold_s + E_INT_NM * int_s
+    # v64 / P8.35: the rule-206 cap, read from constants exactly as f1_block reads it.
+    from constants import E_CAP
+    return min(e, E_CAP) if cap_bound else e
 
 def exit_targets(values, hp_prices, probs, q_score, wE=0.70, wQ=0.30,
                  targets=(6.0, 5.0, 4.0), step=0.01, others_contrib=None,
-                 divs=0.0):
+                 divs=0.0, cap_bound=False):
     """Rule 223 (design A), re-weighted v33. Solve the prices at which the total score
     reaches each target, Factor Q held at the run's value.
     Weights v6 (owner-set 2026-08-29, v33): Score = 0.70E + 0.30Q. TWO factors.
@@ -636,14 +793,25 @@ def exit_targets(values, hp_prices, probs, q_score, wE=0.70, wQ=0.30,
     below the bear value. We scan downward from 1.5 x bull and return the HIGHEST price
     at which the score first reaches the target (the crossing the exit plan means);
     None where no price in (0.5 x bear, 1.5 x bull) reaches it — the memo then says so.
-    Buy price = the 6.0 solution; T1 = 5.0 (sell half); T2 = 4.0 (sell the rest)."""
+    Buy price = the 6.0 solution; T1 = 5.0 (sell half); T2 = 4.0 (sell the rest).
+
+    *** v64 / P8.35 — cap_bound. *** This solved against an f1_at_price that carried no
+    rule-206 cap, so on a cap_bound run it returned prices for targets the run cannot
+    reach: on the engine's own $100 fixture with cap_bound=True and Q = 2.0 it published
+    {6.0: 90.56, 5.0: 98.46, 4.0: 107.05}, and $90.56 scores 0.70 x 6.0 + 0.30 x 2.0 =
+    4.80 on the run's own f1_block chain — 1.20 below the 6.0 it is named for. Under the
+    cap the maximum attainable total is 4.2 + 0.3Q, so at Q = 2.0 the 6.0 and 5.0 targets
+    have no solution and this function owes None BY ITS OWN DOCSTRING three lines up. It
+    bites on every run with Q < 6.0 — the HOLD/SELL memos, which SKILL.md:1078 says
+    "print the buy price only", so the one number they print was the wrong one."""
     if others_contrib is not None:
         raise TypeError(
             "exit_targets(): `others_contrib` was removed in v33 -- Factors M and S no longer "
             "exist (rules 205-206). Passing it inflates every target. Drop the argument.")
 
     def total(price):
-        return wE * f1_at_price(price, values, hp_prices, probs, divs) + wQ * q_score
+        return wE * f1_at_price(price, values, hp_prices, probs, divs,
+                                cap_bound=cap_bound) + wQ * q_score
     out = {}
     hi, lo = 1.5 * values["bull"], 0.5 * values["bear"]
     n = int((hi - lo) / step)

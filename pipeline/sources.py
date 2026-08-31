@@ -506,11 +506,38 @@ WORKSTATION_HOST = "my.apps.factset.com"
 # price-saturated page in the terminal. A false negative in a wall check is the failure mode
 # that matters, and it was one missing character.
 import re as _re
+
+# v64 · P8.49. ONE AMOUNT PATTERN FOR EVERY PRICE DETECTOR IN THIS FILE, AND IT IS THE SAME
+# STRING THE GATE USES. Every detector here hard-required TWO decimal places, so `$180.5` and
+# `USD 1,306.3` walked straight through `assert_clean` and straight past `strip_quote_banner`
+# — the identical one-decimal hole P8.7 had just closed in C12/C12b's header limb, still open
+# in the RUNTIME half, which is the half a live analysis actually calls. A wall whose gate
+# refuses a price its runtime accepts is not a wall.
+#
+# The resolution is one-OR-TWO decimals, never one-or-more: a threshold is a round magnitude
+# ($10bn, $50/month, 2.5%) and `_MAGNITUDE` plus the trailing `\b` refuse `$10.5bn` and
+# `$26.275 billion`, which is the false positive leg A hit in a transcript. MEASURED, not
+# argued, because P1.9 (this family of regex once carried the very hole it was written to
+# catch) and P2.3 (a regex fix that narrowed while its test watched a dead detector) both
+# happened here: over the real v63 package's 555,505 runtime characters the widened form
+# reports 43 quote matches, exactly what the two-decimal form reported — zero additional hits.
+#
+# It is DEFINED here rather than imported from `consistency._PRICE_AMOUNT` on purpose: this
+# module ships and runs inside an analysis, the gate does not, and a runtime module that
+# imports the build gate is a dependency the package should not carry. The two are held equal
+# by a test instead (`test_sources.py`, P8.49), so a future edit to either one fails the build
+# rather than silently re-opening the gap between them.
+_PRICE_AMOUNT = r"\d[\d,]*\.\d{1,2}\b"
+
 # QUOTE_RE was REMOVED v60 — it was superseded by QUOTE_STRICT in v59 but left defined,
 # and test_sources.py went on asserting against it while the live detector regressed.
 # A dead detector that still has a passing test is worse than no test.
+# v64 · P8.49: the STRIP half moves with the DETECT half. It required an EXACTLY-TWO-DIGIT
+# decimal, so a banner reading `(GWW-US) $ 1,306.3` was left standing by the stripper — and once the detector below
+# was widened, that line would have been detected and then unstrippable, which fails closed but
+# leaves a run with no way through. Strip and detect share the amount pattern now.
 BANNER_RE = _re.compile(
-    r"[^\n]*\(\s*[A-Z.\-]{1,8}\s*\)\s*\$\s*[\d,]+\.\d{2}[^\n]*", _re.M)
+    r"[^\n]*\(\s*[A-Z.\-]{1,8}\s*\)\s*\$\s*" + _PRICE_AMOUNT + r"[^\n]*", _re.M)
 # Post-lock-only fields that ride in the same shell and must go with the banner.
 # THE LABEL AND ITS VALUE ARE ON SEPARATE LINES. The workstation renders `PE\n33.16`, so a
 # label-only pattern strips the word and LEAVES THE NUMBER -- which is worse than not stripping
@@ -637,7 +664,13 @@ _MAGNITUDE = r"(?!\s*(?:billion|million|trillion|bn|mm?|k)\b)"
 # past `\s?`. `QUOTE_RE` was left defined but unreferenced, and test_sources still
 # asserted the whitespace property AGAINST THE DEAD DETECTOR — which is why 140/140
 # passed over a live hole. One character, twice.
-QUOTE_STRICT = _re.compile(r"\$\s*\d[\d,]*\.\d{2}\b" + _MAGNITUDE, _re.I)
+# v64 · P8.49. AN EXACTLY-TWO-DIGIT DECIMAL HARD-REQUIRED CENTS, and a quote does not always
+# print them: this detector — the live one, called by `assert_clean` on every pre-lock read
+# — returned False on
+# `$180.5`. The amount is now the shared `_PRICE_AMOUNT`, one or two decimals, and `_MAGNITUDE`
+# still refuses `$10.5bn` and `$26.275 billion` in prose. Measured over the real package's
+# runtime text: 43 matches before, 43 after.
+QUOTE_STRICT = _re.compile(r"\$\s*" + _PRICE_AMOUNT + _MAGNITUDE, _re.I)
 DERIVED_PRICE = [
     (_re.compile(r"\bP\s*/\s*E\s*\(x\)|\bP/E\b\s*[:\t ]*\d", _re.I), "a P/E multiple"),
     (_re.compile(r"\bPEG\s*\(x\)", _re.I), "a PEG multiple"),
@@ -657,9 +690,12 @@ DERIVED_PRICE = [
     (_re.compile(r"Div(?:idend)?\s*Yield", _re.I), "the dividend yield"),
     (_re.compile(r"52[- ]?W(?:ee)?k\s*(?:Range|High|Low)", _re.I), "a 52-week extreme"),
     (_re.compile(r"Enterprise\s+Value|\bEV\s*\(M\)", _re.I), "enterprise value"),
-    # A bare currency-coded amount with cents is a quote wearing a different hat.
-    (_re.compile(r"\b(?:USD|CAD|EUR|GBP)\s*\d[\d,]*\.\d{2}\b" + _MAGNITUDE),
-     "a currency-coded amount with cents"),
+    # A bare currency-coded amount with decimals is a quote wearing a different hat.
+    # v64 · P8.49: this said "with CENTS" and meant it, two digits exactly — so the workstation's own
+    # `USD 1,306.3` rendering was not a price to it, on the same page that made `Mkt Cap (M)`
+    # the leak leg A read. Same shared amount pattern as the `$` detector and the stripper.
+    (_re.compile(r"\b(?:USD|CAD|EUR|GBP)\s*" + _PRICE_AMOUNT + _MAGNITUDE),
+     "a currency-coded amount with decimals"),
 ]
 
 

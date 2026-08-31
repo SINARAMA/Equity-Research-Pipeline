@@ -457,5 +457,88 @@ try:
 finally:
     shutil.rmtree(_tmp, ignore_errors=True)
 
+print("\n-- v64 / P8.48: a row may change status; it may not DISAPPEAR")
+# P8.3's comparison covered the OPEN rows only, so the other ninety were guarded by the coarse
+# total-count floor that could not bind. A FIXED row is the record that a repair has a test —
+# delete it and C14 has nothing left to check the repair against.
+_tmp = tempfile.mkdtemp()
+try:
+    _prev30 = [_row("R1", "OPEN", "BLOCKING"),
+               _row("R2", "FIXED", test="pipeline/test_r2.py", probe="r2 probe"),
+               _row("R3", "SUPERSEDED")]
+    _p30 = _mkpkg(_tmp, "stock-analysis-v30", {"pipeline/defects.py": _register(_prev30),
+                                               "pipeline/test_r2.py": "# r2 probe\n"})
+    # R2 — FIXED, with a named test — simply deleted. R1 and R3 untouched.
+    _p31 = _mkpkg(_tmp, "stock-analysis-v31",
+                  {"pipeline/defects.py": _register([_row("R1", "OPEN", "BLOCKING"),
+                                                     _row("R3", "SUPERSEDED")])})
+    _buf3 = io.StringIO()
+    with contextlib.redirect_stdout(_buf3):
+        _f3 = C.check(package=_p31, tree=None, verbose=True)
+    _out3 = _buf3.getvalue()
+    _d3 = [str(d) for lab, _t, det in _f3 if lab == "C14" for d in det]
+    _r2 = [d for d in _d3 if d.startswith("R2")]
+    ok(_r2 != [],
+       "P8.48  a FIXED row DELETED from the register fails the gate by name — the OPEN-row set "
+       "was the whole of the comparison, so deleting the row that records a repair AND names "
+       "its test was invisible to everything but a floor of 85 on a register of 98",
+       str(_d3))
+    ok(_r2 and "was OPEN in" not in _r2[0] and "may change status" in _r2[0],
+       "P8.48  and it says WHICH promise broke: a vanished FIXED row is not reported in the "
+       "words of the OPEN-row promise, which is a different sentence in CLAUDE.md",
+       str(_r2))
+    ok(any(d.startswith("R1") for d in _d3) is False,
+       "P8.48  a row that is still there is not reported", str(_d3))
+    ok("C14 prior rows compared" in _out3 and "floor 1" in _out3,
+       "P8.48  and C0 declares the WHOLE-REGISTER denominator, not just the size of the OPEN "
+       "subset — the count that says how much of the register the comparison actually covered",
+       _out3[-500:])
+    # A status CHANGE is legitimate and must not fire: FIXED -> SUPERSEDED, OPEN -> FIXED.
+    _p32 = _mkpkg(_tmp, "stock-analysis-v32",
+                  {"pipeline/defects.py": _register(
+                      [_row("R1", "FIXED", test="pipeline/test_r1.py", probe="r1 probe"),
+                       _row("R2", "SUPERSEDED"), _row("R3", "SUPERSEDED")]),
+                   "pipeline/test_r1.py": "# r1 probe\n"})
+    os.environ[C.PREV_PACKAGE_ENV] = _p30
+    try:
+        _f4 = C.check(package=_p32, tree=None, verbose=False)
+    finally:
+        del os.environ[C.PREV_PACKAGE_ENV]
+    ok(not [d for lab, _t, det in _f4 if lab == "C14" for d in det],
+       "P8.48  every row present, statuses changed — OPEN to FIXED and FIXED to SUPERSEDED — "
+       "is CLEAN. The check is presence, not fixity; a register nobody may edit is a register "
+       "nobody will keep",
+       str([d for lab, _t, det in _f4 if lab == "C14" for d in det]))
+finally:
+    shutil.rmtree(_tmp, ignore_errors=True)
+
+print("\n-- v64 / P8.47: the canary must exercise the check the gate just gained")
+_NC = os.path.join(HERE, "scripts", "negative_control.sh")
+_nc = _sp.run(["bash", _NC], capture_output=True, text=True, timeout=900)
+_nco = _nc.stdout + _nc.stderr
+ok(_nc.returncode == 0 and "PASS — the gate caught" in _nco,
+   "P8.47  the canary still exits 0 on a gate that bites", f"rc={_nc.returncode} {_nco[-300:]}")
+ok("predecessor for the C14 comparison is stock-analysis-v" in _nco,
+   "P8.47  it copies the tree's newest release in beside the known-bad package — built ALONE in "
+   "a temp dir, the package had no predecessor, so C14's prior-register limb (and release.sh's "
+   "C11 step, on the same directory rule) SKIPPED and the canary proved nothing about either",
+   _nco[:400])
+ok("C14  an OPEN defect row deleted from the register" in _nco,
+   "P8.47  and it plants a SECOND loss — an OPEN row deleted, the P8.3 repro — so the canary "
+   "tests the limb the gate gained and not only C10's Kenneth French",
+   _nco[-400:])
+ok("C10  a pinned provider dropped from the registry (Kenneth French)" in _nco,
+   "P8.47  with the Kenneth French limb untouched: it is the loss the owner caught by hand, and "
+   "each limb is named with what it caught rather than left inside one blanket FAIL",
+   _nco[-400:])
+_ncsrc = "\n".join(l for l in open(_NC, encoding="utf-8").read().split("\n")
+                   if not l.lstrip().startswith("#"))
+ok('"ken_french":' in _ncsrc and "beta_industry_ff" in _ncsrc,
+   "P8.47  the original registry cut is still in the script, not merely still in its output")
+ok("NEGATIVE CONTROL CANNOT RUN" in _ncsrc and "PREV_SRC" in _ncsrc,
+   "P8.47  and a missing predecessor is a HARD STOP, not a silent one-limb run — a canary that "
+   "quietly tests less than it claims is the defect it exists to catch",
+   _ncsrc[:200])
+
 print(f"\n  test_regression: {P}/{P+F}")
 sys.exit(1 if F else 0)

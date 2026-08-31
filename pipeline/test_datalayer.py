@@ -393,5 +393,234 @@ raises(lambda: E.form4s(FIXCIK, "2026-06-16", "2026-06-19"), RuntimeError,
        "insider into one and making distinct_buyers/distinct_sellers read 1",
        "rptOwnerName")
 
+# ================================================================ v64 · P8.25-P8.33
+# Appended in the v64 pass, lens L1. Same standard as everything above: every assertion below
+# was run against the stashed v63 originals of drawdowns.py / macro.py / edgar.py / constants.py
+# and FAILED there, and passes against the fix. Still no network: the treasury limb drives the
+# REAL _fetch/_payload_ok path with a fake curl, and the edgar limb runs on the fixture above.
+
+def _px_series(legs, start=dt.date(2016, 1, 4)):
+    """A daily (dates, px) series from [(n_days, end_price)] legs, linear inside each leg."""
+    d = [start]; p = [legs[0][1]]
+    for n, target in legs[1:]:
+        p0 = p[-1]
+        for i in range(1, n + 1):
+            d.append(d[-1] + dt.timedelta(days=1))
+            p.append(p0 + (target - p0) * i / n)
+    return d, p
+
+
+# ---------------------------------------------------------------- P8.25 · recovery is the OWN peak
+print("\n-- P8.25 · an episode closes when it regains ITS OWN peak, never the decayed rolling high")
+# 105.00 peak -> 52.50 -> a 900-day grind back to 73.50: the rolling trailing-2-year high decays
+# onto the rising price, so `dd >= 0` fired while the stock was still ~37% below its peak.
+GD, GP = _px_series([(0, 60.0), (560, 105.00), (100, 52.50), (900, 73.50)],
+                    start=dt.date(2016, 1, 4))
+geps, err = call(lambda: DD.episodes(GD, GP))
+_deep = [e for e in (geps or []) if e["depth"] < -0.45]
+ok(err is None and len(_deep) == 1 and _deep[0]["end"] is None and _deep[0]["recovery_days"] is None,
+   "P8.25  a -50% drawdown that never regains its peak is NOT completed — it closed on the rolling "
+   "trailing-2-year high and reported recovery_days at a price still 37% below the peak",
+   f"{err!r} {[(round(e['depth'],3), e['end'], e['recovery_days']) for e in (geps or [])]}")
+_PXBY = dict(zip(GD, GP))
+ok(err is None and geps is not None and all(_PXBY[e["end"]] >= e["peak"] - 1e-9
+                                            for e in geps if e["end"] is not None),
+   "P8.25  and every episode that IS completed closed at or above its own peak — rule 210's "
+   "analogue takes the worst COMPLETED episode, so an open one entering that set is circular",
+   f"{[(e['peak'], e['end'], None if e['end'] is None else _PXBY[e['end']]) for e in (geps or [])]}")
+_doc = DD.__doc__ or ""
+ok("rolling trailing-2-year high" not in _doc.split("v64 / P8.25")[0],
+   "P8.25  the module docstring no longer instructs the rolling-high behaviour the rule forbids",
+   _doc[:200])
+
+
+# ---------------------------------------------------------------- P8.26 · one episode, one high
+print("\n-- P8.26 · depth is measured from the episode's OWN peak, so the row reconciles")
+# 100.00 on day 0 -> 40.00 on day 784: longer than the 730-day rolling window, which is exactly
+# where the frozen peak and the rolling denominator part company.
+LD, LP = _px_series([(0, 30.0), (400, 100.00), (784, 40.00), (60, 44.0)],
+                    start=dt.date(2016, 6, 1))
+leps, err = call(lambda: DD.episodes(LD, LP))
+_worst = max(leps or [], key=lambda e: -e["depth"], default=None)
+ok(err is None and _worst is not None and abs(_worst["depth"] - (_worst["trough"] / _worst["peak"] - 1)) < 1e-9,
+   "P8.26  depth == trough/peak - 1 exactly — depth was min(p / rolling_2y_high - 1) against a peak "
+   "frozen at episode start, so a -60.00% decline printed -58.89% beside its own peak and trough",
+   f"{err!r} {None if _worst is None else (_worst['peak'], _worst['trough'], _worst['depth'])}")
+ok(err is None and leps is not None
+   and all(abs(e["depth"] - (e["trough"] / e["peak"] - 1)) < 1e-9 for e in leps),
+   "P8.26  and the invariant holds for EVERY episode in the table, not just the worst",
+   f"{[(e['peak'], e['trough'], e['depth']) for e in (leps or [])]}")
+
+
+# ---------------------------------------------------------------- P8.28 · an unmeasurable sigma
+print("\n-- P8.28 · an unmeasurable sigma is None, never the 20% floor wearing a measurement")
+# The peak sits 30 bars into the series, so _sigma3 has <= 60 returns and returns nan.
+ND, NP = _px_series([(0, 100.0), (30, 130.0), (40, 84.5), (30, 88.0)], start=dt.date(2020, 1, 6))
+neps, err = call(lambda: DD.episodes(ND, NP))
+ok(err is None and len(neps or []) == 1 and neps[0]["sigma3"] != neps[0]["sigma3"]
+   and neps[0]["bar"] is None and neps[0]["company_leg"] is None,
+   "P8.28  bar and company_leg are None when sigma3 is nan — `max(0.20, 0.75*s) if s == s else 0.20` "
+   "scored an UNMEASURED sigma as the measured claim 'sigma <= 26.7%' and passed the company leg",
+   f"{err!r} {[(e['sigma3'], e['bar'], e['company_leg']) for e in (neps or [])]}")
+ntbl, err = call(lambda: DD.episode_table(neps))
+ok(err is None and "unmeasurable" in (ntbl or ""),
+   "P8.28  and episode_table NAMES it in the bar and leg columns, exactly as P4.17 made rel_depth do",
+   f"{err!r} {(ntbl or '')[-220:]}")
+meps, err = call(lambda: DD.episodes(SD, SP))          # the P4.17 series: sigma IS measurable
+ok(err is None and meps and all(isinstance(e["company_leg"], bool) and e["bar"] is not None
+                                for e in meps),
+   "P8.28  a MEASURED sigma still yields a bool leg and a numeric bar — the contract changed only "
+   "for the unmeasurable case", f"{err!r} {[(e['bar'], e['company_leg']) for e in (meps or [])]}")
+
+
+# ---------------------------------------------------------------- P8.32 · the band boundary
+print("\n-- P8.32 · a drawdown of exactly 20.00% is IN, and binary floating point does not decide")
+BD_ = [dt.date(2022, 1, 3) + dt.timedelta(days=i) for i in range(400)]
+# The peak is the LAST bar before the drop, so sigma3 at that peak is measurable and the bar is
+# the 20% floor — this limb is about the boundary, not about P8.28's unmeasurable case.
+BP_ = [90.0] * 250 + [95.0] * 49 + [100.0] + [80.0] * 100   # 80.0/100.0-1 == -0.19999999999999996
+beps, err = call(lambda: DD.episodes(BD_, BP_))
+ok(err is None and len(beps or []) == 1 and abs(beps[0]["depth"] + 0.20) < 1e-9,
+   "P8.32  the episode the rule admits AT the 20% boundary is returned — `depth > -min_depth` was "
+   "True on -0.19999999999999996 and the pool came back []",
+   f"{err!r} {[(e['depth'], e['company_leg']) for e in (beps or [])]}")
+ok(err is None and len(beps or []) == 1 and beps[0]["company_leg"] is True,
+   "P8.32  and it QUALIFIES on the company leg at the same boundary, consistently with the filter",
+   f"{err!r} {[(e['bar'], e['company_leg']) for e in (beps or [])]}")
+SP_ = [90.0] * 250 + [95.0] * 49 + [100.0] + [80.5] * 100   # -19.5%: still OUT
+sh, err = call(lambda: DD.episodes(BD_, SP_))
+ok(err is None and sh == [],
+   "P8.32  a -19.5% drawdown is still excluded — the fix is a 1e-9 band, not a widened rule",
+   f"{err!r} {sh!r}")
+
+
+# ---------------------------------------------------------------- P8.29 · latest_results_8k's window
+print("\n-- P8.29 · latest_results_8k normalises its window like every other windowed function")
+FILES["0000-24-0001"] = ["0000-24-0001-index.htm", "ex99-1.htm"]
+_want = ("0000-24-0001", "ex99-1.htm")
+g0, err = call(lambda: E.latest_results_8k(FIXCIK, "2024-06-01", "2024-06-30"))
+ok(err is None and g0 == _want,
+   "P8.29  the padded window locates the results 8-K (the control)", f"{g0!r} {err!r}")
+raises(lambda: E.latest_results_8k(FIXCIK, "2024-6-1", "2024-06-30"), ValueError,
+       "P8.29  '2024-6-1' is REFUSED by name, as form4s/mar_article19/sched13 refuse it — everything "
+       "here compares filing dates as STRINGS, so the unpadded date used to exclude the window "
+       "lexicographically and raise 'NO item-2.02 8-K' over a filing that was in the list, with its "
+       "own '8-Ks seen in that window' evidence line empty and nothing to contradict it",
+       "got '2024-6-1'")
+g2, err = call(lambda: E.latest_results_8k(FIXCIK, dt.date(2024, 6, 1), dt.date(2024, 6, 30)))
+ok(err is None and g2 == _want,
+   "P8.29  and a datetime.date is accepted as it is by form4s/mar_article19/sched13 — it raised a "
+   "bare TypeError from the `<=`, with no .code for interventions.Handler to route (the P7.6 class)",
+   f"{g2!r} {err!r}")
+raises(lambda: E.latest_results_8k(FIXCIK, "2024-06-30", "2024-06-01"), ValueError,
+       "P8.29  an inverted window is a ValueError naming the two dates, not a silent empty scan",
+       "precedes since")
+
+
+# ---------------------------------------------------------------- P8.27 · the treasury month cache
+print("\n-- P8.27 · a treasury month file that GREW since it was cached is re-fetched, or raises")
+UST = tempfile.mkdtemp(prefix="test_ust_")
+os.environ["SEC_CACHE"] = UST
+importlib.reload(M)                            # real _fetch/_payload_ok, cache pointed at UST
+_AUG = os.path.join(UST, "ust_202608.xml")
+_EARLY = _ust([("2026-08-03", 4.10), ("2026-08-04", 4.21)])
+_FULL = _ust([("2026-08-03", 4.10), ("2026-08-04", 4.21), ("2026-08-27", 4.99)])
+
+class _Curl:
+    """A curl that writes `body`, or fails like a box with no network. No process is spawned."""
+    CalledProcessError = subprocess.CalledProcessError
+    body, rc = _FULL, 0
+    @staticmethod
+    def run(cmd, **kw):
+        out = cmd[cmd.index("-o") + 1]
+        if _Curl.rc:
+            open(out, "w").write("")
+            if kw.get("check"):
+                raise subprocess.CalledProcessError(_Curl.rc, cmd)
+            return subprocess.CompletedProcess(cmd, _Curl.rc)
+        open(out, "w", encoding="utf-8").write(_Curl.body)
+        return subprocess.CompletedProcess(cmd, 0)
+
+M.subprocess = _Curl
+open(_AUG, "w", encoding="utf-8").write(_EARLY)      # a cache written on the 5th of the month
+os.utime(_AUG, (dt.datetime(2026, 8, 5).timestamp(),) * 2)
+_Curl.rc = 7                                         # ... and no network to refresh it with
+_e = call(lambda: M.treasury_10y("2026-08-28"))[1]
+ok(isinstance(_e, RuntimeError) and "STALE" in str(_e) and getattr(_e, "code", None) == "macro.treasury_cache_stale",
+   "P8.27  a month cache that stops 24 days before as_of RAISES a coded raise when it cannot be "
+   "re-fetched — treasury_10y('2026-08-28') served ('2026-08-04', 4.21) out of the cache, and the "
+   "monthly file GROWS through the month, so the list was truncated by the CACHE, not by as_of",
+   f"{type(_e).__name__ if _e else None}: {str(_e)[:160]}")
+open(_AUG, "w", encoding="utf-8").write(_EARLY)      # rewrite: the failed fetch removed it
+os.utime(_AUG, (dt.datetime(2026, 8, 5).timestamp(),) * 2)
+_Curl.rc, _Curl.body = 0, _FULL                      # network back: the file must be re-fetched
+v27, err = call(lambda: M.treasury_10y("2026-08-28"))
+ok(err is None and v27 == ("2026-08-27", 4.99),
+   "P8.27  with the fetch available it re-fetches and returns the last print AT OR BEFORE as_of — "
+   "4.21 vs 4.99 is 78bp of risk-free rate into Ke and every DCF", f"{v27!r} {err!r}")
+open(_AUG, "w", encoding="utf-8").write(_FULL)
+os.utime(_AUG, (dt.datetime(2026, 9, 2).timestamp(),) * 2)   # fetched AFTER the month closed
+_Curl.rc = 7                                                  # any fetch now fails
+v27b, err = call(lambda: M.treasury_10y("2026-08-28"))
+ok(err is None and v27b == ("2026-08-27", 4.99),
+   "P8.27  a month file fetched after its month CLOSED is still served from cache — it cannot grow "
+   "again, so the fix does not turn every backtest into a re-fetch it has no network for",
+   f"{v27b!r} {err!r}")
+M.subprocess = _real_sub
+os.environ["SEC_CACHE"] = TMP
+importlib.reload(M)
+
+
+# ---------------------------------------------------------------- P8.30 · the peer-beta leg
+print("\n-- P8.30 · peer_betas is not a discount-rate source, and the CODE says so now")
+_OV = [dict(Symbol="AAA", Beta="1.10", MarketCapitalization="200000000000"),
+       dict(Symbol="BBB", Beta="0.90", MarketCapitalization="100000000000")]
+_pe = call(lambda: M.peer_betas(_OV))[1]
+ok(isinstance(_pe, RuntimeError) and getattr(_pe, "code", None) == "macro.peer_betas_deleted",
+   "P8.30  peer_betas RAISES a coded raise instead of returning a third industry-beta estimate — "
+   "P6.6 struck the leg from four prose sites and left the function shipping, so a leg following "
+   "the code built a three-source composite where every rule pins two",
+   f"{type(_pe).__name__ if _pe else None}: {str(_pe)[:160]}")
+_psrc = inspect.getsource(M.peer_betas)
+ok("NOT A DISCOUNT-RATE SOURCE" in inspect.getsource(M).split("def peer_betas")[0][-400:]
+   and "THIRD industry-beta source" not in _psrc.split("It used to be documented")[0],
+   "P8.30  and the docstring no longer titles it the THIRD industry-beta source a run should "
+   "'report all three' of", _psrc[:220])
+ok(hasattr(M, "peer_betas"),
+   "P8.30  the function is NOT deleted — C11 fails a build on a token that vanishes with no "
+   "deletion marker, and the raise IS the marker")
+
+
+# ---------------------------------------------------------------- P8.31 · the Alpha Vantage budget
+print("\n-- P8.31 · the free-tier 25 is per DAY and the run ceiling is 5")
+ok(getattr(K, "AV_CALLS_PER_DAY", None) == 25 and getattr(K, "AV_CALLS_PER_RUN_CEILING", None) == 5,
+   "P8.31  both budgets exist, each named for its own denominator — data-sources.md:284's per-DAY "
+   "25 was declared as AV_CALLS_PER_RUN, 5x the hard per-run ceiling on line 291",
+   f"day={getattr(K, 'AV_CALLS_PER_DAY', None)!r} run={getattr(K, 'AV_CALLS_PER_RUN_CEILING', None)!r}")
+ok(not hasattr(K, "AV_CALLS_PER_RUN"),
+   "P8.31  and the mis-denominated name is gone, so no caller can size a run off a day's quota",
+   f"{getattr(K, 'AV_CALLS_PER_RUN', None)!r}")
+
+
+# ---------------------------------------------------------------- P8.33 · the n/m haircut comment
+print("\n-- P8.33 · the zero-leg haircut multiplies E, not the score")
+_E, _Q = 7.0, 5.0
+_full = K.W_E * _E + K.W_Q * _Q                                  # 6.40
+_zero = K.W_E * (_E * K._E_DEFINED) + K.W_Q * _Q                 # 5.665
+ok(abs(_full - 6.40) < 1e-9 and abs(_zero - 5.665) < 1e-9 and abs(_zero / _full - 0.885) < 0.001,
+   "P8.33  the arithmetic: at E 7.0 / Q 5.0 the zero-leg score is 5.665, a factor of 0.885 of the "
+   "score — 0.85 is the factor on E, and Q does not move", f"{_full} -> {_zero}")
+_ksrc = inspect.getsource(K)
+# The INSTRUCTION is what the note says before the v64 marker; what follows the marker is the
+# past-tense description of the defect, and it quotes the old claim, so it is stripped before the
+# check — a grep that cannot tell an instruction from a description of a defect proves nothing.
+_kbefore, _kmark, _kafter = _ksrc.partition("# v64 / P8.33")
+ok(bool(_kmark) and "multiplies the WHOLE score" not in _kbefore
+   and "E, not the score" in _kbefore and "0.885" in _kafter,
+   "P8.33  and the comment says so: it claimed the haircut multiplies the WHOLE score by 0.85, "
+   "overstating by 0.225 points of score and contradicting line 16 of its own file and SKILL.md:87",
+   _kbefore[_kbefore.find("NOTE the consequence"):][:200])
+
+
 print(f"\n  test_datalayer: {P}/{P+F}")
 sys.exit(1 if F else 0)

@@ -78,54 +78,45 @@ def _payload_ok(path, expect):
     x = open(path, encoding='utf-8', errors='ignore').read()
     return not _ERROR_PAGE.search(x[:4096]) and bool(re.search(expect, x))
 
-def _fetch(url, name, expect, usable=None):
-    """curl to the cache and return the PATH. `expect` is REQUIRED — an unvalidated cache is
-    exactly what P4.22 was, and a default marker would be the same hole with a nicer name.
+def _download(url, dest, expect):
+    """Fetch UNCONDITIONALLY to `dest` and return it. `dest` is written only on success.
 
-    `usable` is an OPTIONAL second gate on the CACHED file only, for payloads that GROW: it is
-    called with the path and returns None if the cache may be reused, or a one-line reason why it
-    may not. A file can be the right document (`expect`) and still be too old to answer THIS
-    caller's question — see P8.27 at treasury_series.
+    v64 / P8.27. The curl used to write straight over the cache path, so a failed refresh
+    destroyed a payload that was still the best copy on the box. It goes to a `.part` file and is
+    os.replace()d in, which is what lets treasury_series REFUSE a stale month file and still raise
+    the same coded raise on the next run instead of a bare "nothing was cached".
     """
     _ensure_cache()
-    p = os.path.join(_C, name)
-    stale = ''
-    if _payload_ok(p, expect):
-        why = usable(p) if usable is not None else None
-        if why is None:
-            return p
-        stale = why                            # a real document, but not one that covers this as_of
+    part = dest + '.part'
     try:
-        subprocess.run(['curl', '-sS', '-L', '--fail', '-A', 'Mozilla/5.0', url, '-o', p], check=True)
+        subprocess.run(['curl', '-sS', '-L', '--fail', '-A', 'Mozilla/5.0', url, '-o', part], check=True)
     except (subprocess.CalledProcessError, OSError) as e:
-        if os.path.exists(p):
-            os.remove(p)                      # never cache a failure: it is served forever after
-        # v64 / P8.27. A stale-but-valid cache that cannot be refreshed is NOT the same failure as
-        # an empty cache, and it must not be served: serving it is how a print from 24 days before
-        # as_of reached Ke. It is raised, classified, and the message says which of the two
-        # happened, because the operator's next move differs (retry vs. state the date used).
-        if stale:
-            raise MacroRaise(f"macro: the cached {name} is STALE for this as_of ({stale}) and the "
-                             f"re-fetch of {url} FAILED ({type(e).__name__}: {e}). The cache was NOT "
-                             f"served: a monthly treasury file GROWS through the month, so serving it "
-                             f"would return a print dated before as_of as though it were the last one. "
-                             f"Restore network and re-run, or state in the memo which print date you "
-                             f"used and why — never a silently truncated series.",
-                             code="macro.treasury_cache_stale") from e
+        if os.path.exists(part):
+            os.remove(part)                   # never cache a failure: it is served forever after
         raise RuntimeError(f"macro: FETCH FAILED for {url} ({type(e).__name__}: {e}). Nothing was "
                            f"cached. Retry once, or take the documented fallback for this input and "
                            f"say in the memo that it was unavailable — never continue on None.") from e
     time.sleep(0.3)
-    if not _payload_ok(p, expect):
-        peek = open(p, 'rb').read(160)
-        os.remove(p)
+    if not _payload_ok(part, expect):
+        peek = open(part, 'rb').read(160)
+        os.remove(part)
         raise RuntimeError(f"macro: {url} returned a payload with no {expect!r} in it — an error or "
                            f"placeholder page, not the document. First bytes: {peek!r}. It was NOT "
                            f"cached, so a retry is a real retry.")
-    return p
+    os.replace(part, dest)
+    return dest
 
-def _get(url, name, expect, usable=None):
-    return open(_fetch(url, name, expect, usable), encoding='utf-8', errors='ignore').read()
+def _fetch(url, name, expect):
+    """curl to the cache and return the PATH. `expect` is REQUIRED — an unvalidated cache is
+    exactly what P4.22 was, and a default marker would be the same hole with a nicer name."""
+    _ensure_cache()
+    p = os.path.join(_C, name)
+    if _payload_ok(p, expect):
+        return p
+    return _download(url, p, expect)
+
+def _get(url, name, expect):
+    return open(_fetch(url, name, expect), encoding='utf-8', errors='ignore').read()
 
 def _get_path(url, name, expect):
     """Binary-safe sibling of _get: downloads to the cache and returns the PATH.
@@ -207,10 +198,30 @@ def treasury_series(as_of, month=None):
     """
     a = _as_of_date(as_of, 'treasury_series')
     month = month or a.strftime('%Y%m')
-    x = _get("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml"
-             f"?data=daily_treasury_yield_curve&field_tdr_date_value_month={month}",
-             f"ust_{month}.xml", expect=r'<feed[\s>]|<d:NEW_DATE',
-             usable=lambda p: _month_file_covers(p, a, month))
+    url = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml"
+           f"?data=daily_treasury_yield_curve&field_tdr_date_value_month={month}")
+    name, expect = f"ust_{month}.xml", r'<feed[\s>]|<d:NEW_DATE'
+    p = os.path.join(_C, name)
+    # v64 / P8.27. THE CACHE GATE IS HERE, not in _fetch, because the question "is this payload
+    # old?" is only answerable by the caller that knows what as_of it needs. _fetch re-used
+    # ust_YYYYMM.xml on the `expect` marker alone, and that marker matches on day 1 of the month.
+    # A stale-but-valid month file is refused and re-fetched; a re-fetch that cannot happen is a
+    # CODED raise, never a silently truncated series — that is the "a missing input RAISES"
+    # doctrine, and it is load-bearing in the one input that reprices every scenario.
+    stale = _month_file_covers(p, a, month) if _payload_ok(p, expect) else None
+    if stale:
+        try:
+            _download(url, p, expect)
+        except RuntimeError as e:
+            raise MacroRaise(
+                f"treasury_series({month}): the cached {name} is STALE for as_of {a} ({stale}) and "
+                f"the re-fetch FAILED ({str(e)[:120]}). It was NOT served: the treasury monthly file "
+                f"GROWS THROUGH THE MONTH, so serving it returns a print dated before as_of as though "
+                f"it were the last one at or before as_of — in this module's own fixture that is up "
+                f"to 79bp of risk-free rate into Ke and every DCF. Restore the fetch and re-run, or "
+                f"state in the memo which print date was used and why.",
+                code="macro.treasury_cache_stale") from e
+    x = _get(url, name, expect)
     entries = re.findall(r'<entry\b.*?</entry>', x, flags=re.S)
     if not entries and re.search(r'<d:NEW_DATE', x):
         raise RuntimeError(f"treasury_series({month}): the feed carries <d:NEW_DATE> elements but no "
