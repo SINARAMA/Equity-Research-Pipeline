@@ -29,10 +29,30 @@ _UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKi
 _SRC = "https://stockanalysis.com/api/symbol/s/{sym}/history?range={y}Y&period=Daily"
 
 
+RECEIPTS = {}      # (SYMBOL, years, field) -> the density/span stamp of the last load. See px_receipt().
+
+
+def px_receipt(symbol, years=10, field="c"):
+    """The stamp load_public_px() left for that exact (symbol, years, field).
+
+    v64 / P8.13. A series that is SHORT (the issuer listed inside the window) is sound and must
+    not raise; a series that is GAPPY is not. The two used to be the same failure, so this
+    accessor exists to let the caller say which one it has. RAISES when that load never
+    happened — an absent receipt is not a clean one.
+    """
+    k = (symbol.upper(), int(years), field)
+    if k not in RECEIPTS:
+        raise RuntimeError(f"{symbol}: no price receipt for {k} — call load_public_px({symbol!r}, "
+                           f"years={years}, field={field!r}) first. A missing receipt is not a clean one.")
+    return RECEIPTS[k]
+
+
 def load_public_px(symbol, years=10, field="c"):
     """Daily series for a stock, ADR or ETF. field='c' RAW CLOSE (certified); 'a' adjusted (never for episodes).
 
-    Returns (dates, px) — ascending, same contract as drawdowns.load_factset_px.
+    Returns (dates, px) — ascending, same contract as drawdowns.load_factset_px. The completeness
+    stamp for the load is left in RECEIPTS and read back with px_receipt(symbol, years, field);
+    when the span is short of the request, `span_short` is True and `label` says so.
     """
     if field not in ("c", "a"):
         raise ValueError("field must be 'c' (certified) or 'a'")
@@ -44,9 +64,40 @@ def load_public_px(symbol, years=10, field="c"):
     rows = sorted(d["data"], key=lambda x: x["t"])
     data = [(dt.date.fromisoformat(x["t"]), float(x[field])) for x in rows if x.get(field) is not None]
     # Receipt check, same standard as a vendor export (data-sources.md rule 169).
-    exp = int(years) * 251
+    # v64 / P8.13. the expected row count was the REQUESTED years times 251 trading days, with a
+    # 0.90 lower bound — a LISTING-AGE test wearing a completeness test's name. It demanded
+    # nine full years of daily closes for the default 10-year request, so ANY issuer listed
+    # less than nine years ago raised "receipt check FAILED"
+    # on a COMPLETE series and rule 10 rerouted a sound route on a false failure. The shipped
+    # fixture harvest/out/probe_PEG_BSX_CTAS_PAYX_ADP_DE_SPOT_NVO_LIN_RKT.json records exactly
+    # that — "SPOT: 2113 rows against ~2510 expected for 10Y" — and SPOT listed 2018-04, so
+    # 2113 rows IS its complete history; data-sources.md:86 row 12 asks for "from listing date
+    # or 10 years, whichever is shorter". What is receipted now is the DENSITY of the span that
+    # actually came back, which is the completeness test; the SPAN is measured separately and
+    # STAMPED, so a short history (sound, and named) is distinguishable from a gappy one
+    # (fatal), and both from a complete one.
+    if len(data) < 2:
+        raise RuntimeError(f"{symbol}: {len(data)} usable row(s) on field '{field}' — a series needs at "
+                           f"least two dated closes before a density receipt can be computed at all.")
+    span_days = (data[-1][0] - data[0][0]).days
+    span_years = span_days / 365.25
+    exp = span_years * 251
     if not (0.90 * exp <= len(data) <= 1.06 * exp):
-        raise RuntimeError(f"{symbol}: {len(data)} rows against ~{exp} expected for {years}Y — receipt check FAILED")
+        raise RuntimeError(f"{symbol}: {len(data)} rows across {span_years:.2f}y ({data[0][0]}..{data[-1][0]}), "
+                           f"~{exp:.0f} expected at 251 trading days/yr — DENSITY receipt check FAILED. The "
+                           f"series is gappy or double-counted, not merely short; re-request it or take the "
+                           f"documented fallback. A short-but-dense history does NOT land here.")
+    # The 7 days of slack is the feed's range endpoint landing on a weekend/holiday, not a
+    # tolerance on missing history: anything more than a week short of the request is SHORT.
+    span_short = span_days + 7 < int(years) * 365.25
+    RECEIPTS[(symbol.upper(), int(years), field)] = dict(
+        symbol=symbol.upper(), years_requested=int(years), field=field, rows=len(data),
+        first=data[0][0], last=data[-1][0], span_years=round(span_years, 2),
+        expected_rows=round(exp), density=round(len(data) / exp, 4), span_short=span_short,
+        label=(f"SHORT WINDOW: {span_years:.1f}y of the {int(years)}Y requested, dense across what it "
+               f"covers. The series starts {data[0][0]} — the listing date or the feed's limit; name "
+               f"which in the memo, and never call this high an all-time high (drawdowns.ath)."
+               if span_short else f"full {int(years)}Y window, {span_years:.1f}y covered, dense"))
     return [a for a, _ in data], [b for _, b in data]
 
 

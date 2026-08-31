@@ -380,5 +380,99 @@ except SourcingRaise as e:
 check("P4.3 year1_anchor(payload, earnings, None) raises asof.required", got, detail)
 
 
+# ---- P8.18: the vendor's tick is a property of the FIELD, not of one print ---
+# `decimals = min(ticks)` and `_tick(row_value)` counted characters after the "." in a
+# single JSON number, so a STRIPPED TRAILING ZERO read as coarse quotation. These are the
+# eight WSO quarters the 2026-08-30 cache carries, verbatim, including the 2026-06-30 row
+# that prints reportedEPS "4" where its own arithmetic (4.38 + -0.38) pins the value at
+# 4.00 to the cent.
+print("\nP8.18  the decimal tick is the field's finest print, not one row's formatting")
+WSO_W8 = [
+    ("2026-06-30", "2026-07-29", "4.38", "4",      "-0.38",  "-8.6758"),
+    ("2026-03-31", "2026-04-28", "1.68", "1.87",   "0.19",   "11.3095"),
+    ("2025-12-31", "2026-02-17", "1.96", "1.68",   "-0.28",  "-14.2857"),
+    ("2025-09-30", "2025-10-29", "4.29", "3.98",   "-0.31",  "-7.2261"),
+    ("2025-06-30", "2025-07-30", "4.83", "4.52",   "-0.31",  "-6.4182"),
+    ("2025-03-31", "2025-04-23", "2.25", "1.93",   "-0.32",  "-14.2222"),
+    ("2024-12-31", "2025-02-18", "2.1895", "2.37", "0.1805", "8.2439"),
+    ("2024-09-30", "2024-10-23", "4.74", "4.22",   "-0.52",  "-10.9705")]
+_wso = [{"fiscalDateEnding": d, "reportedDate": rd, "estimatedEPS": e, "reportedEPS": a,
+         "surprise": s, "surprisePercentage": p} for d, rd, e, a, s, p in WSO_W8]
+
+
+def _pad(rows):
+    """The SAME payload with the encoder's stripped trailing zeros put back — "4" -> "4.00".
+    Not one measured quantity changes; only the formatting does."""
+    out = []
+    for r in rows:
+        r = dict(r)
+        for k in ("estimatedEPS", "reportedEPS", "surprise", "surprisePercentage"):
+            v = str(r.get(k))
+            if v == "None" or r.get(k) is None:
+                continue
+            if (len(v.split(".")[1]) if "." in v else 0) < 2:
+                r[k] = f"{float(v):.2f}"
+        out.append(r)
+    return out
+
+
+for r_shipped, r_padded in [(_wso, _pad(_wso))]:
+    b_ship = C.bias_and_resolution(r_shipped, AS_OF)
+    b_pad = C.bias_and_resolution(r_padded, AS_OF)
+    check("P8.18 THE INVARIANCE: restoring stripped trailing zeros must not move the "
+          "resolution", abs(b_ship["resolution"] - b_pad["resolution"]) < 1e-12
+          and b_ship["decimals"] == b_pad["decimals"]
+          and b_ship["assertable"] == b_pad["assertable"],
+          f'shipped +/-{b_ship["resolution"]:.4%} (dp {b_ship["decimals"]}, '
+          f'assertable {b_ship["assertable"]}) vs padded +/-{b_pad["resolution"]:.4%} '
+          f'(dp {b_pad["decimals"]}, assertable {b_pad["assertable"]})')
+    check("P8.18 and the bias itself never moved — only the floor it is judged against",
+          abs(b_ship["bias"] - b_pad["bias"]) < 1e-12 and abs(b_ship["bias"] + 0.0528064) < 1e-6,
+          f'{b_ship["bias"]:+.6%}')
+    check("P8.18 WSO reads to the CENT: decimals 2, +/-0.1520%, and the -5.2806% bias is "
+          "ASSERTED", b_ship["decimals"] == 2
+          and abs(b_ship["resolution"] - 0.00151979) < 1e-8 and b_ship["assertable"] is True,
+          f'dp {b_ship["decimals"]} res +/-{b_ship["resolution"]:.4%} '
+          f'assertable {b_ship["assertable"]} — was dp 0, +/-15.1979%, False')
+
+# THE OTHER HALF OF THE ARGUMENT: a vendor that genuinely quotes to the dollar must still
+# read as a $1 tick. It is distinguished by the rest of the FIELD — no fractional digit
+# prints anywhere in the window — where a stripped zero sits beside finer prints.
+_dollar = [{"fiscalDateEnding": d, "reportedDate": _rd(d), "estimatedEPS": e,
+            "reportedEPS": a}
+           for d, e, a in [("2026-06-30", "100", "103"), ("2026-03-31", "98", "101"),
+                           ("2025-12-31", "104", "106"), ("2025-09-30", "96", "99"),
+                           ("2025-06-30", "101", "103"), ("2025-03-31", "99", "102"),
+                           ("2024-12-31", "97", "100"), ("2024-09-30", "102", "104")]]
+bd = C.bias_and_resolution(_dollar, AS_OF)
+check("P8.18 a vendor genuinely quoting to the DOLLAR still reads tick 1.0, not 0.01",
+      bd["decimals"] == 0 and abs(bd["resolution"] - 0.5 / 99.625) < 1e-9,
+      f'dp {bd["decimals"]} res +/-{bd["resolution"]:.4%}')
+
+# V5, the same root cause at the cache boundary. The row-local tick gave the "4" row a
+# tolerance of 0.51 on a $4 EPS, which is wide enough to swallow a surprise corrupted from
+# -0.38 to -0.87; the identical corruption on a row printed "4.00" was caught.
+_wso_pay = {"quarterlyEarnings": [dict(r) for r in _wso]}
+check("P8.18 the real WSO window is internally consistent and still passes V5",
+      C.check_earnings_integrity(_wso_pay) == [], str(C.check_earnings_integrity(_wso_pay)))
+_corrupt = {"quarterlyEarnings": [dict(r) for r in _wso]}
+_corrupt["quarterlyEarnings"][0].update(surprise="-0.87", surprisePercentage="-19.8630")
+f818 = C.check_earnings_integrity(_corrupt)
+check("P8.18 a surprise corrupted -0.38 -> -0.87 on the coarse-printed row is CAUGHT",
+      any(x["period"] == "2026-06-30" and x["field"] == "surprise" for x in f818),
+      str(f818[:1]) or "no failure reported — tol 0.51 swallowed a 0.49 error")
+_corrupt_pad = {"quarterlyEarnings": _pad(_corrupt["quarterlyEarnings"])}
+check("P8.18 and V5's verdict is invariant to the trailing zero too",
+      [dict(x, tol=None) for x in f818]
+      == [dict(x, tol=None) for x in C.check_earnings_integrity(_corrupt_pad)],
+      str(C.check_earnings_integrity(_corrupt_pad)[:1]))
+try:
+    C.bias_and_resolution([dict(r, estimatedEPS="4.38e0") for r in _wso], AS_OF)
+    got, detail = False, "no raise — an exponent print was counted as 0 decimals"
+except SourcingRaise as e:
+    got, detail = e.code == "consensus.tick_unreadable", e.code
+check("P8.18 an exponent-notation print RAISES rather than reading as a $1 tick", got, detail)
+
+
 print(f"\n{'='*58}\n  {ok} passed, {fail} failed\n{'='*58}")
 sys.exit(1 if fail else 0)
