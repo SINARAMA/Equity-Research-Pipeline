@@ -1877,9 +1877,13 @@ present(DS, "Whether Capital IQ can be a pinned provider at all is a separate qu
 
 # -- P11.24 · the Alpha Vantage budget charged a call to a zero-cost field
 _bud = SRC.route_c_budget()
-_spend = sorted(f for f, v in SRC.REGISTRY.items() if v[0] == "alpha_vantage" and v[3])
+_spend = sorted(i["field"] for i in _bud["alpha_vantage_line_items"])
+_free = sorted(i["field"] for i in _bud["alpha_vantage_free_riders"])
 ok(_bud["alpha_vantage_calls"] == 3
    and _spend == ["consensus_estimates", "earnings_surprise", "splits"]
+   and _free == ["estimate_revisions", "report_calendar"]
+   and sum(i["alpha_vantage_cost"] for i in _bud["alpha_vantage_line_items"])
+       == _bud["alpha_vantage_calls"]
    and SRC.REGISTRY["beta_own"][0] == "stockanalysis" and SRC.REGISTRY["beta_own"][3] == 0
    and all("COMPANY_OVERVIEW" not in v[1] for v in SRC.REGISTRY.values()),
    "P11.24 measured: three fields charge Alpha Vantage (EARNINGS_ESTIMATES, EARNINGS, SPLITS), "
@@ -1890,6 +1894,10 @@ not_live(DS, "**Every run — the subject's own company beta** | **1**",
          "P11.24 the budget no longer charges a call to a field pinned to a zero-cost provider")
 absent(DS, "**post-lock `COMPANY_OVERVIEW` corroboration** of rule 202",
        "P11.24 …and no longer names a call the registry does not carry as a spender")
+present(DS, "**`alpha_vantage_line_items`**, one `(field, provider, endpoint, cost)` per charged "
+            "call",
+        "P11.24 …and the table names the published rows, so a leg can reconcile its own receipt "
+        "line by line instead of against a total")
 present(DS, "`sources.route_c_budget()` is the authority for every digit in the table below",
         "P11.24 the table is DERIVED from the function that computes it, not maintained by hand "
         "— a hand-kept restatement of a registry column goes stale on the release that moves a pin")
@@ -1905,8 +1913,42 @@ not_live(DS, "reroute to Capital IQ classic",
          "pane is empty — the act memo.md's v67 correction struck, at the site that taught it")
 present(DS, "**`sources.failed('capital_structure')` — report the raise code and STOP.**",
         "P11.25 the disposition is the coded raise")
-present(DS, "registered as **P11.18** and reserved to the owner",
-        "P11.25 …and the pin itself is left to the owner rather than swapped for another guess")
+_cs = call(lambda: SRC.failed("capital_structure"))[1]
+ok(getattr(_cs, "code", None) == "sources.provider_failed"
+   and SRC.pin_for_route("capital_structure", "c")["provider"] == "edgar"
+   and SRC.pin_for_route("capital_structure", "a")["provider"] == "factset_pw",
+   "P11.25 capital_structure is PINNED on every route and failed() raises provider_failed — it "
+   "raised unpinned_field when this defect was raised, telling the operator the field does not "
+   "exist rather than that its provider failed",
+   f"{getattr(_cs, 'code', None)!r}")
+present(DS, "as a ROUTE OVERRIDE DECLARED BEFORE THE RUN in `sources.ROUTE_A_OVERRIDES`",
+        "P11.25 …and the prose names the terminal route as a DECLARED override, which is the one "
+        "thing the deleted reroute sentence was not: written in the registry, in a release, the "
+        "same for every run on that route")
+present(DS, "OPEN and registered as P11.18, and nothing here answers it",
+        "P11.25 …while whether Capital IQ can be a provider at all is left to the owner rather "
+        "than swapped for another guess")
+
+# -- P11.26 · a mandatory printed row of the Ke build-up with no registry row on any route
+_crp = call(lambda: SRC.failed("country_risk_premium"))[1]
+ok(SRC.REGISTRY["country_risk_premium"][0] == "damodaran"
+   and "ctryprem.html" in SRC.REGISTRY["country_risk_premium"][1]
+   and SRC.REGISTRY["country_risk_premium"][2] == "pre_lock"
+   and getattr(_crp, "code", None) == "sources.provider_failed",
+   "P11.26 country_risk_premium is pinned to damodaran/ctryprem.html pre-lock and fails the same "
+   "way erp and beta_industry do — the three addends of one build-up on one publisher",
+   f"{SRC.REGISTRY['country_risk_premium'][:3]} {getattr(_crp, 'code', None)!r}")
+present(DS, "`sources.failed('country_risk_premium')` — STOP and report the raise.",
+        "P11.26 §3 row 11's disposition names the third addend, which had no provider, no phase "
+        "and no failure disposition at all")
+not_live(DS, "`datafile/ctryprem.html` where the country leg is non-zero",
+         "P11.26 …and the page is no longer fetched conditionally: the premium is "
+         "revenue-weighted, so a zero is a COMPUTED zero printed with its weights, not the "
+         "absent number one leg read while the other built a weighted one")
+present(DS, "The vintage question these three share on a backtest is a different one and is "
+            "still OPEN: register row **P10.22**, reserved to the owner.",
+        "P11.26 …and the archived-vintage question stays with P10.22 rather than being answered "
+        "by the pin")
 
 # -- P11.27 · four more sites prescribing a second route for a pinned field
 for _f in ("guidance_history", "report_calendar", "transcript"):
