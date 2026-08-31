@@ -106,6 +106,22 @@ FIRECRAWL_MONTHLY    = 1000
 FIRECRAWL_MONTHLY    = 1000
 FIRECRAWL_CONCURRENCY = 2
 
+# ---- Price-series density receipt (public_px.load_public_px, drawdowns.load_factset_px) ----
+# v66 / P9.13. The row-count floor in drawdowns.load_factset_px was replaced by the DENSITY
+# receipt its sibling loader already applied to the identical (dates, px) contract — and the two
+# were then restating 251 / 0.90 / 1.06 in two files, which is the drift this file exists to stop
+# (lines 27-30). Declared here once; both loaders import it and neither restates the digits.
+TRADING_DAYS_PER_YEAR = 251
+DENSITY_LO, DENSITY_HI = 0.90, 1.06
+
+# ---- Conformance floors (rule 214; v66 / P9.19) ----
+# The selftest row below asserted `n_ok == len(sub)` with NO FLOOR ON THE DENOMINATOR, so an
+# EMPTY selftest satisfied it: 0 == 0 is True. This is the floor that makes the row a check.
+# Six is the number of control families the row's own detail string names (WDC chain, 202c,
+# 207b day-count, 197-q glide, 213 cap, n/m); f1_engine.selftest() ships twelve controls, so
+# the floor bites only when controls have been LOST, which is what it is for.
+SELFTEST_MIN_CONTROLS = 6
+
 
 def conformance_report():
     """Phase-0 gate. Print this in the topology block; a FAIL stops the run.
@@ -114,7 +130,7 @@ def conformance_report():
     constants exist, which proves nothing, but that the FUNCTIONS consuming them produce
     the documented result. Each check is a defect that has actually happened.
     """
-    import inspect
+    import inspect, os, shutil, tempfile
     rows, ok = [], True
 
     def chk(name, passed, detail):
@@ -128,7 +144,13 @@ def conformance_report():
         path was unwritable the gate printed *** FAIL -- STOP THE RUN *** for a filesystem
         permission, and under rule 214 that stops a run whose rulebook is perfectly sound.
         The cache default is fixed; this status exists so the NEXT such case is legible
-        instead of fatal. A SKIP never sets ok = False -- but it always prints."""
+        instead of fatal. A SKIP never sets ok = False -- but it always prints.
+
+        v66 / P9.20: it has NO CALLER now. The edgar rows used to route their OSError here, and
+        because a SKIP never sets ok = False that quietly removed the two rows standing over the
+        v32 silent-[] fix and the P-C14 silent-None fix for any bad SEC_CACHE. The status is kept
+        -- a genuine environment condition should still be legible rather than fatal -- but it may
+        never again stand in front of a GUARANTEE: an unverifiable guarantee is a FAIL."""
         rows.append(f"  SKIP  {name:44s} {detail}")
 
     chk("weights sum to 1", abs(W_E + W_Q - 1.0) < 1e-9, f"{W_E} + {W_Q}")
@@ -202,8 +224,20 @@ def conformance_report():
         import f1_engine
         sub = f1_engine.selftest()
         n_ok = sum(1 for _, p, _ in sub if p)
-        chk(f"f1_engine selftest ({len(sub)} controls)", n_ok == len(sub),
-            f"{n_ok}/{len(sub)} — WDC chain, 202c, 207b day-count, 197-q glide, 213 cap, n/m")
+        # v66 / P9.19. The row was `chk(..., n_ok == len(sub), ...)` with no floor on the
+        # denominator, so an EMPTY selftest printed PASS — 0 == 0 — while the detail string went on
+        # naming all six controls by name. Measured with f1_engine.selftest shimmed to return []:
+        # "PASS f1_engine selftest (0 controls) 0/0 — WDC chain, 202c, 207b day-count, 197-q glide,
+        # 213 cap, n/m", ok = True. That is P1.8's class (a check that reports PASS without
+        # executing) inside the rule-214 receipt, and since a FAIL stops the run, a vacuous PASS is
+        # what lets the run proceed with the controls unverified. The denominator now has a floor
+        # and the detail states the count it was held to rather than a list nobody ran.
+        chk(f"f1_engine selftest ({len(sub)} controls)",
+            len(sub) >= SELFTEST_MIN_CONTROLS and n_ok == len(sub),
+            f"{n_ok}/{len(sub)} against a floor of {SELFTEST_MIN_CONTROLS} controls — WDC chain, "
+            f"202c, 207b day-count, 197-q glide, 213 cap, n/m"
+            + ("" if len(sub) >= SELFTEST_MIN_CONTROLS else
+               f" · ONLY {len(sub)} CONTROL(S) RAN: an empty or shortened selftest is not a pass"))
         for name, p, detail in sub:
             if not p:
                 rows.append(f"        FAIL  {name}: {detail}")
@@ -236,10 +270,44 @@ def conformance_report():
         chk("edgar.exhibit_text raises on no match",
             "raise RuntimeError" in xsrc and "return None" not in xsrc,
             "None is a silent failure; POOL's `xer` naming missed the old default (P-C14)")
-    except (OSError, PermissionError) as e:
-        skip("edgar checks", f"ENVIRONMENT, not conformance: {type(e).__name__}: {e}")
+        # v66 / P9.20, second limb: the two rows above read SOURCE TEXT, which is a proxy for the
+        # guarantee. This one executes it — filing_files must RAISE when both index routes come
+        # back with nothing, which is the v32 defect itself. No network: `_get` is replaced for the
+        # duration with a stub that serves an empty index.json from disk, exactly as the suite does.
+        _real_get, _tmp = edgar._get, tempfile.mkdtemp(prefix="conformance_edgar_")
+        try:
+            def _stub_get(url, name=None, expect=None):
+                p = os.path.join(_tmp, "idx.json" if url.endswith(".json") else "idx.htm")
+                with open(p, "w", encoding="utf-8") as fh:
+                    fh.write('{"directory": {"item": []}}' if url.endswith(".json")
+                             else "<html><body>no document links</body></html>")
+                return p
+            edgar._get = _stub_get
+            _raised = False
+            try:
+                edgar.filing_files(320193, "0000-00-0000")
+            except RuntimeError:
+                _raised = True
+            chk("edgar.filing_files raises when BOTH routes are empty", _raised,
+                "executed, not grepped: the v32 silent [] dropped the year-1 anchor on BSX")
+        finally:
+            edgar._get = _real_get
+            shutil.rmtree(_tmp, ignore_errors=True)
+    # v66 / P9.20. This was `except (OSError, PermissionError): skip("edgar checks", ...)`, and a
+    # SKIP never sets ok = False. `import edgar` did an IMPORT-TIME os.makedirs (edgar.py:34; macro
+    # had already moved its own into _ensure_cache() under P4.14), so ANY bad SEC_CACHE — not
+    # merely an unwritable one — silently removed the two rows standing over the v32 silent-[] fix
+    # and the P-C14 silent-None fix: SEC_CACHE=/proc/nope/edgar printed "SKIP edgar checks
+    # ENVIRONMENT, not conformance: FileNotFoundError" and ok = True. The same except also
+    # swallowed the OSError inspect.getsource raises when source is unavailable, which is a
+    # different condition standing over the same two guarantees. The makedirs is off the import
+    # now, and what remains is not an environment condition this gate may excuse: a guarantee that
+    # could not be verified is not a PASS, and under rule 214 that stops the run — which is the
+    # point, because the alternative is proceeding with the two silent-failure fixes unchecked.
     except Exception as e:
-        chk("edgar checks", False, f"{type(e).__name__}: {e}")
+        chk("edgar checks", False,
+            f"{type(e).__name__}: {e} — the v32 silent-[] and P-C14 silent-None guarantees could "
+            f"NOT be verified; an unverifiable guarantee is not a PASS (v66 / P9.20)")
 
     # v37 / P-C13: coverage() reported `resolved 10/10` while returning a tag the issuer
     # abandoned in 2019 (POOL `cash`). A resolver that finds the TAG but not the DATA is

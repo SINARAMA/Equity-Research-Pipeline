@@ -31,9 +31,13 @@ def _ensure_cache():
     try:
         os.makedirs(_C, exist_ok=True)
     except OSError as e:
-        raise RuntimeError(f"macro: cache directory {_C!r} could not be created ({type(e).__name__}: {e}). "
-                           f"Set SEC_CACHE to a writable directory and re-run. This is an ENVIRONMENT "
-                           f"failure, not a data failure — do not record it as a source outage.") from e
+        # v66 / P9.17: this raise carried no .code, so an unwritable cache — an ENVIRONMENT
+        # failure with a one-line remedy — arrived at interventions.Handler as 'unclassified'
+        # and was counted against data defects in the same promotion bucket.
+        raise MacroRaise(f"macro: cache directory {_C!r} could not be created ({type(e).__name__}: {e}). "
+                         f"Set SEC_CACHE to a writable directory and re-run. This is an ENVIRONMENT "
+                         f"failure, not a data failure — do not record it as a source outage.",
+                         code="macro.cache_unwritable", klass="ENVIRONMENT") from e
 
 # v61 / P4.22. The fetch layer swallowed failures at three points at once: curl ran with
 # check=False, so a 403, a 404 or a DNS failure was silent; whatever came back was cached
@@ -65,6 +69,22 @@ class MacroRaise(RuntimeError):
         self.klass = klass
 
 
+class MacroValueRaise(MacroRaise, ValueError):
+    """A MacroRaise that is ALSO a ValueError, for the argument-shape refusals.
+
+    v66 / P9.17. Nine of this module's eleven raises were bare RuntimeError/ValueError in the
+    module that DEFINES MacroRaise and whose docstring above claims it classified them; only two
+    sites were actually classified. interventions.Handler.handle reads getattr(exc, 'code',
+    'unclassified'), so an as_of type error, an ERP regex miss and a treasury.gov fetch failure on
+    three different tickers landed in ONE bucket {'unclassified': ['AAA','BBB','CCC']} and
+    promotion_report emitted a single row with n=3 and klass STRUCTURAL — limb (b) of the
+    promotion gate ("one name is an anecdote") satisfied by three DIFFERENT bugs counted as one
+    code, and interventions.py:119 then applies whatever is promoted to EVERY uncoded raise in the
+    package. The as_of refusal must stay a ValueError (its callers and tests catch ValueError), so
+    it is classified without changing what it IS.
+    """
+
+
 def _payload_ok(path, expect):
     """Is the CACHED file the document we asked for, or an error page wearing its name?
 
@@ -93,16 +113,22 @@ def _download(url, dest, expect):
     except (subprocess.CalledProcessError, OSError) as e:
         if os.path.exists(part):
             os.remove(part)                   # never cache a failure: it is served forever after
-        raise RuntimeError(f"macro: FETCH FAILED for {url} ({type(e).__name__}: {e}). Nothing was "
-                           f"cached. Retry once, or take the documented fallback for this input and "
-                           f"say in the memo that it was unavailable — never continue on None.") from e
+        # v66 / P9.17: uncoded, so a treasury.gov outage and an ERP wording change were the same
+        # bucket to interventions.Handler. A fetch failure is its own class and is routed as one.
+        raise MacroRaise(f"macro: FETCH FAILED for {url} ({type(e).__name__}: {e}). Nothing was "
+                         f"cached. Retry once, or take the documented fallback for this input and "
+                         f"say in the memo that it was unavailable — never continue on None.",
+                         code="macro.fetch_failed") from e
     time.sleep(0.3)
     if not _payload_ok(part, expect):
         peek = open(part, 'rb').read(160)
         os.remove(part)
-        raise RuntimeError(f"macro: {url} returned a payload with no {expect!r} in it — an error or "
-                           f"placeholder page, not the document. First bytes: {peek!r}. It was NOT "
-                           f"cached, so a retry is a real retry.")
+        # v66 / P9.17: uncoded. A payload that fetches 200 and is not the document is a DIFFERENT
+        # failure from a fetch that never landed, and the two were indistinguishable to the handler.
+        raise MacroRaise(f"macro: {url} returned a payload with no {expect!r} in it — an error or "
+                         f"placeholder page, not the document. First bytes: {peek!r}. It was NOT "
+                         f"cached, so a retry is a real retry.",
+                         code="macro.payload_not_the_document")
     os.replace(part, dest)
     return dest
 
@@ -141,14 +167,41 @@ def _as_of_date(as_of, fn):
             return dt.date.fromisoformat(as_of)
         except ValueError:
             pass
-    raise ValueError(f"{fn}: as_of must be a datetime.date or a 'YYYY-MM-DD' string, got {as_of!r}. "
-                     f"Pass T0 (the analysis date) explicitly — on a live run that is today, written "
-                     f"down; on a backtest it is the as-of date, and the two must never be confused.")
+    # v66 / P9.17: this stayed a ValueError — every caller and test catches ValueError — but it is
+    # classified now, because a caller passing the wrong TYPE is a code defect, not a data outage,
+    # and the handler could not tell the two apart.
+    raise MacroValueRaise(f"{fn}: as_of must be a datetime.date or a 'YYYY-MM-DD' string, got {as_of!r}. "
+                          f"Pass T0 (the analysis date) explicitly — on a live run that is today, written "
+                          f"down; on a backtest it is the as-of date, and the two must never be confused.",
+                          code="macro.as_of_invalid", klass="CALLER")
 
 def _month_end(month):
     """Last calendar day of a YYYYMM string."""
     y, m = int(month[:4]), int(month[4:6])
     return dt.date(y + (m == 12), (m % 12) + 1, 1) - dt.timedelta(days=1)
+
+# v66 / P9.9. The coverage deadline was min(as_of, month end) EXACTLY, which a same-day run can
+# never meet: treasury.gov posts the day's curve around 6pm ET, and one as_of in three lands on a
+# weekend or a federal holiday when no curve is published at all. Under P8.72 that was invisible —
+# the verdict was computed and then discarded — but a gate that is actually enforced must be
+# satisfiable, or every live run re-fetches forever and then raises on a file that is complete.
+# The allowance is stated here rather than hidden in a tolerance: four calendar days back covers
+# the publication lag plus a weekend plus a holiday, and nothing more. The defect this gate exists
+# for is a file 24 days short of as_of, not one two days short.
+_UST_LAG_DAYS = 4
+
+
+def _coverage_deadline(as_of, month):
+    """The last print date the cached ust_YYYYMM.xml must carry, or None where nothing is required.
+
+    None means the deadline falls before the month began — an as_of in the first days of a month,
+    where the month file may legitimately be empty and treasury_10y's prior-month fallback owns the
+    answer. Demanding coverage there would raise on a file that is exactly right.
+    """
+    end = _month_end(month)
+    deadline = min(as_of, end) - dt.timedelta(days=_UST_LAG_DAYS)
+    return None if deadline < dt.date(int(month[:4]), int(month[4:6]), 1) else deadline
+
 
 def _month_file_covers(path, as_of, month):
     """None if the cached ust_YYYYMM.xml can answer for `as_of`; else why it cannot.
@@ -171,8 +224,10 @@ def _month_file_covers(path, as_of, month):
     Anything else re-fetches. A re-fetch that cannot happen RAISES in _fetch — it does not serve
     the short file, because a truncated series reads exactly like a complete one.
     """
+    deadline = _coverage_deadline(as_of, month)
     end = _month_end(month)
-    deadline = min(as_of, end)
+    if deadline is None:
+        return None            # nothing in this month can be required yet; see _coverage_deadline
     prints = re.findall(r'<d:NEW_DATE[^>]*>(\d{4}-\d{2}-\d{2})', open(path, encoding='utf-8', errors='ignore').read())
     latest = max(prints) if prints else None
     if latest is not None and latest >= deadline.isoformat():
@@ -221,12 +276,37 @@ def treasury_series(as_of, month=None):
                 f"to 79bp of risk-free rate into Ke and every DCF. Restore the fetch and re-run, or "
                 f"state in the memo which print date was used and why.",
                 code="macro.treasury_cache_stale") from e
+        # v66 / P9.9, THE UNCLOSED HALF OF P8.72. The verdict above was computed BEFORE _download
+        # and never re-tested afterwards: on a successful re-fetch the code fell straight through
+        # to _get, which re-uses the file on the `expect` MARKER alone, so the re-fetched payload
+        # was never checked against the deadline that had just been computed for it. The raise
+        # fired only when the re-fetch FAILED — meaning that with the network UP the gate's entire
+        # effect was to download the same short file and serve it. Measured with ust_202608.xml
+        # stopping 2026-08-04 and the fetch returning the same body: treasury_10y('2026-08-28')
+        # returned ('2026-08-04', 4.2) with no raise, having first computed the correct verdict and
+        # then discarded it. A FIXED row whose defect is still reachable is worse than an OPEN one
+        # (P8.75's standard), so the re-fetched file is re-tested and the SAME coded raise fires.
+        still = _month_file_covers(p, a, month)
+        if still:
+            raise MacroRaise(
+                f"treasury_series({month}): the cached {name} was STALE for as_of {a} ({stale}), the "
+                f"re-fetch SUCCEEDED, and the payload that came back is STILL short ({still}). It was "
+                f"NOT served: a truncated series reads exactly like a complete one, so treasury_10y "
+                f"would return a print dated before as_of as though it were the last one at or before "
+                f"as_of — up to 79bp of risk-free rate into Ke and every DCF. Either treasury.gov has "
+                f"not published through that date yet (re-run after it does) or the feed is being "
+                f"served from an intermediary cache; state in the memo which print date was used and "
+                f"why. Never hand-source around this — report it (rule 217b).",
+                code="macro.treasury_cache_stale")
     x = _get(url, name, expect)
     entries = re.findall(r'<entry\b.*?</entry>', x, flags=re.S)
     if not entries and re.search(r'<d:NEW_DATE', x):
-        raise RuntimeError(f"treasury_series({month}): the feed carries <d:NEW_DATE> elements but no "
-                           f"<entry> blocks — the feed shape changed. Do NOT fall back to zipping the "
-                           f"two element lists (P4.11): that misaligns every later date silently.")
+        # v66 / P9.17: uncoded. A feed-shape change is the recurring, machine-identifiable class
+        # the taxonomy exists to carry, and it must not be counted with a fetch failure.
+        raise MacroRaise(f"treasury_series({month}): the feed carries <d:NEW_DATE> elements but no "
+                         f"<entry> blocks — the feed shape changed. Do NOT fall back to zipping the "
+                         f"two element lists (P4.11): that misaligns every later date silently.",
+                         code="macro.treasury_feed_shape")
     rows = []
     for ent in entries:
         d = re.search(r'<d:NEW_DATE[^>]*>(.*?)</d:NEW_DATE>', ent)
@@ -248,9 +328,11 @@ def treasury_10y(as_of):
     if not s:  # first days of a month (or an as_of before the month's first print): fall back one month
         m = (a.replace(day=1) - dt.timedelta(days=1)).strftime('%Y%m'); s = treasury_series(a, month=m)
     if not s:
-        raise RuntimeError(f"treasury_10y({a}): no 10-year CMT print at or before {a} in the "
-                           f"{a.strftime('%Y%m')} or prior-month feeds. Widen by hand and state the "
-                           f"date used — never return an undated or a post-as_of yield.")
+        # v66 / P9.17: uncoded, in the input that reprices every scenario.
+        raise MacroRaise(f"treasury_10y({a}): no 10-year CMT print at or before {a} in the "
+                         f"{a.strftime('%Y%m')} or prior-month feeds. Widen by hand and state the "
+                         f"date used — never return an undated or a post-as_of yield.",
+                         code="macro.treasury_no_print")
     return s[-1]
 
 def damodaran_erp():
@@ -264,11 +346,14 @@ def damodaran_erp():
     # the absence of one, and it was indistinguishable from a page that genuinely printed no ERP.
     # The ERP/rf PAIRING rule (valuation.md sec.5) needs both halves, so both are required here.
     if not m or not rf:
-        raise RuntimeError(
+        # v66 / P9.17: uncoded — a page WORDING change routed as 'unclassified' beside a network
+        # outage, and the two need opposite interventions.
+        raise MacroRaise(
             f"damodaran_erp: the Stern home page fetched clean but "
             f"{'the implied-ERP line' if not m else 'the riskfree-rate line'} did not match. The page "
             f"was re-fetched and re-checked, so this is a WORDING change, not a cache artefact — "
-            f"re-read the page and fix the regex; do not proceed on a None ERP. First 300 chars: {t[:300]!r}")
+            f"re-read the page and fix the regex; do not proceed on a None ERP. First 300 chars: {t[:300]!r}",
+            code="macro.erp_line_not_matched")
     return dict(date=m.group(1), erp_trailing_adj_payout=float(m.group(2).replace(' ', '')),
                 rf_used=float(rf.group(1)),
                 raw_line=t[t.find('Implied ERP on'):t.find('Implied ERP on') + 300])
@@ -292,13 +377,18 @@ def damodaran_betas(pattern):
     # a real page with a renamed industry produced the same object — and an undated beta table is
     # unusable anyway (the vintage is what pairs it with the analysis date).
     if not vint:
-        raise RuntimeError(f"damodaran_betas: no 'Data used is as of <Month Year>' vintage on the page "
-                           f"({len(first_cells)} table rows scanned). An UNDATED beta table cannot be "
-                           f"paired with the analysis date — fix the vintage regex, do not return None.")
+        # v66 / P9.17: uncoded.
+        raise MacroRaise(f"damodaran_betas: no 'Data used is as of <Month Year>' vintage on the page "
+                         f"({len(first_cells)} table rows scanned). An UNDATED beta table cannot be "
+                         f"paired with the analysis date — fix the vintage regex, do not return None.",
+                         code="macro.betas_vintage_missing")
     if not out:
-        raise RuntimeError(f"damodaran_betas: no industry row matched /{pattern}/ across {len(first_cells)} "
-                           f"table rows. Example first cells: {first_cells[:6]}. Widen the pattern "
-                           f"DELIBERATELY — an empty rows list is not 'no such industry'.")
+        # v66 / P9.17: uncoded, and distinct from the vintage miss above — a pattern that matches
+        # nothing is the CALLER's industry name, a missing vintage is the page.
+        raise MacroRaise(f"damodaran_betas: no industry row matched /{pattern}/ across {len(first_cells)} "
+                         f"table rows. Example first cells: {first_cells[:6]}. Widen the pattern "
+                         f"DELIBERATELY — an empty rows list is not 'no such industry'.",
+                         code="macro.betas_industry_unmatched")
     return dict(vintage=vint.group(1).strip(), rows=out)
 
 if __name__ == '__main__':

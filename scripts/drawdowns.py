@@ -6,7 +6,7 @@ the stock and its matched benchmark (SPY or QQQ), both exported from the worksta
 
     from drawdowns import *
     d, p = load_factset_px('rkt_px.xlsx'); bd, bp = load_factset_px('spy_px.xlsx')
-    eps = episodes(d, p, bd, bp)           # trailing-2-yr-high episodes with sigma bar, benchmark move, recovery days
+    eps = episodes(d, p, bd, bp, bench_bar=0.05)   # trailing-2-yr-high episodes with sigma bar, benchmark move, recovery days
     print(episode_table(eps))
     print(return_windows(d, p, bd, bp))    # 1m/3m/6m/1y/2y/3y stock vs benchmark
     print(reaction_cycles(d, p, ['2026-08-07', ...]))   # pre-5 / day / post-5 around prints
@@ -14,7 +14,10 @@ the stock and its matched benchmark (SPY or QQQ), both exported from the worksta
 Qualification (company leg): depth >= max(20%, 0.75 x trailing-3-yr annualized sigma at the peak), compared
 at a band tolerance (v64 / P8.76), and None where that sigma is unmeasurable (v64 / P8.73) — an unmeasured
 sigma is not a low one.
-Market leg: benchmark drawdown inside the window >= 5% (SPY) or 8% (QQQ). Recovery = days from trough to the
+Market leg: benchmark drawdown inside the window >= 5% (SPY) or 8% (QQQ, where the issuer is IN that index) —
+STATED by the caller as bench_bar, never defaulted (v66 / P9.18), None where the benchmark cannot measure the
+window (v66 / P9.10, P9.11), and an episode dropped on an unmeasured market leg is receipted, never deleted in
+silence. Recovery = days from trough to the
 first close at or above THE EPISODE'S OWN PEAK (i.e. the episode's end), None if not yet recovered.
 v64 / P8.11: this line said "at or above the rolling trailing-2-year high", and the code did that — a
 drawdown that merely stopped falling for two years reached the DECAYED rolling high without regaining
@@ -24,6 +27,29 @@ Depth never feeds a score — the table is recovery evidence and stress context.
 """
 import bisect, math, statistics, datetime as dt
 from openpyxl import load_workbook
+
+
+class DrawdownRaise(RuntimeError):
+    """A RuntimeError that interventions.Handler can ROUTE: it carries a stable .code and .klass.
+
+    v66 / P9.10. Every raise in this module was a bare RuntimeError, which the handler reads as
+    code='unclassified' and cannot route to a promoted rule or count across names — the P7.6
+    class. The conditions raised below (a benchmark that cannot measure the market leg, a bar
+    that was never stated) are structural, machine-identifiable and recurring, so they are
+    classified AT the raise site. Same shape as macro.MacroRaise, and it subclasses RuntimeError
+    so every existing `except RuntimeError` and every existing test still catches it.
+    """
+    def __init__(self, msg, code, klass="STRUCTURAL"):
+        super().__init__(msg)
+        self.code = code
+        self.klass = klass
+
+
+# The density receipt's band is DECLARED IN constants.py and imported by both loaders (v66 /
+# P9.13): restating 251 / 0.90 / 1.06 here is the drift that put the two receipts out of step in
+# the first place. Imported lazily inside the loader so `import drawdowns` keeps working where
+# constants.py is not on the path — this module is used standalone from the CLI.
+
 
 def load_factset_px(path):
     wb = load_workbook(path, read_only=True, data_only=True); ws = wb.worksheets[0]
@@ -37,9 +63,32 @@ def load_factset_px(path):
     # 12-row export loaded clean and every episode, sigma and analogue downstream was built
     # on it. public_px.py:47 raises RuntimeError for the identical check on the identical
     # object; the two must not disagree about whether a short export is fatal.
-    if len(data) <= 200:
-        raise RuntimeError(f"{path}: only {len(data)} rows — verify the export (row-count receipt check). "
-                           f"Re-export the full Price History sheet; do NOT build episodes on this.")
+    if len(data) < 2:
+        raise RuntimeError(f"{path}: {len(data)} usable row(s) — a series needs at least two dated "
+                           f"closes before a density receipt can be computed at all (row-count receipt "
+                           f"check). Re-export the full Price History sheet; do NOT build episodes on this.")
+    # v66 / P9.13. The receipt here was `if len(data) <= 200: raise` — a ROW-COUNT FLOOR, not a
+    # completeness test — while the sibling loader on the identical (dates, px) contract had been
+    # rebuilt by P8.13 into a DENSITY receipt, and the comment three lines up says the two must not
+    # disagree about whether a short export is fatal. They disagreed in both directions: 522 rows
+    # spanning 9.98 years (density 0.21) loaded CLEAN here where public_px raises, and a complete
+    # 6-month export raised here where public_px passes it. The gappy case is the one that silently
+    # rescales everything downstream: _sigma3 annualises by sqrt(252) whatever the sampling
+    # interval, so a weekly-sampled 30%-sigma process reads sigma3 0.667 and a qualification bar of
+    # 50.0%, and every drawdown between 22% and 50% stops qualifying — episodes() returns [] as
+    # though the stock had never fallen. The receipt is now public_px's, arithmetic for arithmetic.
+    from constants import TRADING_DAYS_PER_YEAR, DENSITY_LO, DENSITY_HI
+    span_years = (data[-1][0] - data[0][0]).days / 365.25
+    exp = span_years * TRADING_DAYS_PER_YEAR
+    if not (DENSITY_LO * exp <= len(data) <= DENSITY_HI * exp):
+        raise RuntimeError(f"{path}: {len(data)} rows across {span_years:.2f}y ({data[0][0]}..{data[-1][0]}), "
+                           f"~{exp:.0f} expected at {TRADING_DAYS_PER_YEAR} trading days/yr — DENSITY receipt "
+                           f"check FAILED, the same standard public_px.load_public_px applies to the same "
+                           f"(dates, px) contract. The export is gappy, weekly-sampled or double-counted, "
+                           f"not merely short; re-export the full daily Price History sheet. _sigma3 "
+                           f"annualises by sqrt(252) regardless of the sampling interval, so a sparse "
+                           f"export silently rescales every qualification bar. A short-but-dense export "
+                           f"does NOT land here.")
     return [d for d, _ in data], [p for _, p in data]
 
 def _sigma3(dates, px, at):
@@ -48,6 +97,22 @@ def _sigma3(dates, px, at):
     return statistics.pstdev(rets) * math.sqrt(252) if len(rets) > 60 else float('nan')
 
 def _bench_move(bd, bp, a, b):
+    """(move, max drawdown) of the benchmark ACROSS [a, b], or (nan, nan) where it cannot be measured.
+
+    v66 / P9.11. This took whatever benchmark bars happened to fall inside the window and measured
+    from w[0], so a benchmark export that STARTS INSIDE the episode returned a move over the days
+    it happened to carry, wearing the label of the whole window. Only the EMPTY case returned NaN,
+    so P4.17's honest 'n/a (no benchmark)' path was unreachable for a PARTIAL one. Measured on a
+    benchmark starting inside a 14-month episode: bench_move -0.02, bmdd -0.02, market_leg False,
+    rel_depth -0.2245 computed on THREE days of benchmark, where the full benchmark on the same
+    episode gives bmdd -0.12, market_leg True and rel_depth -0.1245 — 10pp into the relative-depth
+    column that feeds the bear-value drawdown analogue. A benchmark that does not span the episode
+    measures nothing about it, and an unmeasured market move is n/m, never a small one.
+    """
+    if not bd or not bp:
+        return float('nan'), float('nan')
+    if bd[0] > a or bd[-1] < b:
+        return float('nan'), float('nan')      # the export does not SPAN the episode: n/m, not flat
     S = dict(zip(bd, bp)); w = [(d, S[d]) for d in bd if a <= d <= b]
     if not w: return float('nan'), float('nan')
     hi = w[0][1]; mdd = 0.0
@@ -63,8 +128,51 @@ def _bench_move(bd, bp, a, b):
 # by the binary representation of a decimal — so every band test here now carries this tolerance.
 _BAND_TOL = 1e-9
 
-def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=0.05):
-    eps = []; cur = None
+LAST_EXCLUSIONS = None       # the blind-exclusion receipt of the last episodes() call; see exclusions()
+
+
+def exclusions():
+    """Episodes the last episodes() call could not decide, because the market leg was UNMEASURABLE.
+
+    v66 / P9.10. episodes() used to delete such an episode with nothing in the return saying an
+    episode had been excluded on an unmeasured limb. RAISES when episodes() has not run in this
+    process — an absent receipt is not an empty one, which is public_px.px_receipt's standard.
+    """
+    if LAST_EXCLUSIONS is None:
+        raise DrawdownRaise(
+            "drawdowns.exclusions(): episodes() has not run in this process, so there is no "
+            "blind-exclusion receipt to read. Call episodes() first; an absent receipt is not an "
+            "empty one (public_px.px_receipt's standard).",
+            code="drawdowns.no_exclusion_receipt")
+    return LAST_EXCLUSIONS
+
+
+def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=None, company_leg_only=False):
+    """research.md:17's episode pool: the company trigger OR the market trigger, both MEASURED.
+
+    `bench_bar` is REQUIRED whenever a benchmark series is passed (v66 / P9.18) and is recorded on
+    every returned row. `company_leg_only=True` is the caller STATING that no benchmark is being
+    tested, which is the only way the market limb may go unmeasured without a raise.
+    """
+    global LAST_EXCLUSIONS
+    # v66 / P9.18. bench_bar defaulted to 0.05 with no knowledge of WHICH benchmark was passed.
+    # research.md:17 makes the market bar a function of index membership — QQQ >= 8% only where
+    # the issuer is IN that index, 5% against SPY otherwise — and this function takes the
+    # benchmark SERIES, never its identity, so it cannot derive the bar and must not guess it:
+    # the CLI below passed a QQQ file at the 5% default while public_px.py:11 documents 0.08, two
+    # callers in the corpus at two different bars. Measured with a benchmark max drawdown of -6.5%
+    # against a -12.4% stock: at 0.05 the episode is returned with market_leg=True, at 0.08 the
+    # pool is empty — the episode exists or does not exist on a defaulted threshold that rule 210's
+    # analogue and rule 40c's worst episode then read. It is now stated by the caller or refused.
+    if bd and bench_bar is None:
+        raise DrawdownRaise(
+            "episodes(): a benchmark series was passed with no `bench_bar`. research.md:17 sets the "
+            "market leg at a benchmark drawdown of >= 8% for QQQ WHERE THE ISSUER IS IN THAT INDEX "
+            "and >= 5% for SPY otherwise, and index membership is not derivable from a price series "
+            "— this function will not guess it. Pass bench_bar=0.08 or bench_bar=0.05 explicitly and "
+            "state which benchmark and why in the memo; the bar applied is recorded on every row.",
+            code="drawdowns.bench_bar_unstated")
+    eps = []; cur = None; blind = []
     for i, (d, p) in enumerate(zip(dates, px)):
         j = bisect.bisect_left(dates, d - dt.timedelta(days=730))
         hi = max(px[j:i + 1]); dd = p / hi - 1          # the ROLLING high — episode DETECTION only
@@ -117,7 +225,18 @@ def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=0.05):
         s = _sigma3(dates, px, e['peak_date']); bar = max(min_depth, 0.75 * s) if s == s else None
         bm, bmdd = _bench_move(bd, bp, e['peak_date'], e['trough_date']) if bd else (float('nan'), float('nan'))
         company_leg = (e['depth'] <= -bar + _BAND_TOL) if bar is not None else None
-        market_leg = (bmdd <= -bench_bar + _BAND_TOL) if bmdd == bmdd else False
+        # v66 / P9.10. This read `... if bmdd == bmdd else False` — an UNMEASURABLE benchmark
+        # scored as the measured claim "the market leg did not fire", one line below the P8.73 fix
+        # that made exactly this correction for sigma and one line above the P4.17 fix that made it
+        # for rel_depth. The gate below then DELETED the episode. Measured on one 45%-sigma stock
+        # over the same dates: with a benchmark, 4 episodes, the last of them -30.18% and in the
+        # pool on market_leg=True; with no benchmark, 3 — the -30.18% episode simply GONE, and
+        # nothing in the return said an episode had been dropped on a limb nobody measured. Rule
+        # 210's analogue is the worst COMPLETED episode's depth and rule 40c's trough reads the
+        # same pool, so deleting the deepest episode jumps the analogue to a shallower one. It is
+        # None now, the gate below decides only on MEASURED evidence, and the undecidable
+        # exclusions are counted into a receipt instead of vanishing.
+        market_leg = (bmdd <= -bench_bar + _BAND_TOL) if bmdd == bmdd else None
         # v64 / P8.12. the gate skipped an episode whose depth was shallower than the bare
         # min_depth unless the market leg fired, and so DROPPED THE SIGMA LIMB: `bar` was
         # computed above and used only to set a display flag. On a 53.6%-sigma synthetic the
@@ -131,9 +250,23 @@ def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=0.05):
         # other would be the measured claim P8.73 exists to refuse. Such an episode is admitted
         # on the floor it does clear and its leg column reads "n/a (sigma unmeasurable)" — never
         # "company", which is what a reader must not be told about a bar nobody measured.
-        if company_leg is None:
-            if e['depth'] > -min_depth + _BAND_TOL and not market_leg: continue
-        elif not (company_leg or market_leg):
+        #
+        # v66 / P9.10, second limb. The gate tested `not market_leg`, which is True for the
+        # unmeasured leg as well as for the measured miss, so an episode could be dropped BECAUSE
+        # of a quantity nobody had measured. It now fires only on measured evidence: an episode
+        # enters the pool when a trigger is KNOWN to have fired (or, per P8.73, when the one known
+        # limb of an unmeasurable company trigger is cleared), and an episode dropped while its
+        # market leg was unmeasurable is recorded in `blind` rather than deleted in silence.
+        fired = (company_leg is True) or (market_leg is True)
+        drop = (not fired) and (e['depth'] > -min_depth + _BAND_TOL if company_leg is None else True)
+        if drop:
+            if market_leg is None:
+                blind.append(dict(peak_date=e['peak_date'], trough_date=e['trough_date'],
+                                  peak=e['peak'], trough=e['trough'], depth=e['depth'],
+                                  sigma3=s, bar=bar, company_leg=company_leg, market_leg=None,
+                                  why="the market leg was UNMEASURABLE (no benchmark, or a "
+                                      "benchmark that does not span this episode), so whether "
+                                      "research.md:17's market trigger fired is not known"))
             continue
         # v61 / P4.17. rel_depth was `e['depth'] - (bm if bm == bm else 0.0)`, which SUBSTITUTES
         # a flat benchmark when the benchmark move is unavailable (no bd/bp passed, or no
@@ -145,8 +278,39 @@ def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=0.05):
         e.update(sigma3=s, bar=bar, bench_move=bm, bench_mdd=bmdd,
                  rel_depth=(e['depth'] - bm) if bm == bm else None,
                  company_leg=company_leg, market_leg=market_leg,
+                 # v66 / P9.18: the bar the market leg was judged at is recorded on the row, so a
+                 # reader can tell a 5% verdict from an 8% one. It used to be a default nobody stated.
+                 bench_bar=(bench_bar if market_leg is not None else None),
                  recovery_days=(e['end'] - e['trough_date']).days if e['end'] else None)
         out.append(e)
+    LAST_EXCLUSIONS = blind
+    # v66 / P9.10, third limb. An episode dropped on an UNMEASURED market leg is only a bookkeeping
+    # note until it is the DEEPEST one: rule 210's analogue is the worst COMPLETED episode's depth
+    # and rule 40c's trough reads the same pool, so an undecidable episode at least as deep as the
+    # deepest admitted one (or any undecidable episode at all, where the pool came back empty) means
+    # the published analogue turns on a quantity nobody measured. Swapping a silent deletion for a
+    # silent admission would be the P8.12 defect coming back the other way round, so this REFUSES
+    # instead: pass the benchmark, or state that the pool is company-leg-only. Below the rule's own
+    # min_depth floor an episode could enter on the market leg alone and can never be the worst, so
+    # it is counted into the receipt and does not stop the run.
+    worst_out = min((x['depth'] for x in out), default=None)
+    material = [b for b in blind if b['depth'] <= -min_depth + _BAND_TOL
+                and (worst_out is None or b['depth'] <= worst_out)]
+    if material and not company_leg_only:
+        d0 = min(material, key=lambda b: b['depth'])
+        raise DrawdownRaise(
+            f"episodes(): {len(material)} episode(s) at or below the {min_depth:.0%} floor were "
+            f"excluded on an UNMEASURABLE market leg, the deepest {d0['depth']:.2%} "
+            f"({d0['peak_date']} {d0['peak']:.2f} -> {d0['trough_date']} {d0['trough']:.2f}), "
+            f"against a returned pool whose worst episode is "
+            f"{'EMPTY' if worst_out is None else f'{worst_out:.2%}'}. research.md:17's pool has TWO "
+            f"triggers and one of them was not measured here, so the pool cannot be published as "
+            f"that pool: rule 210's analogue and rule 40c's trough both read it. Either pass a "
+            f"benchmark that SPANS these dates with the bench_bar research.md:17 sets for it, or "
+            f"pass company_leg_only=True and say in the memo that the episode pool was built on the "
+            f"company trigger alone. Do NOT let the deletion stand unstated — drawdowns.exclusions() "
+            f"lists all {len(blind)} undecided episode(s).",
+            code="drawdowns.market_leg_unmeasurable")
     return out
 
 def episode_table(eps):
@@ -165,7 +329,14 @@ def episode_table(eps):
                else 'n/a (σ unmeasurable)')
         leg = ('n/a (σ unmeasurable)' if e['company_leg'] is None
                else ('company' if e['company_leg'] else ''))
-        lines.append(f"| {e['peak_date']} {e['peak']:.2f} → {e['trough_date']} {e['trough']:.2f} | {e['depth']*100:.0f}% | {bmv} | {rel} | {sig} | {leg}{'+market' if e['market_leg'] else ''} | {e['recovery_days'] if e['recovery_days'] is not None else 'not recovered'} |")
+        # v66 / P9.10: `'+market' if e['market_leg'] else ''` printed the same empty cell for a
+        # market leg that was MEASURED and did not fire as for one that was never measured, which
+        # is the reader-facing half of the defect. An unmeasured market leg is named here, exactly
+        # as P8.73 names an unmeasured sigma and P4.17 names an unmeasured relative depth.
+        mkt = ('+market' if e['market_leg'] is True
+               else ('+market n/m (no benchmark covering this episode)'
+                     if e['market_leg'] is None else ''))
+        lines.append(f"| {e['peak_date']} {e['peak']:.2f} → {e['trough_date']} {e['trough']:.2f} | {e['depth']*100:.0f}% | {bmv} | {rel} | {sig} | {leg}{mkt} | {e['recovery_days'] if e['recovery_days'] is not None else 'not recovered'} |")
     return '\n'.join(lines)
 
 def return_windows(dates, px, bd=None, bp=None):
@@ -206,13 +377,30 @@ def reaction_cycles(dates, px, print_dates, k=5):
     out = []
     for s in print_dates:
         d = dt.date.fromisoformat(s); i = bisect.bisect_left(dates, d)
-        if i >= len(dates) or i < k + 1: continue
+        # v66 / P9.23. `if i >= len(dates) or i < k + 1: continue` produced NO ROW AT ALL and no
+        # marker for a print date after the last close or inside the first k+1 bars, so the caller
+        # got a SHORTER list than the one it asked about and could not tell which dates had been
+        # answered: 4 print dates in, 2 rows out, ['2027-01-04', '2024-01-03'] silently gone. That
+        # fires on the same print P4.21 protected — the most recent one, the one the memo leads
+        # with — whenever the price load lags the release by a day, and research.md's
+        # full-conversion-cycle evidence was then read over N-1 prints with nothing saying so.
+        # Every requested date now comes back, with `requested`, and an unanswerable one is n/m
+        # and NAMED rather than absent.
+        if i >= len(dates) or i < k + 1:
+            why = (f"the series ends {dates[-1]} and this print is after it — reload the prices "
+                   f"through the print date" if i >= len(dates) else
+                   f"the series starts {dates[0]} and this print sits {i} bar(s) in, inside the "
+                   f"{k}-day pre-window — load more history before the print")
+            out.append(dict(requested=s, date=None, pre=None, day=None, post=None, post_days=0,
+                            note=f"n/m: {why}"))
+            continue
         fits = i + k < len(dates)
         pre = px[i - 1] / px[i - 1 - k] - 1; day = px[i] / px[i - 1] - 1
         post = (px[i + k] / px[i] - 1) if fits else None
-        out.append(dict(date=dates[i], pre=round(pre * 100, 1), day=round(day * 100, 1),
+        out.append(dict(requested=s, date=dates[i], pre=round(pre * 100, 1), day=round(day * 100, 1),
                         post=round(post * 100, 1) if fits else None,
-                        post_days=k if fits else len(dates) - 1 - i))
+                        post_days=k if fits else len(dates) - 1 - i,
+                        note=None if fits else f"n/m: the post-{k} window runs off the end of the series"))
     return out
 
 def ath(dates, px, listed=None):
@@ -256,11 +444,21 @@ if __name__ == '__main__':
     # INPUT here, not something the export can be asked for, so it is passed explicitly and the
     # raise (rather than a guess) is the documented behaviour when it is missing.
     _listed = next((a.split('=', 1)[1] for a in sys.argv[1:] if a.startswith('--listed=')), None)
+    # v66 / P9.18: this CLI passed a QQQ benchmark file at the 5% default while public_px.py:11
+    # documents bench_bar=0.08 for the same benchmark — two callers in the corpus at two different
+    # bars, on a threshold that decides whether an episode exists. The bar is now an ARGUMENT, and
+    # episodes() refuses a benchmark without one; with no benchmark file the run is declared
+    # company-leg-only rather than letting the market limb go unmeasured in silence.
+    _bar = next((float(a.split('=', 1)[1]) for a in sys.argv[1:] if a.startswith('--bench-bar=')), None)
     _files = [a for a in sys.argv[1:] if not a.startswith('--')]
     d, p = load_factset_px(_files[0]); bd, bp = load_factset_px(_files[1]) if len(_files) > 1 else (None, None)
     _a = ath(d, p, listed=_listed)
     print('rows', len(d), d[0], d[-1], _a['label'], _a['date'], f"{_a['high']:.2f}", f"{_a['drawdown']*100:.1f}%")
-    print(episode_table(episodes(d, p, bd, bp))); print(return_windows(d, p, bd, bp))
+    if bd is None:
+        print('NO BENCHMARK FILE: the market leg is UNMEASURED and this pool is company-leg-only '
+              '(research.md:17 has two triggers). Pass a benchmark export and --bench-bar=0.05|0.08.')
+    print(episode_table(episodes(d, p, bd, bp, bench_bar=_bar, company_leg_only=bd is None)))
+    print(return_windows(d, p, bd, bp))
 
 
 # ---------------------------------------------------------------------------

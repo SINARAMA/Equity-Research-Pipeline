@@ -31,7 +31,23 @@ _UA = os.environ.get("SEC_UA", "stock-analysis skill contact@example.com")
 # rule 214 a FAIL stops the run -- for a filesystem reason with nothing to do with
 # conformance. Found on the owner's own workspace VM, pre-dispatch, before the POOL pair.
 _CACHE = os.environ.get("SEC_CACHE") or os.path.join(tempfile.gettempdir(), "stock-analysis-edgar")
-os.makedirs(_CACHE, exist_ok=True)
+
+# v66 / P9.20. The makedirs above ran AT IMPORT — the half of the v37 fix that was never
+# finished, and that macro.py completed for itself under P4.14 by moving its own makedirs into
+# _ensure_cache(). So `import edgar` still raised for ANY bad SEC_CACHE, not merely an unwritable
+# one (SEC_CACHE=/proc/nope/edgar raises FileNotFoundError), and constants.conformance_report()
+# caught that at the import and SKIPPED the two rows that verify the v32 silent-[] fix and the
+# P-C14 silent-None fix — a SKIP never sets ok=False, so the gate printed PASS with two
+# guarantees unverified. The directory is created at the first FETCH now, where an unwritable
+# cache is actionable and legible, and where it cannot take a conformance row down with it.
+def _ensure_cache():
+    try:
+        os.makedirs(_CACHE, exist_ok=True)
+    except OSError as e:
+        raise RuntimeError(f"edgar: cache directory {_CACHE!r} could not be created "
+                           f"({type(e).__name__}: {e}). Set SEC_CACHE to a writable directory and "
+                           f"re-run. This is an ENVIRONMENT failure, not a data failure — do not "
+                           f"record it as a source outage.") from e
 
 def set_ua(ua):
     global _UA; _UA = ua
@@ -70,6 +86,7 @@ def _payload_ok(path, expect):
 def _get(url, name=None, expect=None):
     """curl to disk, return path. Cached by URL, and the CACHE IS VALIDATED before reuse (P4.22)."""
     name = name or re.sub(r'[^A-Za-z0-9._-]', '_', url.split('sec.gov/')[-1])[-150:]
+    _ensure_cache()                          # v66 / P9.20: at the first fetch, never at import
     path = os.path.join(_CACHE, name)
     if _payload_ok(path, expect):
         return path
@@ -186,6 +203,38 @@ def submissions(cik, since=None):
         return rows                          # `recent` already reaches past the window; no shard needed
     shards = filings['files']                # [] when `recent` IS the whole history
     need = [sh for sh in shards if sh['filingTo'] >= since]
+    # v66 / P9.15. The window-coverage receipt used to sit BELOW the shard walk and read
+    # `unfollowed = [sh['name'] for sh in shards if sh['filingTo'] >= since and sh not in need]` —
+    # the `need` comprehension with an extra `sh not in need`, so it was ALWAYS [] and the raise it
+    # guarded could never fire. Nothing else checked that the followed shards REACH `since`.
+    # Measured on a files[] index whose oldest shard starts in 2025 with the call asking back to
+    # 2023-01-01: 2 rows, oldest 2025-02-02, NO RAISE, need=1, unfollowed=[] — and form4s(since=)
+    # and sched13(since=) then present a truncated insider/ownership population as a complete one.
+    # The real receipt is EDGAR's own index: `recent` plus the shards is the whole history, so the
+    # earliest date the index can offer is the earliest filingFrom it declares. If that is after
+    # `since`, the requested window CANNOT be covered by any walk of this payload, and the
+    # docstring's promise ("anything that stops the window being covered RAISES instead of
+    # returning the short answer") is kept here rather than by a comprehension that cannot fire.
+    # The limb fires only where `recent` was CAPPED, i.e. where EDGAR sharded the filer: there the
+    # shard index is the ONLY statement about what lies behind the cap, and a statement that starts
+    # after `since` cannot certify the window. With no shards at all, `recent` IS the whole history
+    # and EDGAR is saying so — a light filer is not a truncated one, and refusing there would raise
+    # on a complete answer.
+    declared = [sh['filingFrom'] for sh in shards] + ([oldest] if oldest is not None else [])
+    if not declared:
+        raise RuntimeError(f"submissions({cik}, since={since}): the payload carries NO filings at all "
+                           f"— neither a `recent` row nor a shard. That is an index failure, not an "
+                           f"issuer with no history; re-fetch before reading anything off it.")
+    reachable = min(declared)
+    if shards and reachable > since:
+        raise RuntimeError(
+            f"submissions({cik}, since={since}): EDGAR's own index does not reach that far back — "
+            f"the earliest filing it declares is {reachable} ({len(shards)} shard(s) plus `recent`, "
+            f"whose oldest row is {oldest}). Everything before {reachable} would be MISSING from the "
+            f"answer with nothing marking it, and form4s/sched13 would present a truncated Section 16 "
+            f"or ownership population as a complete one. Narrow `since` to {reachable} and say in the "
+            f"memo that the history was cut there, or verify the issuer's first filing date and state "
+            f"it — do not read the short answer as 'nothing was filed'.")
     for sh in need:
         try:
             sd = json.load(open(_get(f"https://data.sec.gov/submissions/{sh['name']}", sh['name'],
@@ -203,10 +252,6 @@ def submissions(cik, since=None):
                 f"against EDGAR's own filingCount {sh['filingCount']} — row-count receipt FAILED, same "
                 f"standard as public_px.py's. The window cannot be certified as covered.")
         rows += srows
-    unfollowed = [sh['name'] for sh in shards if sh['filingTo'] >= since and sh not in need]
-    if unfollowed:
-        raise RuntimeError(f"submissions({cik}, since={since}): shard(s) {unfollowed} overlap the "
-                           f"window and were not followed — the history would be truncated silently.")
     rows.sort(key=lambda r: r['date'], reverse=True)
     return rows
 
@@ -224,10 +269,24 @@ def filing_files(cik, acc):
 
     Now: index.json first, -index.htm regex as fallback, and RAISE on empty. Never return [] quietly.
     """
+    # v66 / P9.25. Both fetch/parse steps here were wrapped in a bare `except Exception: names =
+    # []`, which re-labelled a FETCH REFUSAL as an empty filing: _get's carefully worded raise
+    # ("Check set_ua() names a real contact — SEC 403s a default UA") was discarded, un-chained,
+    # and replaced with a different diagnosis — "BOTH index.json and -index.htm returned nothing".
+    # The operator was told the folder was empty when SEC had refused the request, so the P4.22
+    # remediation instruction never reached them, and a 403 on index.json alone could be masked by
+    # a partial -index.htm parse. A REFUSAL and an EMPTY INDEX are now different things: the v32
+    # silent-[] case (index.json fetches clean and lists only wrappers) still falls through to the
+    # -index.htm route, and a refusal is carried, named and chained.
+    refusal = shape = None
     try:
         p = _get(_accdir(cik, acc) + "/index.json", f"idx_{acc}.json")
         names = [i['name'] for i in json.load(open(p))['directory']['item']]
-    except Exception:
+    except RuntimeError as e:
+        refusal = e            # the fetch itself was refused/failed — NOT an empty filing
+        names = []
+    except (KeyError, TypeError, ValueError) as e:
+        shape = e              # index.json landed but is not the shape this parse assumes
         names = []
     # index.json can return ONLY index/wrapper entries for some 8-Ks (BSX, confirmed twice) — that is the
     # silent-empty case, and it does not look empty. Treat "no real document" as empty and fall through.
@@ -244,11 +303,34 @@ def filing_files(cik, acc):
             names = sorted({h.rsplit("/", 1)[1]
                             for h in re.findall(r'href="(/Archives[^"]+)"', _text(p), flags=re.I)
                             if h.startswith(d + "/") and not h.rsplit("/", 1)[1].startswith(acc)})
-        except Exception:
-            names = []
+        except RuntimeError as e:
+            raise RuntimeError(
+                f"filing_files({cik}, {acc}): the -index.htm FETCH WAS REFUSED OR FAILED "
+                f"({type(e).__name__}: {e}). The filing is NOT known to be empty"
+                f"{'' if refusal is None else f'; index.json before it: {type(refusal).__name__}: {refusal}'}"
+                f". Fix the fetch — do NOT proceed as though the folder had no documents, which is "
+                f"how the year-1 guidance anchor gets dropped in silence.") from e
+        except (OSError, ValueError) as e:
+            raise RuntimeError(
+                f"filing_files({cik}, {acc}): -index.htm landed but could not be read "
+                f"({type(e).__name__}: {e}). That is not an empty filing either.") from e
+    # v66 / P9.25: a REFUSAL of index.json is reported even when -index.htm did produce a list —
+    # the swallow used to let a 403 be masked by a partial fallback parse, so the operator learned
+    # nothing about a throttle that is about to refuse the document fetches too, and could not tell
+    # a complete file list from a partial one. A clean index.json that merely LAGS (the v32 case,
+    # BSX, confirmed twice) is not a refusal and still falls through to -index.htm in silence.
+    if refusal is not None:
+        raise RuntimeError(
+            f"filing_files({cik}, {acc}): index.json WAS REFUSED OR FAILED ({type(refusal).__name__}: "
+            f"{refusal}). {len(names)} name(s) were recovered from -index.htm, but a file list built "
+            f"while SEC is refusing requests cannot be certified complete and the document fetches "
+            f"that follow will hit the same refusal. Act on the refusal above — a default User-Agent "
+            f"is 403'd by SEC, so set_ua() must name a real contact — then retry. Do NOT proceed as "
+            f"though this were the filing's contents.") from refusal
     if not names:
-        raise RuntimeError(f"filing_files({cik}, {acc}): BOTH index.json and -index.htm returned nothing. "
-                           f"Do NOT proceed as though the filing were empty — this silently drops guidance.")
+        raise RuntimeError(f"filing_files({cik}, {acc}): BOTH index.json and -index.htm returned nothing"
+                           f"{'' if shape is None else f' (index.json was not the expected shape: {type(shape).__name__}: {shape})'}"
+                           f". Do NOT proceed as though the filing were empty — this silently drops guidance.")
     return names
 
 def rfiles(cik, acc, pattern=None):
@@ -332,6 +414,7 @@ def latest_results_8k(cik, start, end):
     """
     start, end = _window(start, end, 'latest_results_8k')
     seen = []
+    hits = []
     for s in submissions(cik, since=start):
         if not (start <= s['date'] <= end):
             continue
@@ -339,15 +422,27 @@ def latest_results_8k(cik, start, end):
             seen.append((s['date'], s['form'], s['items'] or '-'))   # amendments listed, never matched
         if s['form'] == '8-K':
             if '2.02' in (s['items'] or ''):
-                every = filing_files(cik, s['acc'])
-                files = [f for f in every if f.endswith('.htm') and re.search(r'ex[-_]?99|earnings|release', f, flags=re.I)]
-                if not files:
-                    raise RuntimeError(
-                        f"latest_results_8k: the item-2.02 8-K {s['acc']} ({s['date']}) carries no "
-                        f".htm matching /ex99|earnings|release/. Files present: "
-                        f"{[f for f in every if f.endswith('.htm')][:12]}. Returning (acc, None) here "
-                        f"used to look like a successful location of the year-1 guidance anchor.")
-                return s['acc'], files[0]
+                hits.append(s)
+    # v66 / P9.24. This returned the FIRST item-2.02 match it walked — i.e. it was not a max. That
+    # is correct only if submissions() returns newest-first, which only ONE of its two return paths
+    # guarantees: the shard path sorts reverse=True, the early return (where `recent` already
+    # reaches past `since`) hands back the payload's own order untouched. Measured with `recent` in
+    # ascending order and two item-2.02 8-Ks in the window: the function returned the 2026-06-02
+    # filing when the latest in the window was 2026-06-20 — the PRIOR QUARTER's release standing as
+    # the year-1 guidance anchor (P4.20) for the whole valuation, and nothing anywhere saying so.
+    # A function named `latest` now TAKES A MAX over its own candidates instead of trusting an
+    # undocumented vendor guarantee about filings.recent ordering.
+    if hits:
+        s = max(hits, key=lambda r: (r['date'], r['acc']))
+        every = filing_files(cik, s['acc'])
+        files = [f for f in every if f.endswith('.htm') and re.search(r'ex[-_]?99|earnings|release', f, flags=re.I)]
+        if not files:
+            raise RuntimeError(
+                f"latest_results_8k: the item-2.02 8-K {s['acc']} ({s['date']}) carries no "
+                f".htm matching /ex99|earnings|release/. Files present: "
+                f"{[f for f in every if f.endswith('.htm')][:12]}. Returning (acc, None) here "
+                f"used to look like a successful location of the year-1 guidance anchor.")
+        return s['acc'], files[0]
     raise RuntimeError(f"latest_results_8k: NO item-2.02 8-K between {start} and {end} for CIK {cik}. "
                        f"8-Ks seen in that window (date, form, items): {seen[:12]}. Widen the window, or "
                        f"state that the guidance anchor could not be located and why — never proceed "
@@ -398,6 +493,26 @@ def mar_article19(cik, since, as_of, title=r'[Tt]rading in .{0,40}shares'):
             for key, pat in _MAR_FIELDS:
                 m = re.search(pat, part)
                 rec[key] = m.group(1).strip() if m else None
+            # v66 / P9.22. The record was appended UNCONDITIONALLY, so a 6-K that matched `title`
+            # but whose table the issuer had reformatted yielded a "managerial transaction" with no
+            # name, no date and no volume — {'name': None, 'position': None, 'nature': None,
+            # 'pricevol': None, 'agg': None, 'date': None} — counted in the list and in the count.
+            # For a foreign private issuer this list IS the insider record and the count is the only
+            # visible receipt, so unparsed blocks INFLATED it. P4.22 fixed the `except Exception:
+            # continue` at this site and left the all-None record standing; its all-None limb was
+            # closed in macro.damodaran_erp and not here. An all-None record is not a reading of the
+            # block, it is the absence of one, and it now RAISES with the text to read by hand.
+            if rec['name'] is None or rec['date'] is None:
+                got = [k for k, v in rec.items() if k not in ('filing_date', 'acc') and v is not None]
+                raise RuntimeError(
+                    f"mar_article19: 6-K {s['acc']} filed {s['date']} matched /{title}/ but its "
+                    f"Article 19 block did not parse — no "
+                    f"{'name' if rec['name'] is None else 'transaction date'}"
+                    f"{f' (fields that did match: {got})' if got else ' (NOTHING matched)'}. The "
+                    f"issuer has reformatted the table, or this is a different disclosure. Read the "
+                    f"block by hand and record it, or fix _MAR_FIELDS — an all-None transaction "
+                    f"used to be appended here and it INFLATES the only count anyone can see. "
+                    f"Block starts: {part[:200]!r}")
             out.append(rec)
     return out
 
@@ -473,27 +588,75 @@ def form4s(cik, since, as_of):
                  for i, n in re.findall(r'<footnote id="([^"]*)">(.*?)</footnote>', x, flags=re.S)}
         doc_adopt = sorted(set(re.findall(_ADOPT, ' '.join(fnmap.values()))))
         for t in re.findall(r'<nonDerivativeTransaction>(.*?)</nonDerivativeTransaction>', x, flags=re.S):
+            # v66 / P9.21. g() returned '' for EVERY missing element, so a transaction block whose
+            # transactionCode, transactionShares or transactionPricePerShare did not match was
+            # published as a complete record carrying those fields as empty strings — {'owner':
+            # 'DOE JANE', 'code': '', 'ad': 'D', 'shares': '', 'price': ''}. It counted in len(txs)
+            # and landed in NO form4_summary bucket (buyer, seller, withholding and planned all
+            # miss it), so the Section 16 population was silently short a member — the harm P4.25
+            # fixed for the OWNER NAME, at the sibling fields P4.25 did not touch. ABSENT is now
+            # None and distinguishable from a stated empty value; the fields the population is
+            # counted on are REQUIRED below, and the ones that are legitimately absent (a price on
+            # a gift or an award) stay None and say so rather than reading as an empty string.
             def g(tag):
                 m = re.search(rf'<{tag}>\s*<value>(.*?)</value>', t, flags=re.S) or re.search(rf'<{tag}>(.*?)</{tag}>', t, flags=re.S)
-                return re.sub('<[^>]+>', '', m.group(1)).strip() if m else ''
-            code = g('transactionCode'); ad = g('transactionAcquiredDisposedCode')
-            plan = g('aff10b5One').strip().lower() in ('1', 'true')
+                return re.sub('<[^>]+>', '', m.group(1)).strip() if m else None
+
+            def need(tag):
+                v = g(tag)
+                if v is None or v == '':
+                    raise RuntimeError(
+                        f"form4s: transaction block in {s['acc']} ({files[0]}, filed {s['date']}, "
+                        f"owner {name!r}) has no <{tag}>. This used to be published as an empty "
+                        f"string on an otherwise complete row: it counts in len(txs) and appears in "
+                        f"NO form4_summary bucket, so the scored Section 16 population is short a "
+                        f"member with nothing saying so. Read the filing and record the transaction "
+                        f"by hand, or narrow the window — it must not vanish silently. Block starts: "
+                        f"{t[:200]!r}")
+                return v
+            code = need('transactionCode'); ad = g('transactionAcquiredDisposedCode')
+            # v66 / P9.12. `plan = g('aff10b5One').strip().lower() in ('1','true')` read the ABSENT
+            # element as a stated NO: aff10b5One is OPTIONAL in the SEC ownership schema and many
+            # filers disclose the plan in a footnote only. Measured on one Form 4, code S, no
+            # aff10b5One element, footnote "Shares sold pursuant to a Rule 10b5-1 trading plan.":
+            # the row published plan=False, cause='discretionary sale' and form4_summary reported
+            # planned=0 — an absence asserted as a negative, on the scored planned-versus-
+            # discretionary distinction (scoring.md section 6). P4.12 moved the flag read INTO the
+            # transaction block but left the absent case indistinguishable from a stated 0, and its
+            # fixture always writes the element. plan is None when the filing does not state it.
+            _aff = g('aff10b5One')
+            plan = None if _aff is None or _aff == '' else _aff.strip().lower() in ('1', 'true')
             own_fn = ' '.join(fnmap[i] for i in re.findall(r'<footnoteId id="([^"]+)"', t) if i in fnmap)
             own_adopt = sorted(set(re.findall(_ADOPT, own_fn)))
             adopted = (own_adopt[0] if len(own_adopt) == 1 else
                        (doc_adopt[0] if not own_adopt and len(doc_adopt) == 1 else None))
-            cause = _CAUSE.get(code, code)
-            if code == 'S': cause = f"10b5-1 sale (adopted {adopted or 'date not in footnote'})" if plan else 'discretionary sale'
-            out.append(dict(filed=s['date'], date=g('transactionDate'), owner=html.unescape(name), title=html.unescape(title), code=code, ad=ad,
-                            shares=g('transactionShares'), price=g('transactionPricePerShare'), post=g('sharesOwnedFollowingTransaction'),
+            # v66 / P9.21: `_CAUSE.get(code, code)` handed an unrecognised code back as its own
+            # description, so a row read `cause: 'X'` and looked like a classification.
+            cause = _CAUSE.get(code) or (f"UNRECOGNISED transaction code {code!r} — read the filing "
+                                         f"and classify it by hand; this is not a description")
+            if code == 'S':
+                if plan is None:
+                    cause = ("sale, 10b5-1 status NOT STATED in the filing (no aff10b5One element) — "
+                             f"read the footnotes{f': adoption date {adopted} appears in them' if adopted else ''}"
+                             " and classify by hand; ABSENT is not 'discretionary'")
+                else:
+                    cause = (f"10b5-1 sale (adopted {adopted or 'date not in footnote'})" if plan
+                             else 'discretionary sale')
+            out.append(dict(filed=s['date'], date=need('transactionDate'), owner=html.unescape(name), title=html.unescape(title), code=code, ad=ad,
+                            shares=need('transactionShares'), price=g('transactionPricePerShare'), post=g('sharesOwnedFollowingTransaction'),
                             own=g('directOrIndirectOwnership'), plan=plan, cause=cause, acc=s['acc']))
     return out
 
 def form4_summary(txs):
     buyers = sorted({t['owner'] for t in txs if t['code'] == 'P'})
     sellers = sorted({t['owner'] for t in txs if t['code'] == 'S'})
+    # v66 / P9.12: `planned` counted a stated 1 and read every other sale as not planned, which
+    # buried the sales whose filing states NOTHING (plan is None). Those are the ones a reader has
+    # to go and read, so they are counted separately instead of falling into the same silence.
     return dict(distinct_buyers=len(buyers), buyers=buyers, distinct_sellers=len(sellers), sellers=sellers,
-                withholding=sum(1 for t in txs if t['code'] == 'F'), planned=sum(1 for t in txs if t['code'] == 'S' and t['plan']))
+                withholding=sum(1 for t in txs if t['code'] == 'F'),
+                planned=sum(1 for t in txs if t['code'] == 'S' and t['plan'] is True),
+                plan_unstated=sum(1 for t in txs if t['code'] == 'S' and t['plan'] is None))
 
 # ------------------------------------------------------------------ 13D / 13G
 def sched13(cik, since):

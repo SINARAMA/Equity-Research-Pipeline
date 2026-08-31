@@ -120,6 +120,10 @@ def fake_get(url, name=None, expect=None):
     return p
 
 E._get = fake_get
+# v66 / P9.25: the wholesale monkeypatch below means the suite never executed the REAL
+# filing_files' error paths — where a fetch refusal was re-labelled an empty filing. The original
+# is kept so that function can be driven directly, with its own stubbed _get, further down.
+_REAL_FILING_FILES = E.filing_files
 E.filing_files = lambda cik, acc: FILES[acc]
 
 
@@ -138,7 +142,12 @@ ok(err is None and sev and "SEVER" in sev[0]["action"],
 _big = [100.0] * 5 + [70.0] * 5         # -30%: above SPLIT_GUARD_TOL, must still RAISE
 raises(lambda: PX.split_guard("WDCX", DATES, _big), RuntimeError,
        "P4.2 an unexplained >25% move still raises — the raise threshold did not move", "unexplained >25%")
-_expl, err = call(lambda: PX.split_guard("WDCX", DATES, PXS, splits=[(DATES[5], 2.0)]))
+# v66 / P9.16: this passed splits=[(DATES[5], 2.0)] against the -15% series above, i.e. it declared
+# a 2:1 to explain a gap a 2:1 cannot produce, and it passed only because the declared FACTOR was
+# never compared against the observed move. The assertion it was written to make — a gap dated to a
+# known split is explained — is unchanged; it is now made with a split whose magnitude matches.
+_SPLIT2 = [100.0] * 5 + [50.0] * 5      # an actual 2:1 on DATES[5]
+_expl, err = call(lambda: PX.split_guard("WDCX", DATES, _SPLIT2, splits=[(DATES[5], 2.0)]))
 ok(err is None and _expl == [], "P4.2 a gap dated to a known split is explained, not severed", f"{_expl!r} {err!r}")
 _ck, err = call(lambda: (inspect.signature(PX.split_guard).parameters["gap"].default == K.SEVERANCE_GAP
                          and inspect.signature(PX.split_guard).parameters["tol"].default == K.SPLIT_GUARD_TOL))
@@ -493,8 +502,13 @@ def _highvol():
     return _weekdays(dt.date(2018, 1, 1), len(p)), p
 VD, VP = _highvol()
 veps, err = call(lambda: DD.episodes(VD, VP))
+# v66 / P9.10: this asserted `all(e["company_leg"] or e["market_leg"])` on episodes() called with NO
+# benchmark, and on a pool built with no benchmark the market leg is UNMEASURED — so the assertion
+# was satisfied by an unmeasured leg reading falsy, which is the defect P9.10 names, standing inside
+# the test for P8.12. What P8.12 requires is that every returned episode fires a MEASURED trigger,
+# and that is what is asserted now: `is True`, never mere truthiness.
 ok(err is None and veps is not None and veps
-   and all(e["company_leg"] or e["market_leg"] for e in veps),
+   and all(e["company_leg"] is True or e["market_leg"] is True for e in veps),
    "P8.12 every returned episode fires a trigger — the sigma limb was dropped and a -31.9% leg "
    "against its own 39.8% bar came back qualified on the bare 0.20",
    f"{err!r} {[(round(e['depth'] * 100, 1), round(e['bar'] * 100, 1), e['company_leg'], e['market_leg']) for e in (veps or [])]}")
@@ -839,6 +853,624 @@ ok(bool(_kmark) and "multiplies the WHOLE score" not in _kbefore
    "P8.77  and the comment says so: it claimed the haircut multiplies the WHOLE score by 0.85, "
    "overstating by 0.225 points of score and contradicting line 16 of its own file and SKILL.md:87",
    _kbefore[_kbefore.find("NOTE the consequence"):][:200])
+
+
+# ---------------------------------------------------------------------------
+# v66 · pass 6, lens L2 (failure modes and silent defaults). Rows P9.9-P9.25.
+# Same standard as everything above: every assertion below was run against the stashed v65
+# originals of drawdowns.py / macro.py / public_px.py / xbrl.py / edgar.py / constants.py and
+# FAILED there, and passes against the fix. Still no network anywhere: the treasury limb drives
+# the REAL _fetch/_payload_ok with a fake curl, the edgar limb runs on the fixture above, and the
+# price limbs are synthetic series shaped from the measurement recorded in pipeline/defects.py.
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------- P9.9 · the staleness gate closes
+print("\n-- P9.9 · the RE-FETCHED treasury payload is re-tested, and the deadline is satisfiable")
+UST9 = tempfile.mkdtemp(prefix="test_ust9_")
+os.environ["SEC_CACHE"] = UST9
+importlib.reload(M)
+_AUG9 = os.path.join(UST9, "ust_202608.xml")
+_SHORT9 = _ust([("2026-08-03", 4.10), ("2026-08-04", 4.21)])
+_FULL9 = _ust([("2026-08-03", 4.10), ("2026-08-04", 4.21), ("2026-08-27", 4.99)])
+
+class _Curl9:
+    """A curl that writes `body`, or fails like a box with no network. No process is spawned."""
+    CalledProcessError = subprocess.CalledProcessError
+    body, rc = _SHORT9, 0
+    @staticmethod
+    def run(cmd, **kw):
+        out = cmd[cmd.index("-o") + 1]
+        if _Curl9.rc:
+            open(out, "w").write("")
+            if kw.get("check"):
+                raise subprocess.CalledProcessError(_Curl9.rc, cmd)
+            return subprocess.CompletedProcess(cmd, _Curl9.rc)
+        open(out, "w", encoding="utf-8").write(_Curl9.body)
+        return subprocess.CompletedProcess(cmd, 0)
+
+M.subprocess = _Curl9
+open(_AUG9, "w", encoding="utf-8").write(_SHORT9)          # cached on the 5th, stops 2026-08-04
+os.utime(_AUG9, (dt.datetime(2026, 8, 5).timestamp(),) * 2)
+_Curl9.rc, _Curl9.body = 0, _SHORT9                        # the network is UP and serves the SAME file
+_e9 = call(lambda: M.treasury_10y("2026-08-28"))
+ok(isinstance(_e9[1], RuntimeError) and getattr(_e9[1], "code", None) == "macro.treasury_cache_stale",
+   "P9.9  a re-fetched treasury month file is RE-TESTED, never served on the marker alone — the "
+   "staleness verdict was computed BEFORE _download and never re-applied, so with the network UP "
+   "the gate's whole effect was to download the same short file and serve it: "
+   "treasury_10y('2026-08-28') returned ('2026-08-04', 4.2) with no raise, up to 79bp of risk-free "
+   "rate into Ke and every DCF",
+   f"{_e9[0]!r} {type(_e9[1]).__name__ if _e9[1] else None}: {str(_e9[1])[:160]}")
+ok(_e9[1] is not None and "STILL short" in str(_e9[1]),
+   "P9.9  and the raise says which half fired — the re-fetch SUCCEEDED and came back short, which "
+   "is a different instruction to the operator than 'the re-fetch failed'", f"{str(_e9[1])[:200]}")
+open(_AUG9, "w", encoding="utf-8").write(_FULL9)            # covers through the last business day
+os.utime(_AUG9, (dt.datetime(2026, 8, 27).timestamp(),) * 2)
+_Curl9.rc = 7                                               # ... and no network at all
+v9, err = call(lambda: M.treasury_10y("2026-08-28"))
+ok(err is None and v9 == ("2026-08-27", 4.99),
+   "P9.9  a same-day run is not permanently stale: the deadline allows the publication lag (the "
+   "curve posts ~6pm ET) plus a weekend, so a file carrying the last business day's print is "
+   "SERVED. min(as_of, month end) exactly could never be met and would have re-fetched forever",
+   f"{v9!r} {err!r}")
+_dl, err = call(lambda: (M._coverage_deadline(dt.date(2026, 8, 28), "202608"),
+                         M._coverage_deadline(dt.date(2026, 8, 2), "202608")))
+ok(err is None and _dl == (dt.date(2026, 8, 24), None),
+   "P9.9  the deadline is stated, not a hidden tolerance: 4 calendar days back from min(as_of, "
+   "month end), and None in the first days of a month where the file may legitimately be empty "
+   "and treasury_10y's prior-month fallback owns the answer", f"{_dl!r} {err!r}")
+_Curl9.rc = 0
+M.subprocess = _real_sub
+os.environ["SEC_CACHE"] = TMP
+importlib.reload(M)
+
+
+# ---------------------------------------------------------------- P9.17 · every macro raise is coded
+print("\n-- P9.17 · nine of eleven raises in the module that DEFINES MacroRaise carried no .code")
+import ast as _ast
+_mtree = _ast.parse(inspect.getsource(M))
+_uncoded = []
+for _n in _ast.walk(_mtree):
+    if isinstance(_n, _ast.Raise) and _n.exc is not None:
+        _f = _n.exc.func if isinstance(_n.exc, _ast.Call) else _n.exc
+        _nm = getattr(_f, "id", None) or getattr(_f, "attr", None)
+        if _nm not in ("MacroRaise", "MacroValueRaise"):
+            _uncoded.append((_nm, _n.lineno))
+ok(_uncoded == [],
+   "P9.17  every raise in macro.py carries a .code — the AST is read, not the text, so a comment "
+   "quoting the old bare RuntimeError cannot pass this. Nine sites were uncoded, so an as_of type "
+   "error, an ERP regex miss and a treasury.gov fetch failure on three tickers landed in ONE "
+   "'unclassified' bucket and promotion_report emitted a single row with n=3",
+   f"{_uncoded!r}")
+_c1 = call(lambda: M.treasury_series(None))[1]
+ok(isinstance(_c1, ValueError) and getattr(_c1, "code", None) == "macro.as_of_invalid",
+   "P9.17  the as_of refusal is still a ValueError — every caller and test catches ValueError — "
+   "and it is classified now", f"{type(_c1).__name__}: {getattr(_c1, 'code', None)!r}")
+M._get = lambda url, name, expect=None: '<?xml version="1.0"?><feed><d:NEW_DATE>2026-03-02</d:NEW_DATE></feed>'
+_c2 = call(lambda: M.treasury_series("2026-03-31"))[1]
+ok(getattr(_c2, "code", None) == "macro.treasury_feed_shape",
+   "P9.17  a feed-shape change carries its own code, not the fetch failure's",
+   f"{type(_c2).__name__}: {getattr(_c2, 'code', None)!r}")
+M._get = lambda url, name, expect=None: _ust([("2026-03-02", 4.10)])
+_c3 = call(lambda: M.treasury_10y("2026-02-01"))[1]
+ok(getattr(_c3, "code", None) == "macro.treasury_no_print",
+   "P9.17  and so does 'no 10-year print at or before as_of', in the input that reprices every "
+   "scenario", f"{type(_c3).__name__}: {getattr(_c3, 'code', None)!r}")
+M._get = lambda url, name, expect=None: "<html><body>Damodaran, reorganised. No ERP sentence.</body></html>"
+_c4 = call(M.damodaran_erp)[1]
+ok(getattr(_c4, "code", None) == "macro.erp_line_not_matched",
+   "P9.17  a page WORDING change and a network outage are different codes now — they need "
+   "opposite interventions", f"{type(_c4).__name__}: {getattr(_c4, 'code', None)!r}")
+M._get = lambda url, name, expect=None: "<html><body>unlevered beta table, no vintage line</body></html>"
+_c5 = call(lambda: M.damodaran_betas(r"Software"))[1]
+ok(getattr(_c5, "code", None) == "macro.betas_vintage_missing",
+   "P9.17  an UNDATED beta table is its own code", f"{type(_c5).__name__}: {getattr(_c5, 'code', None)!r}")
+M._get = lambda url, name, expect=None: ("<html><body>Data used is as of January 2026"
+                                         "<table><tr><td>Air Transport</td><td>1</td></tr></table></body></html>")
+_c6 = call(lambda: M.damodaran_betas(r"Semiconductor"))[1]
+ok(getattr(_c6, "code", None) == "macro.betas_industry_unmatched",
+   "P9.17  and an industry pattern that matches nothing is a DIFFERENT code from a missing vintage: "
+   "one is the caller's pattern, the other is the page",
+   f"{type(_c6).__name__}: {getattr(_c6, 'code', None)!r}")
+importlib.reload(M)
+_C9 = tempfile.mkdtemp(prefix="test_macro9_")
+M._C = os.path.join(_C9, "nope.txt")
+open(M._C, "w").write("not a directory")
+_c7 = call(M._ensure_cache)[1]
+ok(getattr(_c7, "code", None) == "macro.cache_unwritable" and getattr(_c7, "klass", None) == "ENVIRONMENT",
+   "P9.17  an unwritable cache is coded ENVIRONMENT, so it stops being counted against data "
+   "defects in the same promotion bucket", f"{type(_c7).__name__}: {getattr(_c7, 'code', None)!r}")
+importlib.reload(M)
+
+
+# ---------------------------------------------------------------- P9.10 · the unmeasured market leg
+print("\n-- P9.10 · an unmeasurable benchmark is None, and an episode is never deleted on it")
+def _vol45():
+    """~45% trailing sigma (bar 33.8%) with ONE -30% drawdown: the register's measured shape — the
+    episode fails its own company bar and lives or dies on the market leg."""
+    p = [100.0 * (1.02876 if i % 2 == 0 else 1.0) for i in range(800)]
+    if p[-1] < p[-2]: p.append(p[-2])
+    k = p[-1]
+    p += [k * (1 - 0.30 * (i + 1) / 100) for i in range(100)]
+    p += [p[-1]] * 60
+    return _weekdays(dt.date(2018, 1, 3), len(p)), p
+WD, WP = _vol45()
+_deep_i = len(WP) - 161            # the last bar before the -30% leg begins
+def _bench_for(d, drop_from, drop_over=100, drop=0.08):
+    bp = []
+    for i in range(len(d)):
+        if i <= drop_from: bp.append(100.0)
+        elif i <= drop_from + drop_over: bp.append(100.0 * (1 - drop * (i - drop_from) / drop_over))
+        else: bp.append(100.0 * (1 - drop))
+    return list(d), bp
+BWD, BWP = _bench_for(WD, _deep_i)
+wb, err = call(lambda: DD.episodes(WD, WP, BWD, BWP, bench_bar=0.05))
+_w30 = [e for e in (wb or []) if e["depth"] < -0.25]
+ok(err is None and len(_w30) == 1 and _w30[0]["market_leg"] is True,
+   "P9.10  (control) WITH a benchmark the -30% episode is in the pool on the market leg — this is "
+   "the episode the no-benchmark call used to delete", f"{err!r} {[(round(e['depth'],4), e['company_leg'], e['market_leg']) for e in (wb or [])]}")
+_wn = call(lambda: DD.episodes(WD, WP))
+ok(isinstance(_wn[1], RuntimeError)
+   and getattr(_wn[1], "code", None) == "drawdowns.market_leg_unmeasurable",
+   "P9.10  an UNMEASURABLE benchmark leg is None, never False — with no benchmark the same "
+   "-30% episode was scored 'the market leg did not fire' and DELETED from the pool, and nothing "
+   "in the return said an episode had gone on an unmeasured limb. Rule 210's analogue is the worst "
+   "COMPLETED episode's depth and rule 40c's trough reads the same pool, so it REFUSES instead",
+   f"{_wn[0]!r} {type(_wn[1]).__name__ if _wn[1] else None}: {str(_wn[1])[:160]}")
+_wc, err = call(lambda: DD.episodes(WD, WP, company_leg_only=True))
+_wx, err2 = call(lambda: DD.exclusions())
+ok(err is None and err2 is None and _wx is not None
+   and any(b["depth"] < -0.25 and b["market_leg"] is None for b in _wx),
+   "P9.10  and the caller who STATES the pool is company-leg-only gets it, with the undecided "
+   "episodes in a receipt rather than deleted in silence",
+   f"{err!r} {err2!r} {None if _wx is None else [(round(b['depth'],4), b['market_leg']) for b in _wx][:4]}")
+veps2, err = call(lambda: DD.episodes(VD, VP))          # the P8.12 series, no benchmark
+ok(err is None and veps2 and all(e["market_leg"] is None for e in veps2),
+   "P9.10  every returned episode carries market_leg=None where no benchmark measured it — it "
+   "read False, one line below P8.73's fix for sigma and one line above P4.17's for rel_depth",
+   f"{err!r} {[(round(e['depth'],3), e['company_leg'], e['market_leg']) for e in (veps2 or [])]}")
+_vt, err = call(lambda: DD.episode_table(veps2))
+ok(err is None and "market n/m" in (_vt or ""),
+   "P9.10  and episode_table NAMES the unmeasured market leg, where an empty cell used to mean "
+   "both 'measured and did not fire' and 'never measured'", f"{err!r} {(_vt or '')[-200:]}")
+
+
+# ---------------------------------------------------------------- P9.11 · a benchmark that does not span
+print("\n-- P9.11 · a benchmark export starting inside the episode measures nothing about it")
+ED, EP = _px_series([(0, 60.0), (300, 100.0), (60, 75.0), (200, 105.0)], start=dt.date(2020, 1, 6))
+_pk = EP.index(100.0)
+FULLD, FULLP = list(ED), [100.0 if i <= _pk else (100.0 * (1 - 0.12 * min((i - _pk) / 60.0, 1.0)))
+                          for i in range(len(ED))]
+_start_in = _pk + 57                                   # the export starts 3 bars before the trough
+PARTD, PARTP = FULLD[_start_in:], FULLP[_start_in:]
+efull, err = call(lambda: DD.episodes(ED, EP, FULLD, FULLP, bench_bar=0.05))
+_ef = (efull or [None])[0]
+ok(err is None and _ef is not None and _ef["market_leg"] is True
+   and abs(_ef["bench_mdd"] + 0.12) < 5e-3 and _ef["rel_depth"] is not None,
+   "P9.11  (control) a benchmark that SPANS the episode measures it: bmdd -12%, market leg fires, "
+   "relative depth is a number", f"{err!r} {_ef and (round(_ef['bench_mdd'], 4), _ef['market_leg'], _ef['rel_depth'])}")
+epart, err = call(lambda: DD.episodes(ED, EP, PARTD, PARTP, bench_bar=0.05))
+_ep = (epart or [None])[0]
+ok(err is None and _ep is not None and _ep["bench_mdd"] != _ep["bench_mdd"]
+   and _ep["market_leg"] is None and _ep["rel_depth"] is None,
+   "P9.11  a benchmark that does not SPAN the episode measures nothing about it — it took whatever "
+   "bars fell inside the window and measured from the first AVAILABLE one, so three days of "
+   "benchmark came back as bench_move -0.02 / market_leg False and the RELATIVE depth printed "
+   "-22.45% where the true figure is -12.45%. Only the EMPTY case reached P4.17's honest n/a path",
+   f"{err!r} {_ep and (_ep['bench_move'], _ep['bench_mdd'], _ep['market_leg'], _ep['rel_depth'])}")
+_pt, err = call(lambda: DD.episode_table(epart))
+ok(err is None and "n/a (no benchmark)" in (_pt or ""),
+   "P9.11  and the table prints n/a in both benchmark columns rather than a number computed on "
+   "three bars", f"{err!r} {(_pt or '')[-200:]}")
+
+
+# ---------------------------------------------------------------- P9.18 · the market bar is stated
+print("\n-- P9.18 · bench_bar is research.md:17's index-membership decision, not a default")
+QD, QP = _px_series([(0, 90.0), (200, 100.0), (40, 87.6), (150, 101.0)], start=dt.date(2021, 1, 4))
+_qpk = QP.index(100.0)
+QBD, QBP = list(QD), [100.0 if i <= _qpk else (100.0 * (1 - 0.065 * min((i - _qpk) / 40.0, 1.0)))
+                      for i in range(len(QD))]
+_qn = call(lambda: DD.episodes(QD, QP, QBD, QBP))
+ok(isinstance(_qn[1], RuntimeError) and getattr(_qn[1], "code", None) == "drawdowns.bench_bar_unstated",
+   "P9.18  bench_bar is STATED by the caller or refused — it defaulted to 0.05 with no knowledge "
+   "of WHICH benchmark was passed, while research.md:17 sets 8% for QQQ where the issuer is IN "
+   "that index and 5% for SPY, and this CLI passed a QQQ file at the 5% default while "
+   "public_px.py:11 documents 0.08: two callers in the corpus, two different bars",
+   f"{_qn[0]!r} {type(_qn[1]).__name__ if _qn[1] else None}: {str(_qn[1])[:160]}")
+q5, err = call(lambda: DD.episodes(QD, QP, QBD, QBP, bench_bar=0.05))
+q8, err8 = call(lambda: DD.episodes(QD, QP, QBD, QBP, bench_bar=0.08))
+ok(err is None and err8 is None and len(q5 or []) == 1 and q5[0]["market_leg"] is True
+   and q8 == [] and q5[0].get("bench_bar") == 0.05,
+   "P9.18  and the bar decides whether the episode EXISTS: a -6.5% benchmark drawdown against a "
+   "-12.4% stock is in the pool at 0.05 and out at 0.08, so the bar applied is recorded on the row",
+   f"{err!r} {err8!r} {[(round(e['depth'],4), e['market_leg'], e.get('bench_bar')) for e in (q5 or [])]} {q8!r}")
+
+
+# ---------------------------------------------------------------- P9.13 · the density receipt
+print("\n-- P9.13 · load_factset_px measures DENSITY, the same receipt as its sibling loader")
+def _xlsx(rows):
+    class _S:
+        def iter_rows(self, values_only=True): return iter(rows)
+    class _B:
+        worksheets = [_S()]
+    return lambda *a, **k: _B()
+_WEEKLY = [("Date", "Price")] + [(dt.date(2016, 8, 29) + dt.timedelta(days=7 * i), 100.0 + i)
+                                 for i in range(522)]          # 522 rows across 9.98 years
+DD.load_workbook = _xlsx(_WEEKLY)
+raises(lambda: DD.load_factset_px("weekly.xlsx"), RuntimeError,
+       "P9.13  load_factset_px applies public_px's DENSITY receipt, not a row-count floor — 522 "
+       "rows spanning 9.98 years (density 0.21) loaded CLEAN through `if len(data) <= 200`, and "
+       "_sigma3 annualises by sqrt(252) whatever the sampling interval, so a weekly-sampled "
+       "30%-sigma name reads sigma3 0.667 and a bar of 50.0% and every drawdown between 22% and "
+       "50% stops qualifying — episodes() comes back [] as though the stock had never fallen",
+       "DENSITY receipt check FAILED")
+_SHORTD = [d for d in (dt.date(2026, 1, 1) + dt.timedelta(days=i) for i in range(182))
+           if d.weekday() < 5]
+DD.load_workbook = _xlsx([("Date", "Price")] + [(d, 100.0 + i) for i, d in enumerate(_SHORTD)])
+_sd, err = call(lambda: DD.load_factset_px("short_dense.xlsx"))
+ok(err is None and _sd is not None and len(_sd[0]) == len(_SHORTD),
+   "P9.13  and a SHORT BUT DENSE export loads, which is the same direction P8.13 fixed in "
+   "public_px — the two loaders disagreed about whether a short export is fatal in both "
+   "directions, and drawdowns.py's own comment says they must not",
+   f"{err!r} {len(_SHORTD)} rows")
+
+
+# ---------------------------------------------------------------- P9.23 · every print date answered
+print("\n-- P9.23 · a print date the series cannot answer for comes back NAMED, never dropped")
+RCD = [dt.date(2025, 6, 2) + dt.timedelta(days=i) for i in range(120)]
+RCP = [100.0 + i * 0.1 for i in range(120)]
+_asked = [RCD[2].isoformat(), RCD[40].isoformat(), RCD[80].isoformat(), "2027-01-04"]
+rc9, err = call(lambda: DD.reaction_cycles(RCD, RCP, _asked))
+ok(err is None and rc9 is not None and len(rc9) == len(_asked)
+   and [r["requested"] for r in rc9] == _asked,
+   "P9.23  every print date comes back, answered or NAMED — `if i >= len(dates) or i < k + 1: "
+   "continue` produced NO ROW AT ALL and no marker, so 4 print dates went in and 2 rows came out "
+   "with the caller unable to tell which dates had been answered; that fires on the MOST RECENT "
+   "print, the one the memo leads with, whenever the price load lags the release by a day",
+   f"{err!r} {[(r.get('requested'), r.get('date')) for r in (rc9 or [])]}")
+ok(err is None and rc9 is not None and len(rc9) == 4
+   and rc9[0]["date"] is None and "n/m" in (rc9[0]["note"] or "")
+   and rc9[3]["date"] is None and "after it" in (rc9[3]["note"] or "")
+   and rc9[1]["post"] is not None,
+   "P9.23  and each unanswerable one says WHY — before the series' first k+1 bars, or after its "
+   "last close — while the answerable ones are unchanged",
+   f"{err!r} {[(r.get('date'), r.get('note')) for r in (rc9 or [])]}")
+
+
+# ---------------------------------------------------------------- P9.16 · the split factor is checked
+print("\n-- P9.16 · a declared split date is not a blanket amnesty for any magnitude")
+SD9 = [dt.date(2026, 1, 5) + dt.timedelta(days=i) for i in range(10)]
+_SPLITS = [(dt.date(2026, 1, 10), 2.0)]                  # a declared 2:1 on 2026-01-10
+_P_2FOR1_THEN_CRASH = [100.0] * 5 + [50.0] + [50.0] + [32.5] * 3      # 2:1, then -35% on 01-12
+raises(lambda: PX.split_guard("WDCX", SD9, _P_2FOR1_THEN_CRASH, splits=_SPLITS), RuntimeError,
+       "P9.16  a declared split explains its own MAGNITUDE or nothing — a 2:1 on 2026-01-10 plus an "
+       "unexplained -35% collapse on 2026-01-12 returned [], the clean series this docstring "
+       "defines, because `unexplained` dropped any flag within 2 days of a known split date and "
+       "the FACTOR the caller passed was never compared against the observed gap",
+       "unexplained >25%")
+_P_95 = [100.0] * 5 + [5.0] * 5                          # -95% ON the declared 2:1 date
+raises(lambda: PX.split_guard("WDCX", SD9, _P_95, splits=_SPLITS), RuntimeError,
+       "P9.16  and a -95% move ON the declared 2:1 date raises at SPLIT_GUARD_TOL — the amnesty "
+       "excused any magnitude at all on the ex-date",
+       "unexplained >25%")
+_P_15 = [100.0] * 5 + [85.0] * 5                          # -15%: in the severance band, not a 2:1
+_s15, err = call(lambda: PX.split_guard("WDCX", SD9, _P_15, splits=_SPLITS))
+ok(err is None and isinstance(_s15, list) and len(_s15) == 1 and "SEVER" in _s15[0]["action"],
+   "P9.16  a -15% gap on the declared 2:1 date is RETURNED for severance, not amnestied: rule 216 "
+   "severs a distribution or spin landing on or beside a split, and split_guard is MANDATORY "
+   "before episodes()", f"{_s15!r} {err!r}")
+_P_CLEAN = [100.0] * 5 + [50.0] * 5
+_sc, err = call(lambda: PX.split_guard("WDCX", SD9, _P_CLEAN, splits=_SPLITS))
+ok(err is None and _sc == [],
+   "P9.16  (control) the actual 2:1 IS explained — the residual with the declared factor divided "
+   "out is held to this module's own flag threshold, so no new tolerance is invented",
+   f"{_sc!r} {err!r}")
+raises(lambda: PX.split_guard("WDCX", SD9, _P_95, splits=[(dt.date(2026, 1, 10),)]), RuntimeError,
+       "P9.16  and a declared split with NO factor is refused rather than honoured — a bare date is "
+       "the blanket amnesty itself", "no factor")
+
+
+# ---------------------------------------------------------------- P9.14 · a tag with no facts
+print("\n-- P9.14 · resolve() finds the DATA, not merely the tag, and coverage counts what it tested")
+import xbrl as X                                                     # noqa: E402
+_REV0, _REV1 = X.CONCEPTS["revenue"][0], X.CONCEPTS["revenue"][1]
+_EMPTY_FACTS = {"facts": {"us-gaap": {
+    _REV0: {"units": {"USD": []}},
+    _REV1: {"units": {"USD": [{"end": "2026-03-31", "val": 9000000, "fy": 2026}]}}}}}
+_r14, err = call(lambda: X.resolve(_EMPTY_FACTS, "revenue"))
+ok(err is None and _r14 is not None and _r14[1] == _REV1 and len(_r14[2]) == 1,
+   "P9.14  a tag with zero facts is not a resolution — resolve() returned the FIRST candidate "
+   "merely PRESENT in the payload, so a declared-but-unpopulated tag shadowed the populated "
+   "fallback and the fallback was unreachable: 'a resolver that finds the TAG but not the DATA', "
+   "the P-C13/POOL defect the coverage() docstring says v37 closed",
+   f"{err!r} {None if _r14 is None else (_r14[1], len(_r14[2]))}")
+_cov14, err = call(lambda: X.coverage(_EMPTY_FACTS))
+ok(err is None and _cov14 is not None and _cov14["detail"]["revenue"]["tag"] == _REV1
+   and _cov14["detail"]["revenue"]["n"] == 1,
+   "P9.14  so coverage()'s detail row names the tag that carries the 9,000,000, not the empty one "
+   "it used to report as resolved", f"{err!r} {_cov14 and _cov14['detail']['revenue']}")
+_UNDATED = {"facts": {"us-gaap": {
+    _REV1: {"units": {"USD": [{"val": 1.0, "fy": 2026}]}},
+    X.CONCEPTS["ebit"][0]: {"units": {"USD": [{"val": 2.0, "fy": 2026}]}}}}}
+_cu, err = call(lambda: X.coverage(_UNDATED))
+ok(err is None and _cu is not None and _cu["latest_reported_period"] is None
+   and _cu.get("staleness_tested") is False and sorted(_cu.get("undated", [])) == ["ebit", "revenue"]
+   and _cu["resolved"] == len(X.CONCEPTS) - len(_cu["missing"]) - len(_cu.get("undated", [])),
+   "P9.14  and a concept whose points carry no `end` is UNDATED, counted OUT of resolved and "
+   "named — the staleness limb was guarded by `if v and v['latest_end']`, which such a concept "
+   "can never satisfy, so the whole test silently did not run and the receipt was "
+   "indistinguishable from 'nothing is stale' while resolved counted it",
+   f"{err!r} {_cu and (_cu['resolved'], _cu.get('undated'), _cu.get('staleness_tested'))}")
+
+
+# ---------------------------------------------------------------- P9.19 · the selftest denominator
+print("\n-- P9.19 · a conformance row with no floor on its denominator passes on 0 == 0")
+import f1_engine as _FE                                              # noqa: E402
+# conformance_report() EXECUTES edgar.filing_files (v66 / P9.20), and this suite replaced that
+# attribute wholesale at the top of the file; the shipped function is what the gate must be asked
+# about, so it is put back for the duration of these two calls.
+_stub_ff, E.filing_files = E.filing_files, _REAL_FILING_FILES
+_real_selftest, _FE.selftest = _FE.selftest, lambda: []
+_rep, _okk = call(lambda: K.conformance_report())[0] or ("", None)
+_FE.selftest = _real_selftest
+ok(_okk is False and "ONLY 0 CONTROL(S) RAN" in _rep,
+   "P9.19  an EMPTY selftest is not a PASS — the row was chk(..., n_ok == len(sub), ...) with no "
+   "floor on the denominator, so 0 == 0 printed PASS while the detail string went on naming all "
+   "six controls by name, and under rule 214 a FAIL stops the run so a vacuous PASS is what lets "
+   "the run proceed with the controls unverified",
+   f"ok={_okk!r} {[l for l in _rep.splitlines() if 'selftest' in l]}")
+_rep2, _ok2 = K.conformance_report()
+E.filing_files = _stub_ff
+ok(_ok2 is True and "12/12 against a floor of" in _rep2,
+   "P9.19  and the real selftest still passes, for the right reason: 12 controls against the "
+   "floor of 6 the row's own detail names", f"{_ok2!r} {[l for l in _rep2.splitlines() if 'selftest' in l]}")
+
+
+# ---------------------------------------------------------------- P9.20 · the swallowed environment
+print("\n-- P9.20 · a bad SEC_CACHE must not delete the two rows standing over the silent-failure fixes")
+_etree = _ast.parse(inspect.getsource(E))
+_import_makedirs = [n.lineno for n in _etree.body
+                    if not isinstance(n, (_ast.FunctionDef, _ast.AsyncFunctionDef, _ast.ClassDef))
+                    for x in _ast.walk(n) if isinstance(x, _ast.Call)
+                    and getattr(getattr(x.func, "value", None), "id", None) == "os"
+                    and getattr(x.func, "attr", None) == "makedirs"]
+ok(_import_makedirs == [],
+   "P9.20  a bad SEC_CACHE no longer deletes the edgar guarantees: the makedirs is off the IMPORT "
+   "line (the AST is read, not the text), where macro moved its own under P4.14 — `import edgar` "
+   "raised for ANY bad SEC_CACHE, not merely an unwritable one",
+   f"module-level os.makedirs at lines {_import_makedirs}")
+_probe = (
+    "import sys\n"
+    f"sys.path.insert(0, {SCRIPTS!r})\n"
+    "import constants\n"
+    "rep, ok = constants.conformance_report()\n"
+    "print('SKIPPED' if 'SKIP  edgar' in rep else 'RAN', ok,\n"
+    "      'filing_files' in rep and 'exhibit_text' in rep)\n")
+_env = dict(os.environ, SEC_CACHE="/proc/nope/edgar")
+_pr = subprocess.run([sys.executable, "-c", _probe], capture_output=True, text=True, env=_env)
+ok(_pr.stdout.strip() == "RAN True True",
+   "P9.20  with SEC_CACHE=/proc/nope/edgar the two rows RUN — the `except (OSError, "
+   "PermissionError): skip(...)` swallowed the import-time FileNotFoundError and a SKIP never "
+   "sets ok = False, so the gate printed PASS with the v32 silent-[] fix and the P-C14 "
+   "silent-None fix unverified", f"{_pr.stdout.strip()!r} {_pr.stderr[-200:]!r}")
+_ktree = _ast.parse(inspect.getsource(K))
+_skip_calls = [n.lineno for n in _ast.walk(_ktree)
+               if isinstance(n, _ast.Call) and getattr(n.func, "id", None) == "skip"]
+ok(_skip_calls == [],
+   "P9.20  and no guarantee routes through skip() any more (the AST again, so the status's own "
+   "docstring cannot pass this): an unverifiable guarantee is a FAIL, which is exactly what rule "
+   "214 is for", f"skip() called at lines {_skip_calls}")
+
+
+# ================================================================ the edgar fixtures for P9.12-P9.25
+def _f4_raw(owner, blocks, footnotes=()):
+    """A Form 4 whose transaction blocks are written VERBATIM — the P4.12 helper always writes
+    every element, which is why the absent-element cases below were never reachable."""
+    own = f"<reportingOwnerId><rptOwnerName>{owner}</rptOwnerName></reportingOwnerId>"
+    fns = "".join(f'<footnote id="{i}">{t}</footnote>' for i, t in footnotes)
+    return ('<?xml version="1.0"?><ownershipDocument><reportingOwner>' + own +
+            "<reportingOwnerRelationship><officerTitle>EVP</officerTitle></reportingOwnerRelationship>"
+            "</reportingOwner><nonDerivativeTable>" +
+            "".join(f"<nonDerivativeTransaction>{b}</nonDerivativeTransaction>" for b in blocks) +
+            f"</nonDerivativeTable><footnotes>{fns}</footnotes></ownershipDocument>")
+
+_TX_NOFLAG = ("<transactionDate><value>2026-06-11</value></transactionDate>"
+              "<transactionCoding><transactionCode>S</transactionCode></transactionCoding>"
+              "<transactionAmounts><transactionShares><value>500</value></transactionShares>"
+              "<transactionPricePerShare><value>10.00</value></transactionPricePerShare>"
+              "<transactionAcquiredDisposedCode><value>D</value></transactionAcquiredDisposedCode>"
+              "</transactionAmounts>"
+              '<footnoteId id="F1"/>')
+_TX_NOSHARES = ("<transactionDate><value>2026-06-11</value></transactionDate>"
+                "<transactionCoding><transactionCode>S</transactionCode>"
+                "<aff10b5One>0</aff10b5One></transactionCoding>"
+                "<transactionAmounts>"
+                "<transactionPricePerShare><value>10.00</value></transactionPricePerShare>"
+                "<transactionAcquiredDisposedCode><value>D</value></transactionAcquiredDisposedCode>"
+                "</transactionAmounts>")
+_TX_ODDCODE = ("<transactionDate><value>2026-06-11</value></transactionDate>"
+               "<transactionCoding><transactionCode>Z</transactionCode>"
+               "<aff10b5One>0</aff10b5One></transactionCoding>"
+               "<transactionAmounts><transactionShares><value>7</value></transactionShares>"
+               "<transactionPricePerShare><value>1.00</value></transactionPricePerShare>"
+               "<transactionAcquiredDisposedCode><value>D</value></transactionAcquiredDisposedCode>"
+               "</transactionAmounts>")
+FIX["0000-26-0011_f4.xml"] = _f4_raw(
+    "PLAN PAULA", [_TX_NOFLAG],
+    [("F1", "Shares sold pursuant to a Rule 10b5-1 trading plan.")])
+FIX["0000-26-0012_f4.xml"] = _f4_raw("SHORT SAM", [_TX_NOSHARES])
+FIX["0000-26-0013_f4.xml"] = _f4_raw("ODD OLIVE", [_TX_ODDCODE])
+for _a in ("0000-26-0011", "0000-26-0012", "0000-26-0013"):
+    FILES[_a] = [f"{_a}-index.htm", "f4.xml"]
+
+_SUB_P9 = dict(
+    form=["4", "4", "4"],
+    filingDate=["2026-06-12", "2026-06-12", "2026-06-12"],
+    accessionNumber=["0000-26-0011", "0000-26-0012", "0000-26-0013"],
+    primaryDocument=["f4.xml", "f4.xml", "f4.xml"],
+    reportDate=["2026-06-11", "2026-06-11", "2026-06-11"],
+    items=["", "", ""])
+_SUB_SAVE = FIX["sub_320193.json"]
+
+
+def _use_sub(recent, files=()):
+    FIX["sub_320193.json"] = json.dumps(dict(cik=FIXCIK, filings=dict(recent=recent, files=list(files))))
+
+
+# ---------------------------------------------------------------- P9.12 · an absent 10b5-1 flag
+print("\n-- P9.12 · aff10b5One is OPTIONAL, so its absence is not a stated 'discretionary'")
+_use_sub(dict(_SUB_P9, form=["4"], filingDate=["2026-06-12"], accessionNumber=["0000-26-0011"],
+              primaryDocument=["f4.xml"], reportDate=["2026-06-11"], items=[""]))
+t12, err = call(lambda: E.form4s(FIXCIK, "2026-06-01", "2026-06-30"))
+_t0 = (t12 or [None])[0]
+ok(err is None and _t0 is not None and _t0["plan"] is None and "NOT STATED" in _t0["cause"],
+   "P9.12  an absent aff10b5One is not a stated 'discretionary sale' — g() returned '' for the "
+   "missing element, so `'' in ('1','true')` was False and the row published plan=False with "
+   "cause='discretionary sale' on a filing whose footnote says 'Shares sold pursuant to a Rule "
+   "10b5-1 trading plan.' Planned-versus-discretionary is the scored distinction (scoring.md "
+   "section 6) and ABSENCE WAS ASSERTED AS A NEGATIVE",
+   f"{err!r} {_t0 and (_t0['plan'], _t0['cause'])}")
+_sum12, err = call(lambda: E.form4_summary(t12 or []))
+ok(err is None and _sum12 is not None and _sum12["planned"] == 0 and _sum12.get("plan_unstated") == 1,
+   "P9.12  and form4_summary counts the unstated ones separately instead of burying them with the "
+   "sales the filing really does call discretionary", f"{err!r} {_sum12!r}")
+
+
+# ---------------------------------------------------------------- P9.21 · the other Form 4 fields
+print("\n-- P9.21 · a transaction block missing its own fields is not a complete record")
+_use_sub(dict(_SUB_P9, form=["4"], filingDate=["2026-06-12"], accessionNumber=["0000-26-0012"],
+              primaryDocument=["f4.xml"], reportDate=["2026-06-11"], items=[""]))
+raises(lambda: E.form4s(FIXCIK, "2026-06-01", "2026-06-30"), RuntimeError,
+       "P9.21  a Form 4 transaction block missing its own fields RAISES — g() returned '' for EVERY "
+       "missing element, so a block with no transactionShares was published as {'code':'S', "
+       "'shares':'', 'price':''}: it counts in len(txs) and lands in NO form4_summary bucket, so "
+       "the scored Section 16 population is silently short a member. That is the harm P4.25 fixed "
+       "for the OWNER NAME, at the sibling fields P4.25 did not touch",
+       "transactionShares")
+_use_sub(dict(_SUB_P9, form=["4"], filingDate=["2026-06-12"], accessionNumber=["0000-26-0013"],
+              primaryDocument=["f4.xml"], reportDate=["2026-06-11"], items=[""]))
+t21, err = call(lambda: E.form4s(FIXCIK, "2026-06-01", "2026-06-30"))
+_t21 = (t21 or [None])[0]
+ok(err is None and _t21 is not None and "UNRECOGNISED" in _t21["cause"],
+   "P9.21  and an unrecognised transaction code is named as unrecognised — `_CAUSE.get(code, "
+   "code)` handed the letter back as its own description, so a row read cause: 'Z' and looked "
+   "like a classification", f"{err!r} {_t21 and (_t21['code'], _t21['cause'])}")
+FIX["sub_320193.json"] = _SUB_SAVE
+
+
+# ---------------------------------------------------------------- P9.15 · the window-coverage receipt
+print("\n-- P9.15 · the receipt written to close P4.13 was empty by construction")
+_use_sub(SUB_RECENT, [dict(name="CIK0000320193-submissions-001.json", filingFrom="2025-01-02",
+                           filingTo="2025-06-30", filingCount=2)])
+raises(lambda: E.submissions(FIXCIK, since="2023-01-01"), RuntimeError,
+       "P9.15  the window-coverage receipt can actually fire — `unfollowed` was the `need` "
+       "comprehension with an extra `sh not in need`, so it was ALWAYS [] and its raise could "
+       "never fire, and nothing else checked that the followed shards reach `since`: a files[] "
+       "index whose oldest shard starts in 2025 answered a call asking back to 2023-01-01 with 2 "
+       "rows, oldest 2025-02-02, NO RAISE — form4s(since=) and sched13(since=) presenting a "
+       "truncated insider population as a complete one",
+       "does not reach that far back")
+_cov15, err = call(lambda: E.submissions(FIXCIK, since="2025-02-01"))
+ok(err is None and _cov15 and any(r["acc"] == "0000-25-0001" for r in _cov15),
+   "P9.15  (control) a window the index DOES cover is answered, not refused — the receipt fires on "
+   "coverage, not on the presence of a filing on the exact day",
+   f"{err!r} {[r['acc'] for r in (_cov15 or [])]}")
+FIX["sub_320193.json"] = _SUB_SAVE
+
+
+# ---------------------------------------------------------------- P9.24 · `latest` takes a max
+print("\n-- P9.24 · latest_results_8k depended on an undocumented ordering guarantee")
+_ASC = dict(
+    form=["4", "8-K", "8-K"],
+    filingDate=["2026-06-01", "2026-06-02", "2026-06-20"],          # ASCENDING, as EDGAR may serve
+    accessionNumber=["0000-26-0021", "0000-26-0022", "0000-26-0023"],
+    primaryDocument=["f4.xml", "a8k.htm", "a8k.htm"],
+    reportDate=["2026-06-01", "2026-06-02", "2026-06-20"],
+    items=["", "2.02,9.01", "2.02,9.01"])
+FILES["0000-26-0022"] = ["0000-26-0022-index.htm", "ex99-1.htm"]
+FILES["0000-26-0023"] = ["0000-26-0023-index.htm", "ex99-1.htm"]
+_use_sub(_ASC)
+g24, err = call(lambda: E.latest_results_8k(FIXCIK, "2026-06-01", "2026-06-30"))
+ok(err is None and g24 == ("0000-26-0023", "ex99-1.htm"),
+   "P9.24  latest_results_8k takes a MAX, it does not read order — it returned the FIRST item-2.02 "
+   "match it walked, which is the latest only if submissions() returns newest-first, and only ONE "
+   "of that function's two return paths guarantees it: the early return (where `recent` already "
+   "reaches past `since`) hands back the payload's own order. With `recent` ascending it returned "
+   "the 2026-06-02 filing as the year-1 guidance anchor when the latest in the window was 2026-06-20",
+   f"{g24!r} {err!r}")
+FIX["sub_320193.json"] = _SUB_SAVE
+
+
+# ---------------------------------------------------------------- P9.22 · the all-None transaction
+print("\n-- P9.22 · an Article 19 block that did not parse is not a managerial transaction")
+_MAR_GOOD = ("<html><body>Trading in the shares of the issuer. "
+             "1 Details of the person discharging managerial responsibilities "
+             "a) Associated Person JENSEN NIELS 2 Reason for the notification "
+             "b) Position/status Chief Executive Officer b) Initial notification "
+             "3 Details a) Nature of the transaction Sale of shares c) Price(s) and volume(s) "
+             "c) Price(s) and volume(s) DKK 900.00 / 1,000 d) Aggregated information "
+             "Aggregated volume and Price DKK 900,000 e) Date of the transaction 2026-06-01 "
+             "f) Place of the transaction Nasdaq Copenhagen</body></html>")
+FIX["6k_0000-26-0004.htm"] = _MAR_GOOD
+m22, err = call(lambda: E.mar_article19(FIXCIK, "2026-06-01", "2026-06-15"))
+ok(err is None and len(m22 or []) == 1 and m22[0]["name"] == "JENSEN NIELS"
+   and m22[0]["date"] == "2026-06-01",
+   "P9.22  (control) a well-formed Article 19 block still parses to a full record",
+   f"{err!r} {m22!r}")
+FIX["6k_0000-26-0004.htm"] = ("<html><body>Trading in the shares of the issuer. "
+                              "1 Details of the person discharging managerial responsibilities "
+                              "(table reformatted by the issuer; none of the labelled fields "
+                              "appear)</body></html>")
+raises(lambda: E.mar_article19(FIXCIK, "2026-06-01", "2026-06-15"), RuntimeError,
+       "P9.22  an all-None managerial transaction is not appended — the record was built with "
+       "`m.group(1) if m else None` and appended UNCONDITIONALLY, so a 6-K that matched the title "
+       "but whose table the issuer had reformatted produced a 'managerial transaction' with no "
+       "name, no date and no volume. For a foreign private issuer this list IS the insider record "
+       "and the count is the only visible receipt, so unparsed blocks INFLATED it",
+       "did not parse")
+del FIX["6k_0000-26-0004.htm"]
+
+
+# ---------------------------------------------------------------- P9.25 · a refusal is not an empty filing
+print("\n-- P9.25 · the real filing_files' error paths, which the wholesale monkeypatch never ran")
+_REFUSAL = ("edgar: FETCH FAILED for https://www.sec.gov/Archives/edgar/data/320193/000026009/index.json "
+            "(CalledProcessError: 22). Nothing was cached. Check set_ua() names a real contact "
+            "(SEC 403s a default UA), then retry")
+def _refuse_all(url, name=None, expect=None):
+    raise RuntimeError(_REFUSAL)
+_real_eget, E._get = E._get, _refuse_all
+_r25 = call(lambda: _REAL_FILING_FILES(FIXCIK, "0000-26-0009"))[1]
+ok(isinstance(_r25, RuntimeError) and "REFUSED" in str(_r25) and "set_ua" in str(_r25)
+   and _r25.__cause__ is not None,
+   "P9.25  a fetch refusal is not re-labelled an empty filing — two bare `except Exception: names "
+   "= []` discarded _get's raise, un-chained, and replaced it with 'BOTH index.json and -index.htm "
+   "returned nothing. Do NOT proceed as though the filing were empty', so the operator was told "
+   "the folder was empty when SEC had refused the request and the P4.22 remediation instruction "
+   "never reached them", f"{type(_r25).__name__ if _r25 else None}: {str(_r25)[:200]}")
+def _refuse_json_only(url, name=None, expect=None):
+    if url.endswith(".json"):
+        raise RuntimeError(_REFUSAL)
+    p = os.path.join(TMP, "idxhtm_probe.htm")
+    open(p, "w", encoding="utf-8").write(
+        '<html><a href="/Archives/edgar/data/320193/000026009/ex99-1.htm">EX-99.1</a></html>')
+    return p
+E._get = _refuse_json_only
+_r25b = call(lambda: _REAL_FILING_FILES(FIXCIK, "0000-26-0009"))
+ok(isinstance(_r25b[1], RuntimeError) and "REFUSED" in str(_r25b[1]),
+   "P9.25  and a 403 on index.json alone is REPORTED rather than masked by a partial -index.htm "
+   "parse — a file list built while SEC is refusing requests cannot be certified complete, and the "
+   "document fetches that follow hit the same refusal",
+   f"{_r25b[0]!r} {type(_r25b[1]).__name__ if _r25b[1] else None}: {str(_r25b[1])[:160]}")
+def _empty_both(url, name=None, expect=None):
+    p = os.path.join(TMP, "idx_probe.json" if url.endswith(".json") else "idxhtm_probe2.htm")
+    open(p, "w", encoding="utf-8").write('{"directory": {"item": []}}' if url.endswith(".json")
+                                         else "<html><body>no links</body></html>")
+    return p
+E._get = _empty_both
+raises(lambda: _REAL_FILING_FILES(FIXCIK, "0000-26-0009"), RuntimeError,
+       "P9.25  (control) the v32 case is untouched: both routes fetch CLEAN and list nothing, and "
+       "that still raises in the words it was given in v32",
+       "BOTH index.json and -index.htm returned nothing")
+E._get = _real_eget
 
 
 print(f"\n  test_datalayer: {P}/{P+F}")

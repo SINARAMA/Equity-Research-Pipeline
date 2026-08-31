@@ -75,10 +75,19 @@ def taxonomy_of(facts):
 
 
 def resolve(facts, concept):
-    """-> (taxonomy, tag, points) for the first candidate that exists, else None.
+    """-> (taxonomy, tag, points) for the first candidate that CARRIES DATA, else None.
 
     NEVER report a concept absent without running this: a us-gaap-only lookup reports
     'not found' for an IFRS filer that has the data under another name.
+
+    v66 / P9.14. This returned the first candidate tag merely PRESENT in the payload, without
+    looking at whether it had any points, so a tag the filer declares and never populates shadowed
+    the populated fallback that follows it in CONCEPTS — the fallback was unreachable. Measured on
+    a payload where RevenueFromContractWithCustomerExcludingAssessedTax exists with 0 points and
+    Revenues carries 9,000,000: resolve() returned the EMPTY tag and coverage() printed
+    'resolved 10/10, missing [], stale []'. That is the P-C13/POOL defect verbatim — "a resolver
+    that finds the TAG but not the DATA" — which the coverage() docstring below says v37 closed.
+    A tag with no points is not a resolution; it is an absence wearing a tag name.
     """
     t = facts.get("facts", facts)
     for cand in CONCEPTS[concept]:
@@ -87,6 +96,8 @@ def resolve(facts, concept):
                 pts = []
                 for unit in tags[cand]["units"].values():
                     pts += unit
+                if not pts:
+                    continue          # declared but never populated: keep looking, do not resolve
                 return tax, cand, pts
     return None
 
@@ -113,7 +124,7 @@ def coverage(facts):
     `resolved`, listed in `stale`, and marked in the detail rows.
     """
     tax = taxonomy_of(facts)
-    out, missing, stale = {}, [], []
+    out, missing, stale, undated = {}, [], [], []
     resolved_pts = {}
     for c in CONCEPTS:
         r = resolve(facts, c)
@@ -126,6 +137,22 @@ def coverage(facts):
                   "fy": sorted({p.get("fy") for p in r[2] if p.get("fy")}),
                   "latest_end": _latest_end(r[2])}
     latest = max((v["latest_end"] for v in out.values() if v and v["latest_end"]), default=None)
+    # v66 / P9.14, second limb. The staleness loop was guarded by `if v and v['latest_end']`, and a
+    # concept whose points carry no `end` at all can never satisfy it — so it could be neither
+    # stale nor missing, and `resolved = len(CONCEPTS) - len(missing) - len(stale)` COUNTED IT. On a
+    # payload where every point lacks `end`, coverage() reported 'resolved 10/10, stale [],
+    # latest_reported_period None': the whole staleness test silently did not run, and the receipt
+    # was indistinguishable from "nothing is stale". A concept whose recency cannot be tested is
+    # neither fresh nor stale — it is UNDATED, it is named, and it is counted OUT of `resolved`,
+    # exactly as P-C13 counted the abandoned tag out. `staleness_tested` says whether the test ran
+    # at all, because this table is printed as a rule-214 receipt on route (c).
+    for c, v in out.items():
+        if v and not v["latest_end"]:
+            v["undated"] = True
+            v["note"] = (f"tag {v['tag']} carries {v['n']} point(s), none with an `end` date, so its "
+                         f"recency CANNOT BE TESTED. Not resolved: read the filing or source it "
+                         f"elsewhere; do not read this as fresh.")
+            undated.append(c)
     if latest:
         cut = _dt.date.fromisoformat(latest) - _dt.timedelta(days=STALE_DAYS)
         for c, v in out.items():
@@ -135,7 +162,9 @@ def coverage(facts):
                              f"period of {latest} — the issuer changed tags. SOURCE IT ELSEWHERE.")
                 stale.append(c)
     return {"taxonomy": tax,
-            "resolved": len(CONCEPTS) - len(missing) - len(stale), "of": len(CONCEPTS),
-            "missing": missing, "stale": stale, "latest_reported_period": latest,
+            "resolved": len(CONCEPTS) - len(missing) - len(stale) - len(undated), "of": len(CONCEPTS),
+            "missing": missing, "stale": stale, "undated": undated,
+            "staleness_tested": latest is not None,
+            "latest_reported_period": latest,
             "notes": {m: IFRS_WEAK[m] for m in missing if tax == "ifrs-full" and m in IFRS_WEAK},
             "detail": out}
