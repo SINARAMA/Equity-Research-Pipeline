@@ -185,7 +185,28 @@ def stitch(facts, concept, prefer_unit=None):
             if cand not in tags:
                 continue
             units = tags[cand]["units"]
-            unit = prefer_unit if prefer_unit in units else next(iter(units))
+            # THE UNIT WAS PICKED BY DICT ORDER (P9.32). `prefer_unit if prefer_unit in units
+            # else next(iter(units))` took whatever key the SEC happened to serialise first
+            # whenever the caller named no unit -- and every caller in the package names none.
+            # On the shipped ORLY companyfacts EarningsPerShareDiluted genuinely carries
+            # {'pure': 2, 'USD/shares': 121}, so the walk kept 2 facts of 123, reported
+            # rejected=[] and would have been misdiagnosed downstream as
+            # quarters.insufficient. Two units on one tag is not a fact about the series; it
+            # is a question only the caller can answer, so it is REFUSED with the counts in
+            # the message rather than decided by serialisation order.
+            if prefer_unit in units:
+                unit = prefer_unit
+            elif len(units) == 1:
+                unit = next(iter(units))
+            else:
+                raise SourcingRaise(
+                    f"'{concept}': tag {cand} in {tax} carries facts in more than one unit "
+                    f"({ {u: len(v) for u, v in units.items()} }) and no prefer_unit was "
+                    f"supplied, so which series is meant is not implied by the data — the "
+                    f"first-serialised key used to win silently (ORLY kept 2 of 123 EPS "
+                    f"facts that way). Pass prefer_unit= naming the unit this concept is "
+                    f"measured in",
+                    "STRUCTURAL", concept, code="tag.unit_ambiguous")
             pts = {}
             for x in units[unit]:
                 if x.get("start") and x.get("end"):
@@ -221,8 +242,9 @@ def stitch(facts, concept, prefer_unit=None):
     for g in gens:                       # a candidate quieter than STALE_DAYS never anchors
         g["stale"] = (_d(latest_overall) - _d(g["latest"])).days > STALE_DAYS
     gens.sort(key=lambda g: (g["stale"], cands.index(g["tag"]), g["latest"]))
-    series, owner, rejected = {}, {}, []
+    series, owner, rejected, stitched = {}, {}, [], []
     overlaps = agreed = 0
+    conflict_periods = []
     for g in gens:
         # THE VARIANT TEST IS AN EXACT (start, end) KEY MATCH, AND THAT IS ITS LIMIT
         # (P5.1). Two generations that restate a period's START by one day — a filer
@@ -244,26 +266,107 @@ def stitch(facts, concept, prefer_unit=None):
                                  verdict="VARIANT, not a generation — not stitched"))
             continue
         overlaps += len(shared); agreed += len(shared) - len(dis)
+        # `conflicts=0` WAS HARD-WIRED INTO THE RECEIPT BELOW (P9.37). The variant test three
+        # lines up admits a generation that disagrees on up to 20% of the periods it shares
+        # with an earlier one, and on every one of those the earlier generation's value
+        # silently wins -- 10 shared, 9 agreed, one period overwritten, and the receipt still
+        # published conflicts: 0. That is the C10 shape (a field that always reads clean) one
+        # level down, and the module docstring says generations "must AGREE" where they meet,
+        # so a reader taking conflicts: 0 as evidence of that was reading a constant. The
+        # periods that actually disagreed are counted and named now.
+        conflict_periods += [(g["tag"], k, series[k], g["pts"][k]) for k in dis]
+        stitched.append(g)
         for k, v in g["pts"].items():
             if k not in series:
                 series[k] = v; owner[k] = g["tag"]
-    return dict(series=series, tags_used=[g["tag"] for g in gens if g["tag"] not in
-                                          {r["tag"] for r in rejected}],
-                rejected=rejected, unit=gens[0]["unit"], tax=gens[0]["tax"],
-                overlaps=overlaps, agreed=agreed, conflicts=0,
+    if not stitched:
+        # Reached when every candidate was rejected as a variant. stitched_or_raise() has
+        # carried the coded raise for this since it was written, but it could never run:
+        # `max(e for _, e in series)` below is evaluated first and dies on the empty series
+        # with a bare ValueError carrying no `.code`, which interventions.Handler can only
+        # log as unclassified. The raise happens here, where the condition is known.
+        raise SourcingRaise(
+            f"'{concept}': every candidate tag was rejected as a variant "
+            f"({[r['tag'] for r in rejected]}) — no generation left to stitch",
+            "STRUCTURAL", concept, code="tag.all_variants_rejected")
+    # AND THE GENERATIONS COULD BE IN DIFFERENT UNITS WITHOUT ANYTHING SAYING SO (P9.32).
+    # Generations that are disjoint in time -- the ordinary case this function exists for --
+    # share no period, so the variant test above never compares them and a unit change from
+    # one generation to the next was invisible; the merged series then came back labelled
+    # with gens[0]'s unit alone, and a 10-year mean margin or a TTM denominator could be
+    # summed across two currencies. Units are compared across the generations that were
+    # actually stitched, and a blend is refused rather than relabelled.
+    units_used = {g["unit"] for g in stitched}
+    if len(units_used) > 1:
+        raise SourcingRaise(
+            f"'{concept}': the stitched generations are not in one unit — "
+            f"{sorted((g['tag'], g['unit']) for g in stitched)}. Generations disjoint in time "
+            f"never share a period, so the variant check cannot see a unit change and the "
+            f"merged series used to be returned under the first generation's label. Pass "
+            f"prefer_unit= to select one, or source the concept from a single generation",
+            "STRUCTURAL", concept, code="tag.unit_conflict")
+    return dict(series=series, tags_used=[g["tag"] for g in stitched],
+                rejected=rejected, unit=stitched[0]["unit"], tax=stitched[0]["tax"],
+                overlaps=overlaps, agreed=agreed, conflicts=len(conflict_periods),
+                conflict_periods=conflict_periods[:8],
                 latest_end=max(e for _, e in series), owner=owner)
+
+
+def filer_latest_period(facts):
+    """The filer's own latest reported period end, derived from the facts themselves.
+
+    WHY THIS EXISTS (P9.31). stitched_or_raise()'s staleness gate was guarded on
+    `if latest_period and ...` against a parameter DEFAULTING TO None, so the C13 gate its
+    own docstring promises was OPT-IN: fiscal_calendar() -> annual() has no parameter to
+    pass one through at all, and a revenue series stopping in 2016 for a filer reporting
+    through 2026 came back clean, with next_fy_end() then projecting a fiscal year off that
+    dead calendar. The caller could not be made to supply the date -- harvest/probe4.py:224
+    and harvest/probe6.py builds it with `default=None` -- so the value is DERIVED here
+    instead of demanded, and the gate always runs.
+
+    IT IS NOT A PLAIN max(). latest_reported_period() records why: ORCL carries exactly one
+    fact dated 2199-12-31 (a forward-looking figure in a 10-Q/A) and an extremum made every
+    ORCL series look 170 years stale. That function excludes future-dated facts against the
+    caller's AS-OF date; there is no as-of date on this path, so the discriminator here is
+    the filer's own calendar — an end standing more than STALE_DAYS beyond every other
+    recorded end is not a period the filer has reported. A forward-looking fact landing
+    INSIDE that window is not separable without an as-of date, so a caller that has one
+    should pass `latest_period` explicitly rather than rely on this.
+    """
+    ends = sorted({x["end"] for tax in facts.get("facts", facts).values() for t in tax.values()
+                   for pts in t["units"].values() for x in pts if x.get("end")})
+    if not ends:
+        raise SourcingRaise(
+            "no fact in this payload carries a period end, so the filer's latest reported "
+            "period cannot be derived and the C13 staleness gate has nothing to test the "
+            "series against. Pass latest_period= explicitly",
+            "STRUCTURAL", None, code="filer.no_dated_facts")
+    while len(ends) > 1 and (_d(ends[-1]) - _d(ends[-2])).days > STALE_DAYS:
+        ends.pop()
+    return ends[-1]
 
 
 def stitched_or_raise(facts, concept, latest_period=None, prefer_unit=None):
     """stitch() plus the staleness gate (C13). Raises if the stitched series stops
-    more than a reporting year before the filer's own latest reported period."""
+    more than a reporting year before the filer's own latest reported period.
+
+    `latest_period=None` used to mean "do not run the gate", silently. It now means "derive
+    the filer's latest reported period from these facts" (see filer_latest_period), and the
+    receipt says which of the two happened in `staleness_basis`.
+    """
     s = stitch(facts, concept, prefer_unit)
     if not s["series"]:
         raise SourcingRaise(f"'{concept}': every candidate rejected as a variant", "STRUCTURAL", concept, code="tag.all_variants_rejected")
-    if latest_period and (_d(latest_period) - _d(s["latest_end"])).days > 400:
+    if latest_period is None:
+        latest_period, basis = filer_latest_period(facts), "derived from the filer's own facts"
+    else:
+        basis = "supplied by the caller"
+    s["latest_period"] = str(latest_period)
+    s["staleness_basis"] = basis
+    if (_d(str(latest_period)[:10]) - _d(s["latest_end"])).days > 400:
         raise SourcingRaise(
             f"'{concept}' stitched series stops at {s['latest_end']} against a latest "
-            f"reported period of {latest_period} — source it elsewhere",
+            f"reported period of {latest_period} ({basis}) — source it elsewhere",
             "STRUCTURAL", concept, code="tag.series_stale")
     return s
 
@@ -290,6 +393,19 @@ def derive_quarters(series):
             by_start[s].append((e, v))
 
     derived, checked, mismatches = {}, 0, []
+    # `elif k not in derived: derived[k] = val` STOOD BELOW, SO THE FIRST DERIVATION OF A
+    # QUARTER WON AND THE SECOND WAS DROPPED WITHOUT A WORD (P9.30). The "free correctness
+    # gate" beside it only ever compares a derived quarter against a TAGGED one, and two
+    # generations whose period STARTS differ by a day -- the shape stitch()'s own note at the
+    # variant test says survives into `series` -- both reach 9M and FY, so the Q4 residual is
+    # derivable twice, from two different pairs, under the IDENTICAL (q_start, e_long) key.
+    # Measured: candidates 250.0 and 300.0, 250.0 returned because it was serialised first,
+    # mismatches [], stitch rejected [], quarterly() silent, and a TTM 5% below the other
+    # derivation's. quarterly()'s P5.1 duplicate-END collapse cannot see it either, because
+    # there is only ONE key. Every candidate is kept now and the disagreement is what raises:
+    # nothing here can choose between two subtractions of the filer's own tagged periods, and
+    # Q4 derivation is 41% of every raise in the harvest.
+    candidates = defaultdict(list)
     for s, ends in by_start.items():
         ends.sort()
         for i in range(len(ends)):
@@ -306,8 +422,27 @@ def derive_quarters(series):
                     a = direct[k]
                     if abs(a - val) > OVERLAP_TOL * max(abs(a), abs(val), 1.0):
                         mismatches.append((k, a, val))
-                elif k not in derived:
-                    derived[k] = val
+                else:
+                    candidates[k].append(((s, e_short, e_long), val))
+
+    ambiguous = []
+    for k, cands in candidates.items():
+        vals = [v for _, v in cands]
+        if max(vals) - min(vals) > OVERLAP_TOL * max(max(map(abs, vals)), 1.0):
+            ambiguous.append((k, sorted(cands)))
+        derived[k] = vals[0]
+    if ambiguous:
+        k, cands = ambiguous[0]
+        raise SourcingRaise(
+            f"{len(ambiguous)} quarter(s) are derivable more than one way and the "
+            f"derivations disagree — {k[0]}..{k[1]} comes to "
+            f"{[round(v, 4) for _, v in cands]} from the period pairs "
+            f"{[p for p, _ in cands]}. The issuer tags no discrete quarter here, so nothing "
+            f"in this module may choose between two subtractions of its own reported "
+            f"periods; the first one serialised used to win silently and move the TTM "
+            f"denominator by the difference. Resolve the overlapping period generations "
+            f"(stitch()'s variant test cannot see a one-day start shift) before deriving",
+            "STRUCTURAL", None, code="quarters.derivation_ambiguous")
 
     quarters = dict(derived)
     quarters.update(direct)                          # a tagged quarter always wins
@@ -630,8 +765,36 @@ SPLIT_TAGS = ["StockholdersEquityNoteStockSplitConversionRatio1",
               "StockholdersEquityNoteStockSplit"]
 
 
+def _filed_or_raise(x, tag, what):
+    """The filing date of one XBRL fact. REQUIRED — never `x.get("filed", "")` (P9.38).
+
+    The filed-date lattice is the only instrument per_share_normalized() is allowed to use
+    (a ratio between periods cannot separate a split from a real earnings move — the
+    CAT/FAST lesson), and an empty string silently disabled it: `if fl and first_filed and
+    fl < first_filed` is False for every period the moment either side is missing, so the
+    factor stayed 1.0, `applied` came back empty and the record reported normalized: False
+    — INDISTINGUISHABLE from a filer that needed no normalisation. Measured on the real FAST
+    companyfacts: as shipped, normalized=True and 96 periods rescaled; with `filed` stripped
+    from the three tagged 2:1 split facts, normalized=False and 0 rescaled, silently. All
+    2599 facts across the seven shipped fixtures carry a filing date, so this raises only
+    where the lattice really cannot be built.
+    """
+    fl = x.get("filed")
+    if not fl:
+        raise SourcingRaise(
+            f"a {tag} fact ({what}) carries no `filed` date, so it cannot be placed on the "
+            f"filed-date lattice — and that lattice is the only instrument this module may "
+            f"use to tell a restated per-share value from an as-filed one. Without it the "
+            f"rescale test is False for every period and the series comes back unnormalized "
+            f"and stamped as if it needed no normalisation. Re-fetch companyfacts, which "
+            f"carries `filed` on every fact, or state that this filer's EPS series may not "
+            f"back rule 40c",
+            "STRUCTURAL", tag, code="per_share.fact_undated")
+    return fl
+
+
 def split_events(facts):
-    """Every tagged split ratio, deduplicated, as [(disclosed_end, factor)]."""
+    """Every tagged split ratio, deduplicated, as [(disclosed_end, factor, first_filed)]."""
     t = facts.get("facts", facts)
     out = {}
     for tax, tags in t.items():
@@ -642,8 +805,12 @@ def split_events(facts):
                 for x in pts:
                     if x.get("end") and x.get("val") and float(x["val"]) not in (0, 1):
                         k = (x["end"], round(float(x["val"]), 4))
-                        fl = x.get("filed", "")
-                        if k not in out or (fl and fl < out[k]):
+                        # `fl = x.get("filed", "")` and `if k not in out or (fl and ...)`
+                        # stood here (P9.38): an undated split fact was recorded with an
+                        # EMPTY first-filing date, which every downstream lattice test then
+                        # read as "no constraint" and skipped. It raises now.
+                        fl = _filed_or_raise(x, tag, f"split {k[1]}:1 disclosed {k[0]}")
+                        if k not in out or fl < out[k]:
                             out[k] = fl              # EARLIEST filing of this split fact
     return [(e, f, out[(e, f)]) for (e, f) in sorted(out)]
 
@@ -851,18 +1018,27 @@ def per_share_normalized(facts, tag="EarningsPerShareDiluted"):
                 if not (x.get("start") and x.get("end")):
                     continue
                 k = (x["start"], x["end"])
-                fl = x.get("filed", "")
+                # `fl = x.get("filed", "")` (P9.38). An undated per-share fact both won the
+                # latest-filing comparison on the wrong evidence and then sat out the rescale
+                # test below, which is guarded on the same truthiness. Where the filer has
+                # tagged a split there is a lattice to be placed on and a fact that cannot be
+                # placed on it is a missing input, not a period needing no work.
+                fl = (_filed_or_raise(x, tag, f"period {k[0]}..{k[1]}") if ev
+                      else x.get("filed", ""))
                 if k not in best or fl > best[k][0]:
                     best[k] = (fl, x["val"])
     if not best:
-        raise SourcingRaise(f"no {tag} facts", "STRUCTURAL", tag)
+        raise SourcingRaise(f"no {tag} facts", "STRUCTURAL", tag, code="per_share.no_facts")
 
     series, applied = {}, []
     for k, (fl, v) in best.items():
         F = 1.0
         for _ctx, factor, first_filed in ev:
-            # Compare against the split fact's FIRST FILING, not its context end.
-            if fl and first_filed and fl < first_filed:
+            # Compare against the split fact's FIRST FILING, not its context end. Both dates
+            # are guaranteed non-empty above and in split_events(), so this is a comparison
+            # and no longer `if fl and first_filed and ...` — a truthiness guard that turned
+            # the whole normalisation into a silent no-op on an undated fact (P9.38).
+            if fl < first_filed:
                 F *= factor
         series[k] = v / F
         if F != 1.0:
@@ -940,7 +1116,13 @@ def per_share_or_raise(facts, tag="EarningsPerShareDiluted"):
                 + f"Rule 40c divides a split-ADJUSTED price by this series; an unverifiable "
                   f"one is not shipped. Source the diluted share count and net income, or "
                   f"state that this filer's EPS series may not back rule 40c.",
-                "STRUCTURAL", tag, code="per_share.identity_no_inputs") from no_inputs
+                # THE CODE IS THE ONE DECIDED AT THE RAISE SITE, not a constant (P9.28).
+                # This re-raise hard-wired `per_share.identity_no_inputs`, so the moment
+                # per_share_identity() learned to distinguish "the tags are absent" from
+                # "the tags exist and their periods do not intersect" the distinction was
+                # flattened again one frame up, and interventions.Handler would have counted
+                # two different root causes as one code recurring.
+                "STRUCTURAL", tag, code=no_inputs.code) from no_inputs
         if ident["breaks"]:
             kinds = sorted({b["kind"] for b in ident["breaks"]})
             raise SourcingRaise(
@@ -968,10 +1150,21 @@ def per_share_or_raise(facts, tag="EarningsPerShareDiluted"):
                     for x in pts:
                         if x.get("start") and x.get("end"):
                             k = (x["start"], x["end"])
-                            filed[k] = max(filed.get(k, ""), x.get("filed", ""))
+                            # `x.get("filed", "")` here too, and `due` below was guarded on
+                            # `f and d2` (P9.38): the backstop that exists to catch a period
+                            # the normalizer did not rescale reported NOTHING on exactly the
+                            # input that disables the normalizer. Both dates are required.
+                            filed[k] = max(filed.get(k, ""),
+                                           _filed_or_raise(x, tag, f"period {k[0]}..{k[1]}"))
         for k in r["annual"]:
-            f = filed.get(k, "")
-            due = [d for d, _, d2 in ev if f and d2 and f < d2]
+            if k not in filed:
+                raise SourcingRaise(
+                    f"'{tag}': period {k[0]}..{k[1]} is in the normalized annual series but "
+                    f"no fact carrying it has a filing date, so it cannot be tested against "
+                    f"the {len(ev)} tagged split(s) it should have been restated through",
+                    "STRUCTURAL", tag, code="per_share.fact_undated")
+            f = filed[k]
+            due = [d for d, _, d2 in ev if f < d2]
             if due and k[1] not in rescaled:
                 unresolved.append((k[1], f, due))
     r["unresolved_periods"] = unresolved
@@ -1052,14 +1245,38 @@ def results_exhibit(cik, acc, verify=True):
         try:
             p = edgar._get(edgar._accdir(cik, acc) + f"/{d['filename']}", f"rc2_{acc}_{d['filename']}")
             text = edgar._html_to_text(open(p, encoding="utf-8", errors="ignore").read())
+        except SourcingRaise:
+            raise
         except Exception as e:
-            tried.append((d["type"], d["filename"], f"fetch failed: {type(e).__name__}"))
-            continue
+            # `tried.append(...); continue` STOOD HERE, AND `tried` IS DISCARDED ON THE
+            # SUCCESS PATH BELOW (P9.33). A 403, a reset connection or a disk error on the
+            # highest-ranked EX-99.1 was recorded in a local list and then thrown away, and
+            # the function returned the NEXT document down — measured: filename 'x-8k.htm',
+            # declared type '8-K', why 'per-share=True period=True figures=True len=3671',
+            # and no 'tried' key in the result at all. The caller could not tell "the EX-99.1
+            # did not verify" from "the EX-99.1 could not be FETCHED", and rule 197's year-1
+            # guidance anchor is read out of whichever document comes back. Candidates are
+            # walked in rank order, so a document that cannot be read is always ranked at or
+            # above anything still to come: the selection is not decidable and it refuses,
+            # with a code, rather than silently demoting to the 8-K cover body. P4.22's
+            # class, which is why it is not swallowed.
+            raise SourcingRaise(
+                f"{d['type']} {d['filename']} in {acc} could not be fetched "
+                f"({type(e).__name__}: {str(e)[:120]}), and it ranks at or above every "
+                f"document not yet tried, so which document is the results release is not "
+                f"decided by the filing any more — a lower-ranked document used to be "
+                f"returned as the press release with the transport failure discarded. "
+                f"Already considered: {[(t, f, w) for t, f, w in tried]}. Restore access to "
+                f"the exhibit, or name the document explicitly",
+                "STRUCTURAL", "exhibit", code="exhibit.fetch_failed") from e
         ok, why = _looks_like_results_release(text)
         tried.append((d["type"], d["filename"], why))
         if ok or not verify:
+            # `tried` RIDES OUT WITH THE RESULT NOW. It was built on every path and returned
+            # on none of them, so the record of what was rejected, and why, died with the
+            # frame (P9.33).
             return dict(filename=d["filename"], type=d["type"], desc=d["desc"],
-                        text=text, why=why, considered=len(cands))
+                        text=text, why=why, considered=len(cands), tried=tried)
     raise SourcingRaise(
         f"no declared document in {acc} verifies as a results release. Considered "
         f"{[(t, f) for t, f, _ in tried]}; declared types present: "
@@ -1190,6 +1407,29 @@ def per_share_identity(facts, tag="EarningsPerShareDiluted", window_years=IDENTI
     # clean control for a number nothing consumes. Out-of-window failures are REPORTED in
     # `out_of_window` and never block.
     periods = sorted(set(eps) & set(sh) & set(ni))
+    # AN EMPTY INTERSECTION USED TO RETURN CLEAN (P9.28). The raise above fires only when the
+    # shares or net-income TAGS are absent; where all three tags exist but their PERIOD KEYS
+    # do not meet — the one-day restated period start stitch()'s note documents — the loop
+    # below was never entered, so checked=0, breaks=[], scale=[] and worst=max(..., default=
+    # 1.0) came back exactly as they do for a filer whose identity holds across 95 periods.
+    # per_share_or_raise() asserts nothing about `checked`, so "the identity could not be
+    # run" and "the identity passed" were the same answer. Measured on the real ORLY
+    # companyfacts with one Q3-2025 fact injected on the pre-split 15:1 convention: with
+    # ALIGNED starts it raises per_share.convention_break; with the EPS starts shifted ONE
+    # DAY it was RELEASED, publishing 33.75 and 0.85 for the same period end. Rule 40c
+    # divides a split-adjusted price by this series and the ORLY 15x error is the error this
+    # check exists to catch, so no coverage is a REFUSAL, never a pass.
+    if not periods:
+        raise SourcingRaise(
+            f"the per-share identity has no period to run on: {len(eps)} {tag} period(s), "
+            f"{len(sh)} {st} period(s) and {len(ni)} {nt} period(s) are all present but "
+            f"their period keys do not intersect (EPS e.g. {sorted(eps)[:2]}, shares e.g. "
+            f"{sorted(sh)[:2]}, net income e.g. {sorted(ni)[:2]}). A one-day difference in a "
+            f"restated period START is enough to empty the intersection, and an identity "
+            f"checked over ZERO periods used to return the same clean receipt as one that "
+            f"held. Align the period keys (the filer's restatements are in companyfacts) or "
+            f"state that this series may not back rule 40c",
+            "STRUCTURAL", tag, code="per_share.identity_no_coverage")
     cutoff = ""
     if periods and window_years:
         newest = max(p[1] for p in periods)
@@ -1254,6 +1494,17 @@ def per_share_identity(facts, tag="EarningsPerShareDiluted", window_years=IDENTI
             breaks.append(row)
         else:
             reconciliation.append(row)
+    if checked == 0:
+        # The other half of P9.28: the intersection is non-empty but every period in it
+        # carries a zero (or falsy) EPS, share count or net income and was `continue`d, so
+        # the loop ran and tested nothing. Same receipt, same refusal — a check that could
+        # not run is not a check that passed.
+        raise SourcingRaise(
+            f"the per-share identity intersected {len(periods)} period(s) but tested NONE of "
+            f"them: every one carries a zero EPS, diluted share count or net income "
+            f"(e.g. {[(f'{k[0]}..{k[1]}', eps[k], sh[k], ni[k]) for k in periods[:2]]}). "
+            f"checked=0 used to be returned as a clean verdict",
+            "STRUCTURAL", tag, code="per_share.identity_no_coverage")
     return dict(checked=checked, breaks=breaks, scale=scale,
                 reconciliation=reconciliation,
                 out_of_window=out_of_window, window_from=cutoff,

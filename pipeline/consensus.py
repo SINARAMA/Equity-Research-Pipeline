@@ -87,6 +87,74 @@ def _f(x):
         return None
 
 
+def _relative_gap(cross, total):
+    """V1's disagreement between the annual field and the sum of its own four quarters.
+
+    v66 / P9.26: both V1 sites computed this inline as `None if cross is None or not total
+    else abs(cross - total) / abs(total)`, and `not total` cannot tell "there is no sum"
+    from "the sum is exactly 0.0". A zero sum therefore produced gap=None, which both
+    consumers read as "V1 did not need to run". A zero year-1 sum against a non-zero annual
+    field is the largest disagreement the pair can have, so it is answered — infinite
+    relative gap — instead of being divided by, and a zero against a zero agrees.
+    """
+    if cross is None or total is None:
+        raise SourcingRaise(
+            f"V1 was asked for the gap between annual field {cross!r} and quarterly sum "
+            f"{total!r}; a missing side is not a gap of zero and must be refused upstream",
+            "STRUCTURAL", "consensus", code="consensus.annual_row_missing")
+    if total == 0.0:
+        return 0.0 if cross == 0.0 else float("inf")
+    return abs(cross - total) / abs(total)
+
+
+def _date_or_none(s):
+    """A date, or None where the value is absent OR present and unreadable.
+
+    v66 / P9.34: three call sites tested a date field for TRUTHINESS and then handed it to
+    _d(), so the string "N/A" — which is truthy — passed the guard and blew up inside
+    `datetime.date.fromisoformat` with "Invalid isoformat string", an exception carrying no
+    `.code` at all. That BYPASSED the `consensus.surprise_row_undated` raise written for
+    exactly this row, and interventions.Handler can only bucket an uncoded raise as
+    'unclassified', where it can never reach PROMOTION_THRESHOLD. Presence is not
+    readability, so both are decided here in one place.
+    """
+    if s is None:
+        return None
+    try:
+        return _d(str(s))
+    except (TypeError, ValueError):
+        return None
+
+
+def _normalized_estimates(payload, where):
+    """An ESTIMATES payload as {quarterlyEstimates, annualEstimates}, or a CODED raise.
+
+    v66 / P9.34: `norm = from_alpha_vantage(payload) if "estimates" in payload else payload`
+    followed by `norm["annualEstimates"]` stood at two load-bearing sites
+    (current_fiscal_year and fiscal_year_anchor). On a rate-limit note, an empty dict or a
+    payload whose key the vendor renamed, that is a bare KeyError with `.code` NONE; on a
+    payload that is a STRING, `"estimates" in payload` is a substring test and the next line
+    is a TypeError. Neither can be routed. The shape is now checked once, and refused with a
+    code naming what was missing.
+    """
+    if not isinstance(payload, dict):
+        raise SourcingRaise(
+            f"{where}: the consensus ESTIMATES payload is a {type(payload).__name__}, not a "
+            f"mapping — a vendor error page or rate-limit note reaches this line looking "
+            f"exactly like this. Supply the parsed EARNINGS_ESTIMATES object",
+            "STRUCTURAL", "consensus", code="consensus.estimates_payload_unreadable")
+    norm = from_alpha_vantage(payload) if "estimates" in payload else payload
+    missing = [k for k in ("quarterlyEstimates", "annualEstimates") if not norm.get(k)]
+    if missing:
+        raise SourcingRaise(
+            f"{where}: the consensus ESTIMATES payload carries no {' and no '.join(missing)} "
+            f"(keys present: {sorted(norm)[:8]}). A KeyError with no .code used to be raised "
+            f"here, which interventions.Handler can only log as unclassified. Re-fetch the "
+            f"EARNINGS_ESTIMATES endpoint for this symbol",
+            "STRUCTURAL", "consensus", code="consensus.estimates_payload_unreadable")
+    return norm
+
+
 def _printed_decimals(x):
     """How many digits the vendor PRINTED after the '.' in one value.
 
@@ -194,9 +262,33 @@ def check_earnings_integrity(payload):
     rounding as corruption.
 
     Returns a list of failures; empty means the payload is internally consistent.
+
+    IT RETURNED CLEAN FOR A PAYLOAD IT NEVER LOOKED AT (v66 / P9.29). `qrows =
+    payload.get("quarterlyEarnings") or []` and then a loop over it: an absent, empty,
+    renamed or null array produced an EMPTY FAILURE LIST, which store() reads as "internally
+    consistent" and writes to disk — against SKILL.md:622, "store() refuses any record that
+    fails that identity". Measured: a rate-limit note, an empty dict, an HTML error page, a
+    key typo and an all-"None" payload ALL returned failures: [], store() accepted the
+    rate-limit note, and load_cached() then served "Thank you for using Alpha Vantage! Our
+    standard..." as the surprise record for the rest of the run. That is P4.22's class
+    ("a whole fetch layer caching 403 pages and serving them") inside pipeline/, and it is
+    the enabling condition for P9.27. The payload must now BE readable and the check must
+    have something to read: a shape that cannot be checked is refused with a code, never
+    returned as an empty failure list.
     """
     fails = []
-    qrows = payload.get("quarterlyEarnings") or []
+    if not isinstance(payload, dict) or not isinstance(payload.get("quarterlyEarnings"), list) \
+            or not payload["quarterlyEarnings"]:
+        raise SourcingRaise(
+            f"the EARNINGS payload carries no usable `quarterlyEarnings` array (got a "
+            f"{type(payload).__name__}"
+            + (f" with keys {sorted(payload)[:8]}" if isinstance(payload, dict) else "")
+            + f"). V5 verifies the vendor's own within-row redundancy and there is nothing "
+              f"here to verify — an empty failure list used to come back from this and read "
+              f"as 'internally consistent', which is how a vendor error page reached the "
+              f"cache. Supply the parsed EARNINGS response",
+            "STRUCTURAL", "consensus", code="consensus.earnings_payload_unreadable")
+    qrows = payload["quarterlyEarnings"]
     # v64 / P8.18: `_tick` was a closure over the CURRENT ROW's printed string, so the WSO
     # 2026-06-30 row printing reportedEPS "4" for 4.00 bought a $1.00 tick and a tolerance
     # of 0.51 on a $4 EPS — 34x the 0.015 the same row earns the moment it prints "4.00",
@@ -206,11 +298,13 @@ def check_earnings_integrity(payload):
     # _field_tick() (the finest print wins; see the argument there).
     t_field = {k: _field_tick(qrows, k) for k in
                ("estimatedEPS", "reportedEPS", "surprise", "surprisePercentage")}
+    pairs = 0
     for r in qrows:
         est, act = _f(r.get("estimatedEPS")), _f(r.get("reportedEPS"))
         sur, pct = _f(r.get("surprise")), _f(r.get("surprisePercentage"))
         if est is None or act is None:
             continue
+        pairs += 1
         def _tick(key):
             t = t_field[key]
             if t is None:
@@ -242,7 +336,35 @@ def check_earnings_integrity(payload):
                 if abs(implied - pct) > tol_pct:
                     fails.append(dict(period=per, field="surprisePercentage", printed=pct,
                                       implied=round(implied, 4), tol=round(tol_pct, 4)))
+    if pairs == 0:
+        # The other half of P9.29: rows whose estimatedEPS/reportedEPS do not parse are
+        # `continue`d above, so an array of rows all printed "None" — or an HTML error page
+        # parsed into row-shaped dicts — ran the loop, tested NOTHING and came back with an
+        # empty failure list that store() read as a pass. Zero rows examined is a refusal.
+        raise SourcingRaise(
+            f"the EARNINGS payload carries {len(qrows)} quarter(s) and not one of them "
+            f"prints a parseable estimatedEPS/reportedEPS pair, so V5 examined nothing "
+            f"(e.g. {qrows[0]}). An empty failure list from an unexamined payload is how a "
+            f"vendor note reached the cache",
+            "STRUCTURAL", "consensus", code="consensus.earnings_payload_unreadable")
     return fails
+
+
+def earnings_check_coverage(payload):
+    """What V5 was actually ABLE to examine in this payload — recorded, never assumed.
+
+    v66 / P9.29: check_earnings_integrity() returns only failures, so "verified 44 rows
+    against their own arithmetic" and "found nothing to verify" were the same answer, []. The
+    shipped ROL cache is the honest version of that shape: 12 quarters, every one carrying an
+    estimate and an actual, and NOT ONE carrying a `surprise` field, so the within-row
+    redundancy is checkable on none of them. That is a fact about the vendor's record and it
+    belongs in the cache record beside the payload, not inferred later from an empty list.
+    """
+    q = payload["quarterlyEarnings"]
+    pairs = [r for r in q if _f(r.get("estimatedEPS")) is not None
+             and _f(r.get("reportedEPS")) is not None]
+    return dict(rows=len(q), est_act_pairs=len(pairs),
+                redundancy_checked=sum(1 for r in pairs if _f(r.get("surprise")) is not None))
 
 
 def store(symbol, endpoint, payload, provenance=None, verify=True):
@@ -251,7 +373,15 @@ def store(symbol, endpoint, payload, provenance=None, verify=True):
     `provenance` records anything done to the payload between the wire and the disk —
     notably truncation of a very long history — so that a later reader can tell a short
     cache from a short record. Nothing is ever silently dropped.
+
+    IT VERIFIED NOTHING AT ALL FOR endpoint == "ESTIMATES" (v66 / P9.29). Half the data 197c
+    runs on comes through that endpoint — the whole year-1 anchor is the sum of four of its
+    quarterly rows — and any object whatsoever could be written under that name and served
+    from the cache for the rest of the run. It gets a shape check now: not an arithmetic
+    identity (the estimates carry no redundancy to check), but the structural minimum
+    every reader of this cache dereferences.
     """
+    verified = None
     if verify and endpoint == "EARNINGS":
         bad = check_earnings_integrity(payload)
         if bad:
@@ -259,10 +389,31 @@ def store(symbol, endpoint, payload, provenance=None, verify=True):
                 f"{symbol}: EARNINGS payload fails its own arithmetic in {len(bad)} row(s) "
                 f"— first {bad[0]} — refusing to cache",
                 "STRUCTURAL", "consensus", code="consensus.cache_integrity")
+        verified = earnings_check_coverage(payload)
+    if verify and endpoint == "ESTIMATES":
+        norm = _normalized_estimates(payload, f"consensus.store({symbol}, ESTIMATES)")
+        dated = [r for r in norm["quarterlyEstimates"] + norm["annualEstimates"]
+                 if _date_or_none(str(r.get("horizon"))[:10])
+                 and _f(r.get("epsEstimateAverage")) is not None]
+        if len(dated) < 4:
+            raise SourcingRaise(
+                f"{symbol}: the ESTIMATES payload carries only {len(dated)} row(s) with both "
+                f"a readable horizon date and a parseable epsEstimateAverage "
+                f"({len(norm['quarterlyEstimates'])} quarterly + "
+                f"{len(norm['annualEstimates'])} annual rows supplied), and the year-1 anchor "
+                f"is the sum of FOUR quarterly rows — refusing to cache a payload no anchor "
+                f"can be built from. This endpoint used to be written to disk unverified",
+                "STRUCTURAL", "consensus", code="consensus.cache_integrity")
+        verified = dict(rows=len(norm["quarterlyEstimates"]) + len(norm["annualEstimates"]),
+                        dated_with_estimate=len(dated))
     os.makedirs(CACHE_DIR, exist_ok=True)
     rec = dict(symbol=symbol.upper(), endpoint=endpoint,
                fetched_at=_dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
                payload=payload)
+    if verified is not None:
+        # WHAT V5 COULD CHECK IS WRITTEN BESIDE THE PAYLOAD. `bad == []` alone cannot tell a
+        # payload verified across 44 rows from one where nothing was checkable (P9.29).
+        rec["verified"] = dict(verified, endpoint=endpoint)
     if provenance:
         rec["provenance"] = provenance
     json.dump(rec, open(cache_path(symbol, endpoint), "w"), indent=1)
@@ -281,9 +432,34 @@ def needs_refresh(symbol, last_report_date):
     rows = rec["payload"].get("quarterlyEarnings") or []
     if not rows:
         return True, "cached record carries no quarters"
-    newest = max(_d(r["reportedDate"]) for r in rows if r.get("reportedDate"))
+    # v66 / P9.34: `max(_d(r["reportedDate"]) for r in rows if r.get("reportedDate"))` raised
+    # "max() arg is an empty sequence" — a bare ValueError with no `.code` — the moment no
+    # cached row carried a reportedDate, which is precisely what P9.29 used to let into the
+    # cache. The comprehension also used truthiness, so a row printing "N/A" survived it and
+    # died inside _d(). Both are decided by _date_or_none() now, and the empty case is a
+    # coded refusal.
+    dated = [d for d in (_date_or_none(r.get("reportedDate")) for r in rows) if d]
+    if not dated:
+        raise SourcingRaise(
+            f"{symbol}: the cached EARNINGS record holds {len(rows)} quarter(s) and not one "
+            f"carries a readable reportedDate, so how current the cache is cannot be "
+            f"established at all (an uncoded 'max() arg is an empty sequence' used to come "
+            f"out of here). Re-fetch the EARNINGS endpoint for this symbol",
+            "STRUCTURAL", "consensus", code="consensus.cache_rows_undated")
+    newest = max(dated)
     if last_report_date is None:
-        return False, f"cached through {newest}; no newer report known"
+        # `return False, f"cached through {newest}; no newer report known"` STOOD HERE, so
+        # "we do not know when this name last reported" came back as the SAME BOOLEAN as
+        # "the cache is current" (v66 / P9.35). The scheduler consumes that boolean; only the
+        # reason string carried the distinction, and nothing reads the reason string. A name
+        # the bulk EARNINGS_CALENDAR call did not return could therefore age indefinitely,
+        # in the surprise record the year-1 bias is measured on. It is a missing input now.
+        raise SourcingRaise(
+            f"{symbol}: no last-report date was supplied, so whether the cache (through "
+            f"{newest}) is current cannot be decided — an unknown report date used to be "
+            f"answered 'current' and the name was then never refreshed. Pass the date the "
+            f"bulk EARNINGS_CALENDAR call gives for this symbol, or refresh it unconditionally",
+            "STRUCTURAL", "consensus", code="consensus.report_date_unknown")
     if _d(str(last_report_date)) > newest:
         return True, f"reported {last_report_date}, cache holds {newest}"
     return False, f"cached through {newest} — current"
@@ -396,7 +572,7 @@ def current_fiscal_year(payload, as_of):
     is REQUIRED now and None raises rather than defaulting.
     """
     as_of = _as_of_date(as_of, "consensus.current_fiscal_year")
-    norm = from_alpha_vantage(payload) if "estimates" in payload else payload
+    norm = _normalized_estimates(payload, "consensus.current_fiscal_year")
     fys = sorted({str(r["horizon"])[:10] for r in norm["annualEstimates"] if r.get("horizon")})
     ahead = [f for f in fys if _d(f) >= as_of]
     if not ahead:
@@ -412,6 +588,11 @@ MIN_FY_REMAINING = 90          # half the six-month horizon
 
 
 ANCHOR_SPLIT_TOL = 0.05    # V7; see the calibration note below
+# A quarter that ended this long before the as-of date HAS been reported by it. The SEC's
+# 10-Q deadline is 40 days for a large accelerated filer and 45 for an accelerated one; 100
+# leaves the annual 10-K's 60-day deadline and a late filer inside the margin, and is what
+# V7 uses to tell "this quarter has not reported yet" from "this payload does not know".
+REPORTED_BY_DAYS = 100
 
 
 def year1_anchor(payload, earnings, as_of):
@@ -490,11 +671,53 @@ def year1_anchor(payload, earnings, as_of):
         _v1(a)
         return a
 
+    # V7 CERTIFIED "constructions agree to 0.00%" ON A PAYLOAD IT COULD NOT READ (v66 /
+    # P9.27). `for r in earnings.get("quarterlyEarnings") or []` turned a rate-limit note, an
+    # empty dict, a schema-drifted key or an all-"None" reportedEPS array into "no quarter
+    # has reported", so `hybrid` equalled the est-only sum BY CONSTRUCTION, gap came out
+    # exactly 0.0, and the record asserted that the two admissible constructions agree. The
+    # documented way to skip V7 is earnings=None, which records "not run"; a GARBAGE payload
+    # got a POSITIVE CERTIFICATION instead. Measured on the real GOOGL fixtures as of
+    # 2026-08-30: fed real data the name RAISES consensus.anchor_construction_split (a 72.7%
+    # split); with the earnings payload replaced by a rate-limit note it PUBLISHED anchor
+    # 11.908, v7 "constructions agree to 0.00%" and reported_quarters [] — when GOOGL's
+    # FY2026 quarters reported by that date are 2026-03-31 and 2026-06-30. That is the
+    # manufactured convergence the docstring above says V7 exists to stop.
+    if not isinstance(earnings, dict) or not isinstance(earnings.get("quarterlyEarnings"), list) \
+            or not earnings["quarterlyEarnings"]:
+        raise SourcingRaise(
+            f"V7 was handed an earnings payload with no usable `quarterlyEarnings` array "
+            f"(got a {type(earnings).__name__} with keys "
+            f"{sorted(earnings)[:6] if isinstance(earnings, dict) else 'n/a'}). V7 compares "
+            f"the est-only sum against actuals-for-reported-quarters, and a payload with no "
+            f"readable quarter makes those two constructions IDENTICAL, which reads as a "
+            f"0.00% agreement rather than as a failure to read the vendor. Pass "
+            f"earnings=None to record V7 as not run, or supply the EARNINGS payload",
+            "STRUCTURAL", "consensus", code="consensus.earnings_payload_unreadable")
     act = {}
-    for r in earnings.get("quarterlyEarnings") or []:
-        v, rd = _f(r.get("reportedEPS")), r.get("reportedDate")
-        if v is not None and rd and str(rd)[:10] <= str(as_of):
+    for r in earnings["quarterlyEarnings"]:
+        v, rd = _f(r.get("reportedEPS")), _date_or_none(r.get("reportedDate"))
+        if v is not None and rd and rd <= as_of:
             act[str(r["fiscalDateEnding"])[:10]] = v
+    # AND THE DERIVED REPORTED SET MUST BE CONSISTENT WITH THE AS-OF DATE. A payload that
+    # parses but carries none of year 1's already-closed quarters is the same defect wearing
+    # a valid shape: a quarter that ended more than REPORTED_BY_DAYS before the analysis date
+    # has been reported by then (the SEC's own 10-Q deadline is 40-45 days for a large
+    # accelerated filer), so its absence means the record is stale or truncated, not that the
+    # quarter is still open. Without this, "no quarter has reported" is unfalsifiable.
+    overdue = [k for k in a["quarters"]
+               if (as_of - _d(k)).days > REPORTED_BY_DAYS and k not in act]
+    if overdue:
+        raise SourcingRaise(
+            f"the earnings payload reports no actual for {overdue}, "
+            f"{'which ended' if len(overdue) == 1 else 'which ended'} more than "
+            f"{REPORTED_BY_DAYS}d before the as-of date {as_of} and must therefore have been "
+            f"reported by it (it carries {len(earnings['quarterlyEarnings'])} row(s), newest "
+            f"{max((str(r.get('fiscalDateEnding'))[:10] for r in earnings['quarterlyEarnings']), default='none')}). "
+            f"V7 would otherwise treat those quarters as UNREPORTED, which makes the "
+            f"actual+est construction identical to the est-only one and certifies a 0.00% "
+            f"agreement it never measured. Refresh the EARNINGS record for this symbol",
+            "STRUCTURAL", "consensus", code="consensus.earnings_record_stale")
     per_q = dict(zip(a["quarters"], a["per_quarter"]))
     hybrid, comp = 0.0, []
     for k in a["quarters"]:
@@ -523,13 +746,25 @@ def year1_anchor(payload, earnings, as_of):
 
 
 def _v1(a):
-    """V1 applied after V7, against the anchor actually chosen."""
-    if a.get("gap") is not None and a["gap"] > ANNUAL_TOL:
+    """V1 applied after V7, against the anchor actually chosen.
+
+    v66 / P9.26: this was guarded on `a.get("gap") is not None` and STAMPED NOTHING. Where
+    fiscal_year_anchor() handed back gap=None — an absent annual row, a row printed "None",
+    or a quarterly sum of exactly 0.0 — V1 simply did not run and the returned anchor
+    carried no field saying so, so a reader had no way to tell a V1 that passed from a V1
+    that never happened. V7 stamps 'not run — no surprise record supplied' when it skips;
+    V1 now stamps its own verdict, and its inputs are refused at the source rather than
+    turned into a None that reads as a pass.
+    """
+    gap = a["gap"]                      # fiscal_year_anchor refuses to return this as None
+    if gap > ANNUAL_TOL:
         raise SourcingRaise(
             f"FY{a['fy']}: consensus annual field {a['annual_cross']:.4f} disagrees with the "
             f"sum of its own four quarters {a['anchor']:.4f} by {a['gap']:.1%} — the annual "
             f"figure is not reconcilable and must not anchor",
             "STRUCTURAL", "consensus", code="consensus.annual_vs_quarters")
+    a["v1"] = (f"annual field {a['annual_cross']:.4f} reconciles with the sum of its own "
+               f"four quarters {a['anchor']:.4f} to {gap:.2%} (tolerance {ANNUAL_TOL:.0%})")
 
 
 # ------------------------------------------------- V1 · annual vs quarterly sum
@@ -620,8 +855,12 @@ def anchor_from_quarters(estimates, fy_label=None, as_of=None):
                 f"rather than a fiscal year",
                 "STRUCTURAL", "consensus", code="consensus.annual_row_missing")
         cross = ann[akey]
-    if cross is not None and total:
-        gap = abs(cross - total) / abs(total)
+    # `if cross is not None and total:` STOOD HERE (v66 / P9.26). The second half is the
+    # falsy-zero pattern this function's own P5.2 comment condemns, still live: a year-1
+    # quarterly sum of exactly 0.0 skipped V1 ENTIRELY, against an annual field of any size.
+    # A zero sum is a measured quantity, not a missing one — see _relative_gap().
+    if cross is not None:
+        gap = _relative_gap(cross, total)
         if gap > ANNUAL_TOL:
             raise SourcingRaise(
                 f"consensus annual field {cross:.4f} disagrees with the sum of its own "
@@ -630,7 +869,15 @@ def anchor_from_quarters(estimates, fy_label=None, as_of=None):
                 "STRUCTURAL", "consensus", code="consensus.annual_vs_quarters")
     return dict(anchor=total, quarters=keys, per_quarter=[qs[k] for k in keys],
                 annual_cross=cross,
-                gap=None if cross is None or not total else abs(cross - total) / abs(total))
+                # `gap=None if cross is None or not total else ...` (P9.26): gap None meant
+                # BOTH "no annual array was supplied, which is the documented next-twelve-
+                # months case" AND "the sum is 0.0", and only the first is a legitimate skip.
+                gap=None if cross is None else _relative_gap(cross, total),
+                v1=("not run — no annual consensus array supplied (a next-twelve-months "
+                    "selection, not a fiscal year)" if cross is None else
+                    f"annual field {cross:.4f} vs the sum of its own four quarters "
+                    f"{total:.4f}, gap {_relative_gap(cross, total):.2%} "
+                    f"(tolerance {ANNUAL_TOL:.0%})"))
 
 
 # ---------------------------------------------------- V2 · split conventions
@@ -765,7 +1012,22 @@ def drop_ytd_stubs(annual_rows, quarterly_rows, value_key="reportedEPS",
     for r in annual_rows:
         d, v = r.get(date_key), _f(r.get(value_key))
         if not d or v is None:
-            kept.append(r); continue
+            # `kept.append(r); continue` STOOD HERE, so a row the vendor printed as the
+            # string "None" — the idiom this suite certifies as skipped-not-failed on the
+            # QUARTERLY side — landed on the KEEP side of V3 with NO RECORD in `dropped`
+            # (v66 / P9.36). Measured on the ROL shape: kept ['2026-06-30', '2025-12-31',
+            # '2024-12-31'], dropped [], with the 2026-06-30 YTD stub surviving as an annual
+            # row because nothing could classify it. V3 exists to stop exactly that row
+            # (ROL's 0.56 half-year masquerading as a fiscal year), and an unparseable print
+            # is not evidence that the row is a real fiscal year — it is evidence that V3
+            # could not run on it. The keep side is a verdict, so it is refused instead.
+            raise SourcingRaise(
+                f"an annual row cannot be classified by V3: period {d!r}, {value_key} "
+                f"{r.get(value_key)!r} does not parse as a number. Keeping it used to be "
+                f"silent, and an unclassifiable row on the KEEP side is a candidate annual "
+                f"EPS — a YTD stub that cannot be recognised is exactly the half-year V3 "
+                f"exists to remove. Drop the row upstream and say so, or supply its value",
+                "STRUCTURAL", "consensus", code="consensus.annual_row_unreadable")
         d = str(d)[:10]
         fy = fy_containing(d, m)
         same = sorted(k for k in qs if fy_containing(k, m) == fy and k <= d)
@@ -840,16 +1102,27 @@ def bias_and_resolution(quarterly_rows, as_of, window=BIAS_WINDOW):
     cutoff = _as_of_date(as_of, "consensus.bias_and_resolution")
     rows = [r for r in quarterly_rows
             if _f(r.get("estimatedEPS")) is not None and _f(r.get("reportedEPS")) is not None]
-    undated = [str(r.get("fiscalDateEnding")) for r in rows if not r.get("reportedDate")]
+    # v66 / P9.34: this guard tested `not r.get("reportedDate")` — PRESENCE, not readability
+    # — so the string "N/A" (and "TBD", and an empty-ish placeholder) passed it and then blew
+    # up two lines down inside _d() with "Invalid isoformat string: 'N/A'", a ValueError
+    # carrying no `.code`. That BYPASSED the consensus.surprise_row_undated raise written for
+    # exactly this row: interventions.Handler buckets an uncoded raise as 'unclassified',
+    # where it can never group with its own recurrences or reach PROMOTION_THRESHOLD. A date
+    # that cannot be parsed places a row against the as-of date no better than a missing one,
+    # so both are the same refusal now.
+    dates = {id(r): _date_or_none(r.get("reportedDate")) for r in rows}
+    undated = [f"{r.get('fiscalDateEnding')} (reportedDate {r.get('reportedDate')!r})"
+               for r in rows if dates[id(r)] is None]
     if undated:
         raise SourcingRaise(
-            f"{len(undated)} surprise row(s) carry no reportedDate (e.g. {undated[:3]}), so "
+            f"{len(undated)} surprise row(s) carry no readable reportedDate (e.g. "
+            f"{undated[:3]}), so "
             f"they cannot be placed against the as-of date {cutoff} — a surprise exists only "
             f"once the quarter has been REPORTED, and a row that cannot be dated is neither "
             f"kept nor dropped here. Supply reportedDate on every row, or drop the undated "
             f"ones upstream and say so in the record",
             "STRUCTURAL", "consensus", code="consensus.surprise_row_undated")
-    rows = [r for r in rows if _d(str(r["reportedDate"])) <= cutoff]
+    rows = [r for r in rows if dates[id(r)] <= cutoff]
     rows.sort(key=lambda r: str(r.get("fiscalDateEnding")), reverse=True)
     rows = rows[:window]
 
@@ -966,9 +1239,26 @@ def refresh_plan(universe, report_dates, budget=25, calendar_calls=1):
     Backfill, 250 names:      500 calls = 20 days at 25/day, or one afternoon on a paid
                               key. It is a scheduling problem and it happens once.
     """
+    # `report_dates.get(sym)` STOOD HERE — an implicit None default on the quantity that
+    # DECIDES STALENESS (v66 / P9.35) — and needs_refresh mapped that None to (False, "no
+    # newer report known"), so a symbol the bulk EARNINGS_CALENDAR call simply did not return
+    # was classified CURRENT and never refreshed again. Measured: refresh_plan over
+    # [WSO, ROL, TYPO] where the calendar returned only ROL put WSO in `current`. The
+    # unknown names are named and refused together, because one plan built on a name whose
+    # staleness nobody knows is not a plan; the fix is a calendar call that covers the
+    # universe, not a default.
+    unknown = [s for s in universe if report_dates.get(s) is None]
+    if unknown:
+        raise SourcingRaise(
+            f"{len(unknown)} symbol(s) in the universe carry no last-report date "
+            f"({unknown[:8]}): the bulk EARNINGS_CALENDAR call did not return them, or "
+            f"returned them empty. Staleness is decided by the report date and nothing else, "
+            f"so these cannot be scheduled — they used to be classified CURRENT and never "
+            f"refreshed. Supply their dates, or drop them from the universe explicitly",
+            "STRUCTURAL", "consensus", code="consensus.report_date_unknown")
     due, current = [], []
     for sym in universe:
-        stale, why = needs_refresh(sym, report_dates.get(sym))
+        stale, why = needs_refresh(sym, report_dates[sym])
         (due if stale else current).append((sym, why))
     capacity = max(0, budget - calendar_calls) // 2
     return dict(due=[s for s, _ in due], current=[s for s, _ in current],
@@ -1003,8 +1293,26 @@ def from_alpha_vantage(payload):
 
 def fiscal_year_anchor(payload, fy_end, cross_check=True):
     """The 197c anchor for a named fiscal year: sum that FY's four quarterly estimates,
-    cross-check against the vendor's own annual row for the same year."""
-    norm = from_alpha_vantage(payload) if "estimates" in payload else payload
+    cross-check against the vendor's own annual row for the same year.
+
+    V1 FAILED OPEN HERE, IN THE PATH year1_anchor ACTUALLY USES (v66 / P9.26). `cross =
+    next((...), None)` followed by `gap = None if cross is None or not total else ...` meant
+    an annual row that was ABSENT, or present and printed "None" (the Alpha Vantage idiom
+    this suite certifies as skipped-not-failed elsewhere), produced gap=None — and _v1()
+    guards on `gap is not None`, so V1 SILENTLY DID NOT RUN and nothing in the returned
+    record said so, while V7 two functions up stamps "not run" when it skips. The sibling
+    anchor_from_quarters() has RAISED consensus.annual_row_missing on the identical input
+    since P5.2; that fix was applied to the sibling and never carried here, and this is the
+    function year1_anchor() calls. Measured on the real WSO payload: shipped, V1 runs and
+    gap=0.0036; with the FY2026 annual value set to "None" the anchor still published
+    12.1431 with V1 never run, while the same row carrying 20.00 — 64% wrong — raised. The
+    check bound on a wrong number and not on an absent one. It is REFUSED now, on both.
+
+    `cross_check=False` still defers the COMPARISON to _v1() (V7's diagnosis is the more
+    informative one and runs first). It does not, and never should have, waive SOURCING the
+    row the comparison is made against.
+    """
+    norm = _normalized_estimates(payload, "consensus.fiscal_year_anchor")
     q = {str(r["horizon"])[:10]: r["epsEstimateAverage"] for r in norm["quarterlyEstimates"]
          if r["epsEstimateAverage"] is not None}
     fy_end = str(fy_end)[:10]
@@ -1022,10 +1330,28 @@ def fiscal_year_anchor(payload, fy_end, cross_check=True):
             f"outside 240-300d — the set is not one fiscal year",
             "STRUCTURAL", "consensus", code="consensus.quarters_not_contiguous")
     total = sum(q[k] for k in keys)
-    cross = next((r["epsEstimateAverage"] for r in norm["annualEstimates"]
-                  if str(r["horizon"])[:10] == fy_end), None)
-    gap = None if cross is None or not total else abs(cross - total) / abs(total)
-    if cross_check and gap is not None and gap > ANNUAL_TOL:
+    rows = [r for r in norm["annualEstimates"] if str(r.get("horizon"))[:10] == fy_end]
+    cross = next((r["epsEstimateAverage"] for r in rows
+                  if r.get("epsEstimateAverage") is not None), None)
+    if cross is None:
+        raise SourcingRaise(
+            f"the payload carries annual consensus rows for "
+            f"{sorted({str(r.get('horizon'))[:10] for r in norm['annualEstimates']})} but no "
+            f"READABLE value for {fy_end}, the fiscal year end these four quarters {keys} "
+            f"run to ({len(rows)} row(s) match that horizon; the vendor prints an absent "
+            f"estimate as the string 'None'). V1's cross-check cannot be run against it and "
+            f"a cross-check that cannot run is not a cross-check that passed — the anchor "
+            f"{total:.4f} used to be published with V1 silently skipped. Supply the annual "
+            f"row for {fy_end}",
+            "STRUCTURAL", "consensus", code="consensus.annual_row_missing")
+    # `not total` STOOD WHERE `total is None` BELONGS — the falsy-zero pattern P5.2's own
+    # comment condemns, still live here (P9.26). A year-1 quarterly sum of exactly 0.0 made
+    # `gap` None and skipped V1 against an annual field of 5.00, which is the largest
+    # disagreement the two numbers can have. A zero sum is a real quantity: it agrees with a
+    # zero annual field and disagrees with every other one, and it is reported that way
+    # rather than dividing by it.
+    gap = _relative_gap(cross, total)
+    if cross_check and gap > ANNUAL_TOL:
         raise SourcingRaise(
             f"FY{yr}: consensus annual field {cross:.4f} disagrees with the sum of its own "
             f"four quarters {total:.4f} by {gap:.1%} — the annual figure is not "

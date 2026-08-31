@@ -582,5 +582,238 @@ check("P8.64 a genuinely unfinished year is still annual.ytd_stub",
       len(_drop) == 1 and _drop[0]["reason"] == "annual.ytd_stub", str(_drop))
 
 
+# =============================================================================
+# v66 / PASS 6, LENS L2 — failure modes and silent defaults. In every block below
+# the ORIGINAL published a POSITIVE verdict about a payload it had not read: a
+# check that could not run is not a check that passed.
+# =============================================================================
+import copy as _copy
+
+
+def _verdict(fn, *a, **kw):
+    """Run `fn` and report ("value"|"raise"|"error", payload) — an uncoded exception is
+    one of the two states several of these blocks distinguish, so a bare ValueError or
+    KeyError must not be allowed to abort the file (P9.34)."""
+    try:
+        return ("value", fn(*a, **kw))
+    except SourcingRaise as e:
+        return ("raise", e)
+    except Exception as e:                       # noqa: BLE001 — the defect itself
+        return ("error", e)
+
+
+def _code(kind, r):
+    return getattr(r, "code", None) if kind in ("raise", "error") else None
+
+
+_NOTE = {"Note": ("Thank you for using Alpha Vantage! Our standard API call frequency is "
+                  "25 requests per day. Please visit https://www.alphavantage.co/premium/ "
+                  "if you would like to target a higher API call frequency.")}
+_WSO_EST = C.load_cached("WSO", "EARNINGS_ESTIMATES")["payload"]
+_WSO_EARN = C.load_cached("WSO", "EARNINGS")["payload"]
+_JBHT_EST = C.load_cached("JBHT", "EARNINGS_ESTIMATES")["payload"]
+_JBHT_EARN = C.load_cached("JBHT", "EARNINGS")["payload"]
+
+# ---- P9.26: V1 may not fail open in the path year1_anchor uses -----------------
+# fiscal_year_anchor: `cross = next((...), None)` then `gap = None if cross is None or not
+# total else ...`, and _v1() guards on `gap is not None` — so an absent annual row, or one
+# printed "None", meant V1 SILENTLY DID NOT RUN, with no field saying so. P5.2's fix was
+# applied to the sibling anchor_from_quarters() and never carried here.
+print("\nP9.26  V1 must not fail open on an absent or 'None'-printed annual row")
+_wso_none = _copy.deepcopy(_WSO_EST)
+for _r in _wso_none["estimates"]:
+    if "year" in str(_r.get("horizon", "")).lower() and str(_r.get("date"))[:10] == "2026-12-31":
+        _r["eps_estimate_average"] = "None"          # the vendor's own idiom for an absent value
+kind, r = _verdict(C.year1_anchor, _wso_none, _WSO_EARN, AS_OF)
+check("P9.26 a FY2026 annual row printed 'None' RAISES consensus.annual_row_missing "
+      "instead of publishing the anchor with V1 never run",
+      kind == "raise" and _code(kind, r) == "consensus.annual_row_missing",
+      (_code(kind, r) or f"{kind}: {r}") if kind != "value" else
+      f"published anchor {r['anchor']:.4f} with gap {r['gap']} and v1 "
+      f"{r.get('v1', 'ABSENT — nothing in the record says V1 did not run')!r}")
+kind, r = _verdict(C.year1_anchor, _WSO_EST, _WSO_EARN, AS_OF)
+check("P9.26 the shipped WSO payload still anchors at 12.1431 — and V1 now STAMPS its "
+      "verdict the way V7 does",
+      kind == "value" and abs(r["anchor"] - 12.1431) < 1e-4 and abs(r["gap"] - 0.0036) < 5e-5
+      and "reconciles" in (r.get("v1") or ""),
+      f"{kind}: " + (f"anchor {r['anchor']:.4f} gap {r['gap']:.4f} v1="
+                     f"{r.get('v1', 'ABSENT')!r}" if kind == "value" else str(r)))
+# The falsy-zero half, live in BOTH functions: a year-1 sum of exactly 0.0 made `gap` None
+# and skipped V1 against an annual field of 5.00 — the largest disagreement the pair can have.
+_zero = dict(quarterlyEstimates=[{"horizon": h, "epsEstimateAverage": 0.0} for h in
+                                 ("2026-03-31", "2026-06-30", "2026-09-30", "2026-12-31")],
+             annualEstimates=[{"horizon": "2026-12-31", "epsEstimateAverage": 5.00}])
+kind, r = _verdict(C.fiscal_year_anchor, _zero, "2026-12-31")
+check("P9.26 a quarterly sum of exactly 0.0 against an annual 5.00 fires V1 — `not total` "
+      "used to skip it",
+      kind == "raise" and _code(kind, r) == "consensus.annual_vs_quarters",
+      (_code(kind, r) or f"{kind}: {r}") if kind != "value" else
+      f"no raise: anchor {r['anchor']} annual {r['annual_cross']} gap {r['gap']}")
+kind, r = _verdict(C.anchor_from_quarters, _zero, "2026-12-31")
+check("P9.26 and the same zero sum fires V1 in the sibling anchor_from_quarters too",
+      kind == "raise" and _code(kind, r) == "consensus.annual_vs_quarters",
+      (_code(kind, r) or f"{kind}: {r}") if kind != "value" else
+      f"no raise: anchor {r['anchor']} gap {r['gap']}")
+
+# ---- P9.27: V7 may not certify agreement on a payload it could not read ---------
+# `for r in earnings.get("quarterlyEarnings") or []` turned any unusable payload into "no
+# quarter has reported", so `hybrid` equalled the est-only sum BY CONSTRUCTION and gap was
+# exactly 0.0. earnings=None records "not run"; a GARBAGE payload got a certification.
+print("\nP9.27  V7 may not certify agreement on an earnings payload it could not read")
+for _label, _bad in (("a rate-limit note", _NOTE), ("an empty dict", {}),
+                     ("an empty quarterlyEarnings array", {"quarterlyEarnings": []}),
+                     ("a renamed key", {"quarterly_earnings": _JBHT_EARN["quarterlyEarnings"]})):
+    kind, r = _verdict(C.year1_anchor, _JBHT_EST, _bad, AS_OF)
+    check(f"P9.27 {_label} RAISES consensus.earnings_payload_unreadable",
+          kind == "raise" and _code(kind, r) == "consensus.earnings_payload_unreadable",
+          (_code(kind, r) or f"{kind}: {r}") if kind != "value" else
+          f"published anchor {r['anchor']:.4f} with v7 {r['v7']!r} and "
+          f"reported_quarters {r['reported_quarters']}")
+# A payload that PARSES but knows nothing about the quarters that have already reported is
+# the same defect wearing a valid shape: it makes the two constructions identical.
+_stale = {"quarterlyEarnings": [r for r in _JBHT_EARN["quarterlyEarnings"]
+                                if str(r["fiscalDateEnding"])[:10] < "2026-01-01"]}
+kind, r = _verdict(C.year1_anchor, _JBHT_EST, _stale, AS_OF)
+check("P9.27 a payload missing a year-1 quarter that reported months ago RAISES "
+      "consensus.earnings_record_stale rather than calling it unreported",
+      kind == "raise" and _code(kind, r) == "consensus.earnings_record_stale",
+      (_code(kind, r) or f"{kind}: {r}") if kind != "value" else
+      f"published anchor {r['anchor']:.4f}, v7 {r['v7']!r}, reported_quarters "
+      f"{r['reported_quarters']} — as of {AS_OF}")
+# ...and the real payload still measures the real 2.92% split, and earnings=None still skips.
+kind, r = _verdict(C.year1_anchor, _JBHT_EST, _JBHT_EARN, AS_OF)
+check("P9.27 the shipped JBHT pair still certifies a MEASURED 2.9% agreement on two "
+      "reported quarters",
+      kind == "value" and abs(r["construction_gap"] - 0.0292) < 1e-3
+      and r["reported_quarters"] == ["2026-03-31", "2026-06-30"],
+      f"{kind}: " + (f"{r['construction_gap']:.2%} on {r['reported_quarters']}"
+                     if kind == "value" else str(r)))
+kind, r = _verdict(C.year1_anchor, _JBHT_EST, None, AS_OF)
+check("P9.27 and the documented skip (earnings=None) still records V7 as NOT RUN",
+      kind == "value" and "not run" in r["v7"],
+      f"{kind}: {r['v7'] if kind == 'value' else r}")
+
+# ---- P9.29: V5 may not return clean for a payload it never read -----------------
+# `qrows = payload.get("quarterlyEarnings") or []`: an absent, empty, renamed or null array
+# produced an EMPTY FAILURE LIST, which store() reads as "internally consistent" and writes
+# to disk — so load_cached() served a vendor error page as the surprise record.
+print("\nP9.29  V5 may not return clean for a payload it never read")
+_ALL_NONE = {"quarterlyEarnings": [
+    {"fiscalDateEnding": "2026-06-30", "reportedDate": "2026-07-29", "estimatedEPS": "None",
+     "reportedEPS": "None", "surprise": "None", "surprisePercentage": "None"}]}
+for _label, _bad in (("a rate-limit note", _NOTE), ("an empty dict", {}),
+                     ("an HTML error page", "<html>403 Forbidden</html>"),
+                     ("a key typo", {"quarterlyEarning": _JBHT_EARN["quarterlyEarnings"]}),
+                     ("an all-'None' payload", _ALL_NONE)):
+    kind, r = _verdict(C.check_earnings_integrity, _bad)
+    check(f"P9.29 V5 REFUSES {_label} instead of returning failures: []",
+          kind == "raise" and _code(kind, r) == "consensus.earnings_payload_unreadable",
+          (_code(kind, r) or f"{kind}: {r}") if kind != "value" else f"returned {r!r}")
+_ZZ = "__ZZ929"
+for _ep, _want in (("EARNINGS", "consensus.earnings_payload_unreadable"),
+                   ("ESTIMATES", "consensus.estimates_payload_unreadable")):
+    _p = C.cache_path(_ZZ, _ep)
+    if os.path.exists(_p):
+        os.remove(_p)
+    kind, r = _verdict(C.store, _ZZ, _ep, _NOTE)
+    _cached = C.load_cached(_ZZ, _ep)
+    check(f"P9.29 store() REFUSES a rate-limit note on the {_ep} endpoint and writes "
+          f"nothing to disk",
+          kind == "raise" and _code(kind, r) == _want and _cached is None,
+          (f"{_code(kind, r) or kind}" if kind != "value" else
+           f"CACHED: load_cached returns {str(_cached['payload'])[:60]!r}"))
+    if os.path.exists(_p):
+        os.remove(_p)
+# ...and every shipped cache still passes V5, with what V5 could actually check recorded.
+# `getattr`, not C.earnings_check_coverage: the helper's ABSENCE is one of the states this
+# block distinguishes (the original module has no such function), and reaching for it
+# unguarded aborts the file and takes the P9.34/P9.35/P9.36 blocks below with it.
+_cov_fn = getattr(C, "earnings_check_coverage", None)
+for _sym in ("COST", "GOOGL", "JBHT", "ROL", "WSO"):
+    _pay = C.load_cached(_sym, "EARNINGS")["payload"]
+    _cov = _cov_fn(_pay) if _cov_fn else None
+    check(f"P9.29 the shipped {_sym} cache still passes V5, and what V5 could actually "
+          f"examine is RECORDED beside it",
+          C.check_earnings_integrity(_pay) == [] and bool(_cov) and _cov["est_act_pairs"] > 0,
+          str(_cov) if _cov else "no earnings_check_coverage — an empty failure list is the "
+                                 "only evidence, and it cannot tell 44 rows verified from "
+                                 "nothing examined")
+
+# ---- P9.34: every load-bearing failure raises WITH a .code ----------------------
+# norm["annualEstimates"] raised a bare KeyError; needs_refresh's max() raised "max() arg is
+# an empty sequence"; and the undated guard tested `not r.get("reportedDate")`, so the
+# string "N/A" PASSED it and exploded inside _d(), BYPASSING the surprise_row_undated raise
+# written for exactly that row.
+print("\nP9.34  every load-bearing failure in this module raises with a .code")
+kind, r = _verdict(C.current_fiscal_year, _NOTE, AS_OF)
+check("P9.34 current_fiscal_year on a rate-limit note raises a CODED refusal, not KeyError",
+      kind == "raise" and _code(kind, r) == "consensus.estimates_payload_unreadable",
+      f"{kind}: {type(r).__name__} code={_code(kind, r)}")
+kind, r = _verdict(C.fiscal_year_anchor, {}, "2026-12-31")
+check("P9.34 fiscal_year_anchor on an empty dict raises a CODED refusal, not KeyError",
+      kind == "raise" and _code(kind, r) == "consensus.estimates_payload_unreadable",
+      f"{kind}: {type(r).__name__} code={_code(kind, r)}")
+_ZZ34 = "__ZZ934"
+C.store(_ZZ34, "EARNINGS", {"quarterlyEarnings": [
+    {"fiscalDateEnding": "2026-06-30", "estimatedEPS": "1.00", "reportedEPS": "1.10"}]},
+    verify=False)
+kind, r = _verdict(C.needs_refresh, _ZZ34, "2026-08-01")
+check("P9.34 a cached record whose rows carry no reportedDate raises "
+      "consensus.cache_rows_undated, not 'max() arg is an empty sequence'",
+      kind == "raise" and _code(kind, r) == "consensus.cache_rows_undated",
+      f"{kind}: {type(r).__name__}: {str(r)[:60]} code={_code(kind, r)}")
+os.remove(C.cache_path(_ZZ34, "EARNINGS"))
+_na = [dict(r, reportedDate="N/A") for r in _JBHT_EARN["quarterlyEarnings"][:8]]
+kind, r = _verdict(C.bias_and_resolution, _na, AS_OF)
+check("P9.34 a reportedDate of 'N/A' is UNDATED, not merely present: it raises "
+      "consensus.surprise_row_undated instead of 'Invalid isoformat string'",
+      kind == "raise" and _code(kind, r) == "consensus.surprise_row_undated",
+      f"{kind}: {type(r).__name__}: {str(r)[:60]} code={_code(kind, r)}")
+
+# ---- P9.35: an unknown report date is not 'current' -----------------------------
+# `report_dates.get(sym)` — an implicit None on the quantity that DECIDES staleness — and
+# needs_refresh mapped that None to (False, "no newer report known").
+print("\nP9.35  a symbol the earnings calendar did not return is not 'current'")
+kind, r = _verdict(C.needs_refresh, "WSO", None)
+check("P9.35 needs_refresh with no report date REFUSES rather than answering 'current'",
+      kind == "raise" and _code(kind, r) == "consensus.report_date_unknown",
+      (_code(kind, r) or f"{kind}: {r}") if kind != "value" else
+      f"answered {r} — stale=False on a name nobody knows the report date for")
+kind, r = _verdict(C.refresh_plan, ["WSO", "ROL", "TYPO"], {"ROL": "2026-10-22"})
+check("P9.35 refresh_plan over a universe the calendar only partly covered names the "
+      "unknowns instead of scheduling them as current",
+      kind == "raise" and _code(kind, r) == "consensus.report_date_unknown"
+      and "WSO" in str(r) and "TYPO" in str(r),
+      (f"{_code(kind, r)}: {str(r)[:80]}" if kind != "value" else
+       f"due={r['due']} current={r['current']} — WSO classified "
+       f"{'current' if 'WSO' in r['current'] else 'due'}"))
+kind, r = _verdict(C.refresh_plan, ["WSO", "ROL"],
+                   {"WSO": "2026-07-29", "ROL": "2026-10-22"})
+check("P9.35 and a fully covered universe still plans: ROL due, WSO current",
+      kind == "value" and r["due"] == ["ROL"] and r["current"] == ["WSO"],
+      f"{kind}: {r if kind != 'value' else (r['due'], r['current'])}")
+
+# ---- P9.36: an unparseable annual row may not land on the KEEP side -------------
+# `if not d or v is None: kept.append(r); continue` — a row printed "None" survived V3 as a
+# candidate annual EPS with NO record in `dropped`, and V3's whole purpose is ROL's
+# 2026-06-30 half-year masquerading as a fiscal year.
+print("\nP9.36  an unparseable annual row may not land on the KEEP side of V3")
+_p936_a = [{"fiscalDateEnding": "2026-06-30", "reportedEPS": "None"},
+           {"fiscalDateEnding": "2025-12-31", "reportedEPS": "1.12"},
+           {"fiscalDateEnding": "2024-12-31", "reportedEPS": "1.00"}]
+kind, r = _verdict(C.drop_ytd_stubs, _p936_a, rol_q)
+check("P9.36 an annual row the vendor printed as 'None' RAISES "
+      "consensus.annual_row_unreadable instead of being kept unclassified",
+      kind == "raise" and _code(kind, r) == "consensus.annual_row_unreadable",
+      (_code(kind, r) or f"{kind}: {r}") if kind != "value" else
+      f"kept {[x['fiscalDateEnding'] for x in r[0]]} dropped {r[1]} — the YTD stub "
+      f"survived as an annual row")
+kept936, drop936 = C.drop_ytd_stubs(rol_a, rol_q)
+check("P9.36 and a readable ROL array is unchanged: the 0.56 H1 stub is still dropped",
+      len(drop936) == 1 and drop936[0]["period"] == "2026-06-30"
+      and [r["fiscalDateEnding"] for r in kept936] == ["2025-12-31"],
+      f"kept {[r['fiscalDateEnding'] for r in kept936]} dropped {[d['period'] for d in drop936]}")
+
+
 print(f"\n{'='*58}\n  {ok} passed, {fail} failed\n{'='*58}")
 sys.exit(1 if fail else 0)

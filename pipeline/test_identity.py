@@ -361,6 +361,264 @@ _kind, _r = _verdict(_dec, []) if _dec else ("error", "no _print_decimals")
 check("P8.62 an empty series RAISES its own code rather than dividing by an assumed tick",
       _kind == "raise" and _r.code == "per_share.print_precision_unknown", f"{_kind}: {_r}")
 
+# =============================================================================
+# v66 / PASS 6, LENS L2 — failure modes and silent defaults. Every block below
+# separates "the check could not run" from "the check passed": in each one the
+# ORIGINAL returned a clean receipt for an input it had not read.
+# =============================================================================
+
+# ---- P9.28: the identity may not return CLEAN after checking ZERO periods ----
+# `periods = sorted(set(eps) & set(sh) & set(ni))` with `worst = max(..., default=1.0)`:
+# an EMPTY intersection left the loop unentered, so checked=0, breaks=[], scale=[] came
+# back exactly as they do for ODFL, where the identity holds across 95 periods.
+print("\nP9.28  per_share_identity RAISES when it checked zero periods")
+
+
+def _shift_starts(facts, tag, days=1):
+    """The same filer with one tag's period STARTS moved by `days`. This is the shape the
+    module's own stitch() note documents as surviving into a series — a restated period
+    start that differs by a day — and it is enough to empty the identity's intersection."""
+    import copy, datetime as _dt2
+    f = copy.deepcopy(facts)
+    for tags in f["facts"].values():
+        for _u, pts in tags.get(tag, {"units": {}})["units"].items():
+            for x in pts:
+                if x.get("start"):
+                    x["start"] = (_dt2.date.fromisoformat(x["start"])
+                                  + _dt2.timedelta(days=days)).isoformat()
+    return f
+
+
+_orly = _filer_facts("0000898173")
+_orly_shift = _shift_starts(_orly, _EPS)
+kind, r = _verdict(P.per_share_identity, _orly_shift)
+check("P9.28 an EMPTY period intersection RAISES per_share.identity_no_coverage",
+      kind == "raise" and r.code == "per_share.identity_no_coverage",
+      (r.code if kind == "raise" else
+       f"{kind}: released with checked={r['checked']} breaks={len(r['breaks'])} "
+       f"worst={r['worst']} — indistinguishable from an identity that held"))
+kind, r = _verdict(P.per_share_or_raise, _orly_shift)
+check("P9.28 and per_share_or_raise REFUSES the series rather than releasing it",
+      kind == "raise" and r.code == "per_share.identity_no_coverage",
+      (r.code if kind == "raise" else f"{kind}: RELEASED an unverified per-share series"))
+# The intersection is non-empty but every period is zeroed, so the loop runs and tests
+# nothing: same receipt, same refusal.
+kind, r = _verdict(P.per_share_identity, _identity_facts(0.0, 0.0, 0.0, 2.0))
+check("P9.28 a period set the loop skips entirely is also no coverage, not a pass",
+      kind == "raise" and r.code == "per_share.identity_no_coverage",
+      (r.code if kind == "raise" else f"{kind}: checked={r['checked']} breaks={r['breaks']}"))
+# ...and the gate is not simply always firing: the shipped ORLY runs and is released.
+check("P9.28 the shipped ORLY fixture still runs the identity over real periods",
+      P.per_share_identity(_orly)["checked"] > 0,
+      f"checked={P.per_share_identity(_orly)['checked']}")
+
+# ---- P9.30: two disagreeing derivations of one quarter --------------------------
+# `elif k not in derived: derived[k] = val` — the first derivation serialised won, the
+# second was dropped, and `mismatches` (which only ever compares a derived quarter to a
+# TAGGED one) stayed empty. quarterly()'s P5.1 duplicate-END collapse cannot see it
+# because there is only ONE key.
+print("\nP9.30  two disagreeing derivations of one quarter may not be decided by fact order")
+# Two generations whose period STARTS differ by one day both reach 9M and FY, so the Q4
+# residual is derivable twice under the IDENTICAL (2026-10-01, 2026-12-31) key: 1000-750
+# and 1000-700.
+_p930 = {("2026-01-01", "2026-09-30"): 750.0, ("2026-01-01", "2026-12-31"): 1000.0,
+         ("2025-12-31", "2026-09-30"): 700.0, ("2025-12-31", "2026-12-31"): 1000.0}
+kind, r = _verdict(P.derive_quarters, _p930)
+check("P9.30 a quarter derivable two ways with different answers RAISES "
+      "quarters.derivation_ambiguous",
+      kind == "raise" and r.code == "quarters.derivation_ambiguous",
+      (r.code if kind == "raise" else
+       f"{kind}: kept {r['quarters'].get(('2026-10-01', '2026-12-31'))} of [250.0, 300.0] "
+       f"with mismatches {r['mismatches']} — first writer wins by fact order"))
+# and two derivations that AGREE are still one quarter, not a stop.
+_p930b = {("2026-01-01", "2026-09-30"): 750.0, ("2026-01-01", "2026-12-31"): 1000.0,
+          ("2025-12-31", "2026-09-30"): 750.0, ("2025-12-31", "2026-12-31"): 1000.0}
+kind, r = _verdict(P.derive_quarters, _p930b)
+check("P9.30 and two AGREEING derivations still produce the quarter",
+      kind == "value" and abs(r["quarters"][("2026-10-01", "2026-12-31")] - 250.0) < 1e-9,
+      f"{kind}: {r if kind != 'value' else r['quarters'].get(('2026-10-01', '2026-12-31'))}")
+
+# ---- P9.31: the C13 staleness gate is not opt-in ---------------------------------
+# `if latest_period and ...` against a parameter defaulting to None. fiscal_calendar ->
+# annual() has no parameter to pass one through at all, so next_fy_end — rule 207b's
+# straddle argument — was built off whatever the series happened to end on.
+print("\nP9.31  the C13 staleness gate runs when the caller passes no latest_period")
+p931 = _facts({"Revenues": {"USD": [(f"{y}-01-01", f"{y}-12-31", 1000.0)
+                                    for y in range(2010, 2017)]},
+               _NIT: {"USD": [(f"{y}-01-01", f"{y}-12-31", 90.0)
+                              for y in range(2010, 2027)]}})
+kind, r = _verdict(P.annual, p931, "revenue")
+check("P9.31 a revenue series stopping 2016-12-31 on a filer reporting through 2026-12-31 "
+      "raises tag.series_stale with NO latest_period supplied",
+      kind == "raise" and r.code == "tag.series_stale",
+      (r.code if kind == "raise" else
+       f"{kind}: returned {len(r['fy'])} fiscal years ending {max(k[1] for k in r['fy'])}"))
+kind, r = _verdict(P.quarterly, p931, "revenue")
+check("P9.31 and quarterly() gates on the same derived date",
+      kind == "raise" and r.code == "tag.series_stale",
+      (r.code if kind == "raise" else f"{kind}: {r}"))
+kind, r = _verdict(P.next_fy_end, p931, "2026-08-30")
+check("P9.31 and next_fy_end no longer projects 207b's straddle off a dead calendar",
+      kind == "raise" and r.code == "tag.series_stale",
+      (r.code if kind == "raise" else f"{kind}: projected {r} from a series ending 2016"))
+# The gate is derived, not assumed: a current series passes and says which date it used.
+kind, r = _verdict(P.stitched_or_raise, p54, "revenue")
+check("P9.31 a current series still passes, and the receipt says where the date came from",
+      # `.get`, not `[...]`: the ORIGINAL receipt has neither key — that ABSENCE is half of
+      # what this check is about — and a KeyError here would abort the file and take every
+      # block below it with it, which is the P8.1 pattern this suite exists not to repeat.
+      kind == "value" and r.get("latest_period") == "2025-12-31"
+      and "derived" in (r.get("staleness_basis") or ""),
+      f"{kind}: {r.get('staleness_basis', 'no staleness_basis in the receipt') if kind == 'value' else r}")
+
+# ---- P9.32: stitch may not pick a unit by dict order ------------------------------
+# `unit = prefer_unit if prefer_unit in units else next(iter(units))`, and every caller in
+# the package passes prefer_unit=None.
+print("\nP9.32  stitch refuses a unit it picked by dict order")
+_orly_eps_units = [t[_EPS]["units"] for t in _orly["facts"].values() if _EPS in t][0]
+check("P9.32 the shipped ORLY fixture really does carry two units on one tag",
+      sorted((u, len(v)) for u, v in _orly_eps_units.items()) == [("USD/shares", 121),
+                                                                 ("pure", 2)],
+      str({u: len(v) for u, v in _orly_eps_units.items()}))
+# The units object is ORLY's own, verbatim; it is attached to a tag stitch actually reads
+# because no concept in xbrl.CONCEPTS resolves EarningsPerShareDiluted. The defect is the
+# SHAPE — one tag, two units, no caller preference — not the tag name.
+p932 = {"facts": {"us-gaap": {P._SHARES_D[0]: {"units": _orly_eps_units}}}}
+kind, r = _verdict(P.stitch, p932, "shares")
+check("P9.32 one tag carrying two units RAISES tag.unit_ambiguous instead of taking the "
+      "first key the SEC serialised",
+      kind == "raise" and r.code == "tag.unit_ambiguous",
+      (r.code if kind == "raise" else
+       f"{kind}: unit={r['unit']} kept {len(r['series'])} of 123 facts, rejected={r['rejected']}"))
+kind, r = _verdict(P.stitch, p932, "shares", "USD/shares")
+check("P9.32 and a caller that NAMES the unit still gets its 121 facts",
+      kind == "value" and r["unit"] == "USD/shares" and len(r["series"]) == 121,
+      f"{kind}: {len(r['series']) if kind == 'value' else r} facts")
+# The cross-unit blend: two generations disjoint in time never share a period, so the
+# variant test cannot see the unit change and the merge came back under one label.
+p932b = _facts({_REV: {"USD": [(f"{y}-01-01", f"{y}-12-31", 1150.0) for y in range(2020, 2027)]},
+                _OLD: {"EUR": [(f"{y}-01-01", f"{y}-12-31", 1000.0) for y in range(2013, 2020)]}})
+kind, r = _verdict(P.stitch, p932b, "revenue")
+check("P9.32 two generations in DIFFERENT units are refused, not merged under one label",
+      kind == "raise" and r.code == "tag.unit_conflict",
+      (r.code if kind == "raise" else
+       f"{kind}: unit label {r['unit']!r} over values {sorted(set(r['series'].values()))}"))
+
+# ---- P9.33: a transport failure is not a verdict about the document ---------------
+# `except Exception as e: tried.append(...); continue`, and `tried` is DISCARDED on the
+# success path — so a 403 on the EX-99.1 returned the 8-K cover body as the press release
+# with nothing in the record saying the exhibit had never been read.
+print("\nP9.33  a transport failure on the top-ranked exhibit is not a verdict about the document")
+import tempfile as _tf
+_p933dir = _tf.mkdtemp(prefix="p933_")
+_RELEASE = ("<html>ACME Corp Reports Second Quarter Results. Net sales were $1,234.5 "
+            "million for the quarter ended June 30, 2026. Diluted earnings per share "
+            "were $1.23 for the second quarter of fiscal 2026. " * 40 + "</html>")
+_COVER = "<html>Item 2.02 Results of Operations. See Exhibit 99.1.</html>"
+_p8k = os.path.join(_p933dir, "x-8k.htm"); open(_p8k, "w").write(_RELEASE)
+_p991 = os.path.join(_p933dir, "ex99-1.htm"); open(_p991, "w").write(_COVER)
+_P933_DOCS = [dict(seq=1, desc="Press release", filename="ex99-1.htm", type="EX-99.1", size="1"),
+              dict(seq=2, desc="Form 8-K", filename="x-8k.htm", type="8-K", size="2")]
+
+
+def _p933_run(fail_991):
+    """results_exhibit against a filing whose EX-99.1 either 403s or reads as a cover page.
+    No network: every fetch is answered from a temporary directory."""
+    _fd, _get, _h2t = P.filing_documents, P.edgar._get, P.edgar._html_to_text
+    P.filing_documents = lambda cik, acc: [dict(d) for d in _P933_DOCS]
+    def _fake_get(url, name=None, **kw):
+        if url.endswith("ex99-1.htm"):
+            if fail_991:
+                raise OSError("HTTP Error 403: Forbidden")
+            return _p991
+        return _p8k
+    P.edgar._get, P.edgar._html_to_text = _fake_get, (lambda h: h)
+    try:
+        return _verdict(P.results_exhibit, "0000898173", "0000898173-26-000001")
+    finally:
+        P.filing_documents, P.edgar._get, P.edgar._html_to_text = _fd, _get, _h2t
+
+
+kind, r = _p933_run(fail_991=True)
+check("P9.33 a 403 on the EX-99.1 RAISES exhibit.fetch_failed instead of returning the "
+      "8-K cover body as the press release",
+      kind == "raise" and r.code == "exhibit.fetch_failed",
+      (r.code if kind == "raise" else
+       f"{kind}: returned {r.get('filename')} declared {r.get('type')} — keys "
+       f"{sorted(r)} (the 403 is nowhere in the record)"))
+kind, r = _p933_run(fail_991=False)
+check("P9.33 and on the success path `tried` rides out with the result, naming what was "
+      "rejected and why",
+      kind == "value" and r["filename"] == "x-8k.htm"
+      and [t[1] for t in r.get("tried", [])] == ["ex99-1.htm", "x-8k.htm"],
+      f"{kind}: keys {sorted(r) if kind == 'value' else r}")
+import shutil as _sh
+_sh.rmtree(_p933dir, ignore_errors=True)      # the suite leaves nothing behind it
+
+# ---- P9.37: the stitch receipt's conflicts field --------------------------------
+print("\nP9.37  the stitch receipt's conflicts field is counted, not hard-wired to 0")
+# Ten shared periods, one of which disagrees — 10%, inside the 20% the variant test admits,
+# so the generation is STITCHED and the earlier value silently wins on that period.
+_share = [(f"{y}-01-01", f"{y}-12-31", 1000.0) for y in range(2016, 2026)]
+_share_b = [(s, e, (v if e != "2020-12-31" else 1500.0)) for s, e, v in _share]
+p937 = _facts({_REV: {"USD": _share}, _OLD: {"USD": _share_b}})
+kind, r = _verdict(P.stitch, p937, "revenue")
+check("P9.37 a generation disagreeing on 1 of 10 shared periods is reported as 1 conflict",
+      kind == "value" and r["overlaps"] == 10 and r["agreed"] == 9 and r["conflicts"] == 1,
+      (f"overlaps {r['overlaps']} agreed {r['agreed']} conflicts {r['conflicts']} "
+       f"rejected {r['rejected']}" if kind == "value" else f"{kind}: {r}"))
+check("P9.37 and the conflicting period is NAMED, not just counted",
+      # `.get` again: the ORIGINAL receipt has no such key at all, and an abort here would
+      # take the P9.38 block below with it.
+      kind == "value" and any(k == ("2020-01-01", "2020-12-31")
+                              for _t, k, _a, _b in (r.get("conflict_periods") or [])),
+      str(r.get("conflict_periods", "no conflict_periods in the receipt"))
+      if kind == "value" else f"{kind}: {r}")
+kind, r = _verdict(P.stitch, _facts({_REV: {"USD": _share}, _OLD: {"USD": _share}}), "revenue")
+check("P9.37 and two generations that agree everywhere still report 0 conflicts",
+      kind == "value" and r["overlaps"] == 10 and r["conflicts"] == 0,
+      f"{kind}: {r['conflicts'] if kind == 'value' else r}")
+
+# ---- P9.38: split normalisation may not be silently disabled --------------------
+# `x.get("filed", "")` plus `if fl and first_filed and fl < first_filed`: an empty `filed`
+# on either side made the factor 1.0 for every period, `applied` came back empty, and the
+# record reported normalized: False — the same answer as a filer that never split.
+print("\nP9.38  split normalisation may not be silently disabled by a missing filed date")
+_fast = _filer_facts("0000815556")
+_shipped = P.per_share_normalized(_fast)
+check("P9.38 the shipped FAST fixture normalizes: three tagged 2:1 splits, periods rescaled",
+      _shipped["normalized"] is True and len(_shipped["applied"]) > 0
+      and _shipped["factors"] == [2.0],
+      f"normalized={_shipped['normalized']} applied={len(_shipped['applied'])} "
+      f"factors={_shipped['factors']}")
+
+
+def _strip_filed(facts, tags):
+    import copy
+    f = copy.deepcopy(facts)
+    for ts in f["facts"].values():
+        for t in tags:
+            for _u, pts in ts.get(t, {"units": {}})["units"].items():
+                for x in pts:
+                    x.pop("filed", None)
+    return f
+
+
+_fast_undated = _strip_filed(_fast, P.SPLIT_TAGS)
+kind, r = _verdict(P.per_share_normalized, _fast_undated)
+check("P9.38 an undated split fact RAISES per_share.fact_undated instead of turning the "
+      "whole normalisation into a no-op stamped normalized: False",
+      kind == "raise" and r.code == "per_share.fact_undated",
+      (r.code if kind == "raise" else
+       f"{kind}: normalized={r['normalized']} applied={len(r['applied'])} — "
+       f"{len(_shipped['applied'])} periods were rescaled with the dates present"))
+kind, r = _verdict(P.per_share_or_raise, _strip_filed(_fast, [_EPS]))
+check("P9.38 and an undated per-share fact names ITS OWN defect (per_share.fact_undated), "
+      "not the convention_break the silent no-op is misdiagnosed as",
+      kind == "raise" and r.code == "per_share.fact_undated",
+      (r.code if kind == "raise" else f"{kind}: {type(r).__name__}"))
+
+
 print("\n-- v63 / P7.9: no runtime module may reach for a reclaimed session's absolute path")
 import glob as _g, re as _re
 _bad = []
