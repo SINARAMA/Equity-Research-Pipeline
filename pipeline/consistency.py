@@ -192,7 +192,18 @@ KNOWN_TICKERS = (
     "MSFT MUSA NDSN NKE NVO ODFL ORCL ORLY PAYX PEG PG POOL PPG RKT ROL ROST SPOT TGT TJX "
     "TMUS TSCO TSN WDC WM WMT WSO").split()
 
-_PRICE = re.compile(r"\$\s*\d[\d,]*\.\d{2}\b|\b(?:USD|CAD|EUR|GBP)\s*\d[\d,]*\.\d{2}\b")
+# THE ONE PRICE PATTERN. C12 (the header) and C12b (the whole runtime-read surface) read this
+# object and nothing else.
+# v64 / P8.25: THERE WERE THREE REGEXES AND TWO READINGS OF ONE SENTENCE. The rule at the C12
+# site says "A PRICE is a currency amount WITH CENTS"; C12's dollar branch demanded `\d{2}`,
+# C12's currency branch allowed `\d{1,2}`, and this pattern demanded `\d{2}` on both. So
+# `$ 1,306.3` in the Phase-0 version header was INVISIBLE to the wall while the identical
+# `USD 1,306.3` failed the build, and C12b saw neither. FactSet renders one-decimal currency
+# amounts -- the shell the v60 comment below quotes -- which is why the currency branch was
+# widened in v60 and the `$` branch was left behind. The decimal class is stated ONCE now.
+# Verified against the shipped v63 corpus: the wider class adds zero hits in 555,505 runtime
+# chars, so it flags nothing that was already there.
+_PRICE = re.compile(r"(?:\$\s*|\b(?:USD|CAD|EUR|GBP)\s*)\d[\d,]*\.\d{1,2}\b")
 
 
 def contaminated_names(root):
@@ -474,8 +485,10 @@ def check(package=None, root=None, tree=TREE, verbose=True):
         # drafting this very release printed "security prices: none". A wall check with the
         # same off-by-one-character hole as the guard it mirrors is not a second opinion.
         # Currency-coded amounts count as well: `USD 63,410.2` is a quote wearing a hat.
-        prices = (re.findall(r"\$\s*\d[\d,]*\.\d{2}\b", hdr_txt)
-                  + re.findall(r"\b(?:USD|CAD|EUR|GBP)\s*\d[\d,]*\.\d{1,2}\b", hdr_txt))
+        # v64 / P8.25: this limb held its OWN two regexes, whose decimal classes disagreed with
+        # each other and with C12b's -- `$ 1,306.3` passed the header wall, `USD 1,306.3` on the
+        # same line failed the build. Both limbs now read the single `_PRICE` above.
+        prices = _PRICE.findall(hdr_txt)
         say(f"  {'PASS' if not prices else 'FAIL'}  {len(hdr_txt):,} header chars scanned; "
             f"security prices: {sorted(set(prices)) or 'none'}")
         if prices:

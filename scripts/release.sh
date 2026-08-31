@@ -21,6 +21,38 @@ TREE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$(cd "${2:-$(dirname "$TREE")}" 2>/dev/null && pwd)" || fail "outdir does not exist: ${2:-}"
 PKG="$OUT/stock-analysis-$VER.skill"
 
+# v64 / P8.2: THE SUITE RECEIPT WAS `grep -oE '[0-9]+/[0-9]+' | tail -1` OVER THE WHOLE STDOUT.
+# That is prose-matching, not parsing: the last `n/m`-shaped substring test_consensus emits is
+# inside P5.10's probe text, "the 52/53-week filer", so the release printed
+# `PASS  test_consensus  52/53` for a suite that ran 48 checks with 0 failures — a fiscal-calendar
+# phrase displayed as a pass count. test_envelope (23 checks) and test_identity emit no such
+# substring at all and printed an EMPTY count, which read as success. Gating is by exit code and
+# was always sound; the RECEIPT is the proof this project runs on, and it was fiction.
+# The suites emit exactly two summary forms today and this reads BOTH, from the SUMMARY LINE
+# ONLY (anchored, whole-line), and normalises them to one form `passed/total`:
+#     "  test_regression: 12/12"   and   "  48 passed, 0 failed"
+# It returns non-zero when no summary line parses, and the caller ABORTS — a blank receipt must
+# not read as a pass. A parsed total of 0 is treated the same way: a suite that ran nothing
+# proves nothing (C0's argument, one level up).
+# --- BEGIN suite_count (extracted verbatim by pipeline/test_regression.py) ---
+suite_count() {
+  local out="$1" line n m
+  line=$(printf '%s\n' "$out" | grep -oE '^[[:space:]]*[a-z_]+: [0-9]+/[0-9]+[[:space:]]*$' | tail -1)
+  if [ -n "$line" ]; then
+    n=$(printf '%s' "$line" | sed -E 's#.*: ([0-9]+)/([0-9]+).*#\1#')
+    m=$(printf '%s' "$line" | sed -E 's#.*: ([0-9]+)/([0-9]+).*#\2#')
+  else
+    line=$(printf '%s\n' "$out" | grep -oE '^[[:space:]]*[0-9]+ passed, [0-9]+ failed[[:space:]]*$' | tail -1)
+    [ -n "$line" ] || return 1
+    n=$(printf '%s' "$line" | sed -E 's#^[[:space:]]*([0-9]+) passed, ([0-9]+) failed.*#\1#')
+    m=$(printf '%s' "$line" | sed -E 's#^[[:space:]]*([0-9]+) passed, ([0-9]+) failed.*#\2#')
+    m=$((n + m))
+  fi
+  [ "$m" -gt 0 ] || return 1
+  printf '%s/%s' "$n" "$m"
+}
+# --- END suite_count ---
+
 echo "=============================================================="
 echo "  RELEASE $VER   tree=$TREE"
 echo "=============================================================="
@@ -36,7 +68,14 @@ for t in test_consensus test_identity test_envelope test_receptivity test_source
   if ! out=$(cd "$TREE/pipeline" && python3 "$t.py" 2>&1); then
     echo "$out" | tail -20; fail "$t did not pass"
   fi
-  echo "   PASS  $t   $(echo "$out" | grep -oE '[0-9]+/[0-9]+' | tail -1)"
+  # v64 / P8.2: the count came from `grep -oE '[0-9]+/[0-9]+' | tail -1` over the whole stdout,
+  # which printed prose ("52/53" out of "the 52/53-week filer") for one suite and nothing at all
+  # for two others. It is parsed from the summary line now, and an unparsable receipt ABORTS.
+  if ! cnt=$(suite_count "$out"); then
+    echo "$out" | tail -5
+    fail "$t exited 0 but emitted no parsable summary count — a blank receipt is not a pass"
+  fi
+  echo "   PASS  $t   $cnt"
 done
 
 # ---------------------------------------------------------------- 2. header
