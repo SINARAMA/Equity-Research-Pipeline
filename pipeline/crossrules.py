@@ -90,6 +90,31 @@ KEYFIELD = {"revisions": "estimate_revisions", "short_interest": "short_interest
             "multiple_percentile": "multiple_percentile"}
 
 
+def _routes(S):
+    """The routes rule 220's own pin function ACCEPTS, read out of it.
+
+    v69 / P11.49: limb 1 walked a hand-written `("a", "c")` while `pin_for_route` accepts three
+    routes and `receptivity.plan()` emits rows on all three, so route (b) was never compared
+    against a pin at all. A second hand copy of the route list would drift the same way the
+    first one did, so the list is DERIVED — the same technique limb 5 uses to read the engine's
+    terminal, and with the same precaution: comments are stripped first, because a checker that
+    cannot tell an instruction from a description of one is C13's own v60 mistake.
+    """
+    import inspect
+    src = "\n".join(l.split("#")[0] for l in inspect.getsource(S.pin_for_route).splitlines())
+    m = re.search(r"route\s+not\s+in\s*\(([^)]*)\)", src)
+    routes = tuple(re.findall(r"['\"]([a-z])['\"]", m.group(1))) if m else ()
+    if not routes:
+        raise CrossRuleError(
+            "C13-ROUTES-UNREADABLE",
+            "`sources.pin_for_route` no longer states which routes it accepts in a form C13 can "
+            "read, so C13 cannot know how many routes it is supposed to run rule 220's pins "
+            "against. It will NOT fall back to a hand list — that is the defect P11.49 records, "
+            "where the hand list said two and the pin function accepted three. Restore the "
+            "`if route not in (...)` guard, or teach this reader the new form.")
+    return routes
+
+
 def check(verbose=True, with_decisions=False):
     """Run the spec against itself.
 
@@ -137,7 +162,7 @@ def check(verbose=True, with_decisions=False):
     # RUN AGAINST A PIN — a third of the mandated plans stood outside the one limb that compares
     # the two mandated calls, and the route table could have disagreed with the registry on (b)
     # with C13 silent. The routes are the ones the pin function itself accepts.
-    for route in S.ROUTES:
+    for route in _routes(S):
         # A CHECKER WHOSE JOB IS TO DIAGNOSE A BROKEN SPEC MUST NOT DIE ON ONE. Replayed
         # against v57 this line raised TypeError, because v57's `plan()` had no `route`
         # parameter at all -- which IS the contradiction, not an excuse to crash.
@@ -221,34 +246,62 @@ def check(verbose=True, with_decisions=False):
             f"has drifted from the mandated call it maps; delete it or restore the row.")
     say(f"     {len(keyfield)} mapped key(s) · {len(emitted)} emitted by receptivity.plan() · "
         f"{compared} row(s) compared against rule 220")
+    counts["plan rows compared against a pin"] = compared
 
     # ---- 2. anything the rulebook uses PRE-LOCK must PLAN pre-lock without raising
     say("  2. fields the rulebook builds before the lock must not be phase-blocked")
-    PRE_LOCK_BY_RULE = {
-        "beta_own": "valuation.md §5 — the discount rate is built at Phase 1",
-        "beta_industry": "valuation.md §5", "beta_industry_ff": "valuation.md §5",
-        "erp": "valuation.md §5", "risk_free": "valuation.md §5",
-        "fundamentals_quarterly": "the DCF is built pre-lock",
-        "fundamentals_annual": "the DCF is built pre-lock",
-        "shares_outstanding": "rule 3b — the envelope test runs at Phase 0",
-        "guidance_history": "rule 197 — the year-1 anchor is pre-lock",
-        "consensus_estimates": "rule 197c", "estimate_revisions": "rule 200",
-        # v60 additions -- see DEPENDS below for why these are not optional.
-        "price_history_10y": "rule 202a — the own beta is a regression on this series, and "
-                             "rule 202c's >3x market-cap check is computed from it at Phase 0b",
-        "benchmark_history_10y": "rule 202a — the regression's other side",
-        "short_interest": "rule 200 — the `c` axis is read pre-lock on both routes",
-    }
-    for f, why in PRE_LOCK_BY_RULE.items():
+    # v69 / P11.48 · THE SET CHECKED IS DERIVED, NOT ENUMERATED. It used to be the hand table's
+    # keys alone, so a field the registry pins pre_lock and the table never named was outside
+    # this limb entirely. The union is walked now: every field rule 220 pins pre_lock, plus
+    # every field the rulebook cites as pre-lock whatever the registry currently says — the
+    # second half is what makes a field FLIPPED to post_lock visible, because its citation stays
+    # put when its phase tag moves.
+    pinned_pre = {f for f, v in S.REGISTRY.items() if v[2] == "pre_lock"}
+    n_pre = 0
+    for f in sorted(pinned_pre | set(PRE_LOCK_BY_RULE)):
         if f not in S.REGISTRY:
+            # A citation for a field rule 220 does not pin at all. The reverse assertion P9.43
+            # wrote down for the key->field map, applied to this table: a dead row is the tell
+            # that it has drifted from the registry it is checked against, and `continue` used
+            # to swallow it without a word.
+            problems.append(
+                f"C13's pre-lock-by-rule table cites {f!r} ({PRE_LOCK_BY_RULE[f]}), and rule "
+                f"220's registry does not pin that field at all. Delete the row or restore the "
+                f"pin — a citation for a field that does not exist checks nothing.")
             continue
+        # `why` is branched explicitly, never a defaulting lookup: a pre_lock field with no
+        # citation is a DIFFERENT state from one the rulebook demands pre-lock, and the two
+        # produce different messages below.
+        cited = f in PRE_LOCK_BY_RULE
+        why = (PRE_LOCK_BY_RULE[f] if cited else
+               "rule 220's registry pins it pre_lock and no PRE_LOCK_BY_RULE row states which "
+               "rule requires it")
+        n_pre += 1
         try:
             S.plan([f], phase="pre_lock")
         except S.Raise as e:
             problems.append(
                 f"{f!r} is phase-tagged {S.REGISTRY[f][2]!r} so plan(pre_lock) raises "
                 f"{e.code}, but {why}. THE REGISTRY FORBIDS WHAT THE RULEBOOK REQUIRES.")
-    say(f"     {len(PRE_LOCK_BY_RULE)} pre-lock-by-rule fields checked")
+    # THE COVERAGE ASSERTION, which is the whole of P11.48. The table held 14 keys against 23
+    # pre_lock fields; flipping five of the nine unnamed ones to post_lock gave C13 [], the full
+    # gate [], and 11/11 suites PASS, while `sources.plan()` raised phase_violation on every one
+    # of them at run time. Six of the nine — segment_history, report_calendar, insider_form4,
+    # filings_8k, transcript, envelope_close — were caught by NOTHING anywhere. A hand list
+    # cannot see its own gap; this is the discipline P8.55 and P8.83 applied to two other hand
+    # lists in this codebase. A field ADDED to the registry pre_lock needs its row here in the
+    # same pass, exactly as a changed rule needs its C1 entry, and the message says so.
+    for f in sorted(pinned_pre - set(PRE_LOCK_BY_RULE)):
+        problems.append(
+            f"rule 220 pins {f!r} pre_lock and C13's PRE_LOCK_BY_RULE names no rule that "
+            f"requires it there. The phase tag is then its own only witness: flip it to "
+            f"post_lock and this limb — the one whose message is THE REGISTRY FORBIDS WHAT THE "
+            f"RULEBOOK REQUIRES — has nothing left to compare, which is how nine of the "
+            f"twenty-three pre-lock fields sat outside the price-blind wall's own check. Add a "
+            f"row naming the rule that builds {f!r} before the lock.")
+    say(f"     {n_pre} pre-lock field(s) checked · {len(pinned_pre)} pinned pre_lock by rule "
+        f"220 · {len(PRE_LOCK_BY_RULE)} cited by rule in PRE_LOCK_BY_RULE")
+    counts["pre-lock fields checked"] = n_pre
 
     # ---- 2b. A FIELD IS ONLY AS REACHABLE AS ITS INPUTS. v59 moved `beta_own` to pre-lock
     # and left `price_history_10y` and `benchmark_history_10y` -- the two series it is DEFINED
@@ -257,18 +310,44 @@ def check(verbose=True, with_decisions=False):
     # the one that cost leg B an hour on WM. A list of pre-lock fields cannot catch that. A
     # dependency check can, and it catches the next one too.
     say("  2b. a pre-lock field's INPUTS must also be reachable pre-lock")
+    # v69 / P11.54: this receipt read `{len(DEPENDS)} declared dependencies checked` — the size
+    # of the TABLE, not the number of comparisons made — one limb over from where P9.43 fixed
+    # exactly that and wrote the standard down at the head of limb 1. The two numbers coincide
+    # by accident under the current registry: DEPENDS has three rows and makes three (field,
+    # input) comparisons, but one row, `multiple_percentile` -> `current_close`, is post_lock
+    # and is skipped before any comparison, so the receipt already overstates by 33% the moment
+    # anything moves. Move `beta_own` off pre_lock and it printed three having compared one.
+    # Comparisons are counted now, and the rows that made none are named rather than absorbed.
+    dep_pairs, inert, unpinned = 0, [], []
     for f, needs in DEPENDS.items():
         if f not in S.REGISTRY:
+            unpinned.append(f)
+            problems.append(
+                f"C13 declares what {f!r} is computed from, and rule 220's registry does not "
+                f"pin {f!r} at all. A dependency row for a field that does not exist compares "
+                f"nothing and is the tell that this table has drifted (P9.43's reverse "
+                f"assertion, applied here).")
             continue
         if S.REGISTRY[f][2] != "pre_lock":
+            inert.append(f)
             continue
         for n in needs:
-            if n in S.REGISTRY and S.REGISTRY[n][2] == "post_lock":
+            if n not in S.REGISTRY:
+                problems.append(
+                    f"C13 says {f!r} is computed from {n!r}, which rule 220's registry does not "
+                    f"pin. The input cannot be phase-checked, so this dependency is DECLARED "
+                    f"and never compared.")
+                continue
+            dep_pairs += 1
+            if S.REGISTRY[n][2] == "post_lock":
                 problems.append(
                     f"{f!r} is pre_lock but is computed from {n!r}, which is post_lock. "
                     f"A FIELD IS ONLY AS REACHABLE AS ITS INPUTS — plan(pre_lock) succeeds on "
                     f"the field and raises on the thing it is made of.")
-    say(f"     {len(DEPENDS)} declared dependencies checked")
+    say(f"     {dep_pairs} (field, input) pair(s) COMPARED · {len(DEPENDS)} row(s) declared · "
+        f"{len(inert)} inert under this registry ({sorted(inert) or 'none'})"
+        + (f" · {len(unpinned)} unpinned" if unpinned else ""))
+    counts["dependency pairs compared"] = dep_pairs
 
     # ---- 3. a page serving BOTH phases forces a double read unless the protocol is declared
     say("  3. dual-phase pages (each one costs a leg a second read)")
@@ -287,6 +366,7 @@ def check(verbose=True, with_decisions=False):
                 f"({sorted(f for f, _ in fields)}) and has no declared single-read protocol. "
                 f"Every leg reads it twice — measured at ~4 calls and ~3 minutes per run.")
     say(f"     {len(pages)} certified pages checked")
+    counts["certified pages checked"] = len(pages)
 
     # ---- 4. every price-bearing page must be flagged for masking
     say("  4. every certified page is flagged for masking")
@@ -302,6 +382,7 @@ def check(verbose=True, with_decisions=False):
                 problems.append(f"certified page {slug!r} is not flagged for masking, but every "
                                 f"workstation page carries the quote banner (v49)")
     say(f"     {len(S.CERTIFIED_SLUGS)} certified slugs checked")
+    counts["certified slugs checked"] = len(S.CERTIFIED_SLUGS)
 
     # ---- 5. a PINNED CONSTRUCTION must be coherent with the ENGINE that consumes it
     say("  5. pinned constructions vs the engine's actual arithmetic")
@@ -334,6 +415,85 @@ def check(verbose=True, with_decisions=False):
         problems.append(f"could not inspect the engine terminal: {type(e).__name__}: {e}")
     say("     terminal basis vs 218z row 18 checked")
 
+    # ---- 6. THE PROSE CORPUS's OWN NUMBERS: one governed quantity, one value (v69 / P11.49)
+    say("  6. one governed quantity, one value — across all twelve Phase-0 documents")
+    stated = quantity_statements(root)
+    n_q = sum(1 for v in stated.values() if v)
+    n_st = sum(len(v) for v in stated.values())
+    counts["governed quantities compared"] = n_q
+    counts["corpus quantity statements compared"] = n_st
+    status = register_status()
+    for qid, hits in sorted(stated.items()):
+        vals = sorted({h[0] for h in hits})
+        if len(vals) < 2:
+            continue
+        where = "; ".join(f"{v} at {h[1]}" for v in vals
+                          for h in hits if h[0] == v and
+                          h is next(x for x in hits if x[0] == v))
+        # THE EXCUSE IS KEYED TO THE REGISTER, not to a free-text allowlist. This corpus carries
+        # known contradictions that are RESERVED TO THE OWNER — a band endpoint, a diagnostic
+        # banded two ways — and a limb that blocked the build on them would be bypassed within a
+        # release. So a collision reports ONLY when a row in the SHIPPED `defects.py` is OPEN
+        # against it, by id, which is the same excuse shape C11 and C14 already carry; a
+        # collision with no row FAILS, and a row that has been closed while the collision
+        # survives FAILS, which is what stops an excuse outliving its defect.
+        if qid in KNOWN_DISAGREEMENTS:
+            row = KNOWN_DISAGREEMENTS[qid]
+            if row not in status:
+                problems.append(
+                    f"{qid}: the corpus states it at {vals} and C13 excuses that on register "
+                    f"row {row}, WHICH THE SHIPPED REGISTER DOES NOT CARRY. An excuse naming a "
+                    f"row nobody can read is a free-text allowlist wearing an id.")
+            elif status[row] != "OPEN":
+                problems.append(
+                    f"{qid}: the corpus still states it at {vals} ({where}), and register row "
+                    f"{row} — the row that excused it — now reads {status[row]}. The defect was "
+                    f"closed and the disagreement was not; fix the corpus or reopen the row.")
+            else:
+                decisions.append(
+                    f"{qid}: stated at {vals} ({where}) — OPEN register row {row}, reserved to "
+                    f"the owner. Reported on every release, never silently carried.")
+            continue
+        problems.append(
+            f"ONE GOVERNED QUANTITY, TWO VALUES: {qid} is stated at {vals} in the Phase-0 "
+            f"corpus ({where}). Two legs reading two documents read two different numbers and "
+            f"neither is wrong on the face of it. Correct the stale site, or — if the "
+            f"disagreement is real and reserved — register it and name the row in "
+            f"`crossrules.KNOWN_DISAGREEMENTS`.")
+    # THE REVERSE ASSERTION (P9.43's standard, applied to the excuse table): an excuse for a
+    # quantity that no longer disagrees, or for one nothing governs, is a dead entry, and a dead
+    # entry is how a table drifts away from what it excuses for four releases.
+    for qid, row in sorted(KNOWN_DISAGREEMENTS.items()):
+        if qid not in stated:
+            problems.append(
+                f"`KNOWN_DISAGREEMENTS` excuses {qid!r} on row {row}, and GOVERNED_QUANTITIES "
+                f"carries no such quantity. Delete the excuse or restore the quantity.")
+        elif len({h[0] for h in stated[qid]}) < 2:
+            decisions.append(
+                f"`KNOWN_DISAGREEMENTS` still excuses {qid!r} on row {row}, and the corpus now "
+                f"states it at one value. The excuse is spent: close the row and delete it.")
+    say(f"     {n_q} governed quantit(ies) with a live statement · {n_st} statement(s) compared "
+        f"across {len(_corpus(root))} document(s)")
+
+    # ---- C13'S OWN VACUITY GUARD (v69 / P11.54). C0 fails a check that examined nothing, and
+    # C13 runs OUTSIDE consistency.py — the note at limb 1 has said so since v66 and nothing
+    # acted on it. A limb whose denominator collapsed used to print its receipt and pass. This
+    # is P9.41's argument for C11, on the same grounds, in the one other check that runs outside
+    # the vacuity guard. A thin limb is a PROBLEM, not a receipt line, because release.sh keys
+    # on the return value of `check()` and reads nothing else.
+    for k, floor in FLOORS.items():
+        n = counts[k]        # indexed, never .get: a limb that declared no count is the defect
+        if n < floor:
+            problems.append(
+                f"C13 EXAMINED TOO LITTLE TO MEAN ANYTHING: {n} {k} against a floor of {floor}. "
+                f"A quantity outside the denominator cannot be seen to disagree, so this limb "
+                f"has not passed — it did not run.")
+    if verbose:
+        print("\n  C13 denominators")
+        for k, floor in FLOORS.items():
+            print(f"     {'PASS' if counts[k] >= floor else 'FAIL'}  {k:38s} {counts[k]:4d}  "
+                  f"(floor {floor})")
+
     if verbose:
         print()
         print(f"  C13: {'PASS' if not problems else 'FAIL — ' + str(len(problems))}"
@@ -350,6 +510,56 @@ def open_decisions():
     a pinned construction. Reported on every release; never silently carried."""
     return check(verbose=False, with_decisions=True)[1]
 
+
+# WHICH RULE REQUIRES EACH FIELD BEFORE THE LOCK — the rulebook's claim, not the registry's.
+# It was a local inside `check()` until v69 / P11.48, which is part of why nothing ever
+# measured it against the registry it is checked against: a table that cannot be read from
+# outside the function cannot be asserted about, which is the sentence beside KEYFIELD above.
+# Fourteen of these rows are older than the derivation; the eleven marked v69 were added
+# because the coverage assertion at limb 2 found them missing, and their citations are the ones
+# the registry rationale and the rulebook already carry for those fields.
+PRE_LOCK_BY_RULE = {
+    "beta_own": "valuation.md §5 — the discount rate is built at Phase 1",
+    "beta_industry": "valuation.md §5", "beta_industry_ff": "valuation.md §5",
+    "erp": "valuation.md §5", "risk_free": "valuation.md §5",
+    "fundamentals_quarterly": "the DCF is built pre-lock",
+    "fundamentals_annual": "the DCF is built pre-lock",
+    "shares_outstanding": "rule 3b — the envelope test runs at Phase 0",
+    "guidance_history": "rule 197 — the year-1 anchor is pre-lock",
+    "consensus_estimates": "rule 197c", "estimate_revisions": "rule 200",
+    # v60 additions -- see DEPENDS below for why these are not optional.
+    "price_history_10y": "rule 202a — the own beta is a regression on this series, and "
+                         "rule 202c's >3x market-cap check is computed from it at Phase 0b",
+    "benchmark_history_10y": "rule 202a — the regression's other side",
+    "short_interest": "rule 200 — the `c` axis is read pre-lock on both routes",
+    # v69 / P11.48 — the nine the coverage assertion found unnamed, plus the two fields the
+    # discount-rate stack gained this release.
+    "filings_8k": "rule 197 — the year-1 guidance anchor is located from the results 8-K, "
+                  "which is the same rule that earns `guidance_history` its row above",
+    "transcript": "rule 197 — the guide-vs-actual record is built from the call, and the "
+                  "anchor it feeds is set before the lock",
+    "splits": "rule 216 — `split_guard` runs before `episodes()` on every route-(c) run and "
+              "the severance it computes is cross-checked against this endpoint",
+    "fiscal_calendar": "rule 207b — the day-count straddle needs the filer's own period ends "
+                       "before any bridge is built",
+    "report_calendar": "rule 197c / the score expiry — the next earnings date is a pinned "
+                       "field on every route and is read at Phase 0",
+    "earnings_surprise": "rule 200 — the beat/miss record WITH ITS PRICE REACTION is an "
+                         "expectations read, and expectations are read before the lock",
+    "insider_form4": "rule 201 — the Form 4 record is a Phase-0 entity fact; edgar.form4s "
+                     "carries no price and nothing in it waits on the lock line",
+    "segment_history": "rule 206 / the country-risk weights — the geographic revenue split is "
+                       "what `country_risk_premium` is revenue-weighted BY, and that field is "
+                       "itself pre-lock",
+    "envelope_close": "rule 3b — the held-aside trailing bar from "
+                      "`sources.truncate_series(dates, values, at=as_of)` is released ONLY "
+                      "into `envelope.envelope_test(shares_outstanding, close, as_of)`, which "
+                      "runs at Phase 0",
+    "country_risk_premium": "valuation.md §5 — the Ke table is revenue-weighted at Phase 1, "
+                            "with the discount-rate stack",
+    "capital_structure": "valuation.md §5 — the D/E the relevering step uses is read with the "
+                         "rest of the discount-rate stack",
+}
 
 # WHAT EACH FIELD IS COMPUTED FROM, as the RULEBOOK defines it — not as the registry pins it.
 # This is the spec's own claim about composition, which is why it lives here and not in

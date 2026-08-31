@@ -538,7 +538,13 @@ _P836_SCEN = VM.Scenario(rev0=1000.0, growth=[0.05]*5, opm=[0.12]*5, capex=[0.05
                          da=[0.04]*5, capex_pct=True, da_pct=True, term_opm=0.12)
 _merge = lambda base, kw: dict(base, **kw)
 _P836_CALLS = {
-    "Inputs":          lambda **kw: VM.Inputs(**_merge(dict(r=0.10, g=0.02, shares=1000.0), kw)),
+    # v70 / P11.2 (Fixer B): `tax` is stated here. This entry used to build Inputs with no tax
+    # at all, and once P11.2 made tax REQUIRED the call raised for the MISSING KEYWORD rather
+    # than for the percent the check injects — `raised(..., ValueError)` cannot tell the two
+    # apart, so the row would have gone on printing PASS while testing a different guard. That
+    # is the P9.10 / P9.64 / P9.75 shape: a check that passes for the wrong reason.
+    "Inputs":          lambda **kw: VM.Inputs(**_merge(dict(r=0.10, g=0.02, shares=1000.0,
+                                                            tax=0.25), kw)),
     "dcf":             lambda **kw: VM.dcf(_P836_INP, _P836_SCEN, **kw),
     "residual_income": lambda **kw: VM.residual_income(_P836_INP, [0.15]*5, [5.0]*5, 0.60, **kw),
     "epv":             lambda **kw: VM.epv(_P836_INP, {"normalized EBIT": 4000.0}, **kw),
@@ -582,6 +588,13 @@ def _p8_36():
     return (raised(lambda: VM.epv_floor(8000.0, 0.25, 7.5, 0.0, 1000.0), ValueError)
             and raised(lambda: VM.residual_income(_P836_INP, [0.15]*5, [5.0]*5, 0.60, r=7.5),
                        ValueError)
+            # This one deliberately omits `tax`, and the ORDER INSIDE Inputs.__post_init__ is
+            # load-bearing for it: P8.6's percent-unit guards run BEFORE P11.2's required-tax
+            # sentinel, so r = 7.5 raises on the UNIT, which is the register's measured 100x
+            # reading (ps 0.0133 against 1.6964) and the only thing this line asserts. Move the
+            # tax sentinel ahead of the unit guards and this check silently starts testing the
+            # missing keyword instead — the same wrong-reason pass the "Inputs" entry above was
+            # rescued from. Do not reorder them.
             and raised(lambda: VM.ddm(VM.Inputs(r=7.5, g=0.02, shares=100.0), [100.]*5, 0.02),
                        ValueError))
 ok(holds(_p8_36),
