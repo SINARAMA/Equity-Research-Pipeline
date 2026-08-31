@@ -19,7 +19,7 @@ Recorded here so the reasoning survives:
   CAT   PASS   The gate's zero-event control (2009 earnings collapse, no split).
   LIN   PASS   The gate's zero-event control (2018 Praxair merger, no split).
 """
-import sys, os
+import sys, os, json
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 # v63 / P7.9: was "/home/claude/v37/scripts", a path from a reclaimed cloud session.
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
@@ -37,33 +37,66 @@ def check(name, cond, detail=""):
     print(f"  {'PASS' if cond else 'FAIL'}  {name}" + (f"   {detail}" if detail else ""))
     ok, fail = ok + bool(cond), fail + (not cond)
 
-print("\nper_share_or_raise, gated on the accounting identity")
-for tk, cik, want, n_in, n_out in CASES:
-    f = xbrl.companyfacts(cik)
-    try:
-        P.per_share_or_raise(f); got = "PASS"
-    except SourcingRaise:
-        got = "RAISE"
-    r = P.per_share_identity(f)
-    blocking = len(r["breaks"]) + len(r["scale"])
-    check(f"{tk} verdict {want}", got == want, f"got {got}")
-    check(f"{tk} in-window failures == {n_in}", blocking == n_in, f"got {blocking}")
-    check(f"{tk} out-of-window recorded == {n_out}", len(r["out_of_window"]) == n_out,
-          f"got {len(r['out_of_window'])}")
+# v64 / P8.1: THE LIVE-FILER BLOCK USED TO RUN HERE, FIRST, AND FETCH data.sec.gov INLINE.
+# `xbrl.companyfacts` has no cache and no fixture has ever existed in git, so on any machine
+# without SEC access the very first statement of this suite raised a bare urllib error and the
+# whole file died at line 42 -- taking with it the SIXTEEN CHECKS BELOW, which need no network
+# at all and are the attestation for P5.1, P5.3, P5.4, P5.5, P5.14, P4.3 and P7.9.
+# One denied CONNECT therefore silently withdrew the evidence for seven registered defects, and
+# `release.sh` printed a urllib traceback naming no cause an operator could act on.
+#
+# The live block is now a FUNCTION, called LAST, reading fixtures where they exist. Nothing is
+# skipped: with no fixtures and no network it still registers a FAILED check and the suite still
+# exits non-zero, so the build stays blocked -- that is correct, the evidence really is missing.
+# What changed is that the offline checks now run and report, and the failure says what to do.
+FIXTURES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "harvest", "companyfacts")
 
-print("\ninstrument soundness")
-aos = P.per_share_identity(xbrl.companyfacts("0000091142"), window_years=None)
-yrs = {b["period"][:4] for b in aos["breaks"]}
-check("AOS flags 2015 (the real 2:1)", "2015" in yrs, str(sorted(yrs)))
-check("AOS does NOT flag 2009 (the ratio instrument's false positive)", "2009" not in yrs)
-check("AOS breaks corroborated by a tagged factor",
-      all(b["kind"] == "CONVENTION (tagged)" for b in aos["breaks"]))
-pool = P.per_share_identity(xbrl.companyfacts("0000945841"), window_years=None)
-check("POOL's units defect classified SCALE, not CONVENTION",
-      all(b["kind"] == "SCALE" for b in pool["breaks"] + pool["scale"]) or
-      all(b["kind"] == "SCALE" for b in pool["scale"]))
-check("POOL has no tagged split (so a split-gated check would miss it)",
-      pool["tagged_factors"] == [])
+
+def _live_facts(cik):
+    """companyfacts for `cik`, from a recorded fixture if one exists, else from SEC.
+
+    Fixture-first, and DELIBERATELY ONLY IN THE TEST -- not in `xbrl.companyfacts` itself.
+    A runtime module that silently preferred a stale local payload over the filing it was asked
+    for is the P4.22 defect exactly (a fetch layer that cached whatever came back and served it
+    for the rest of the run), so the preference lives here, where it is opt-in and the payloads
+    are evidence rather than data.
+    """
+    p = os.path.join(FIXTURES, f"CIK{int(cik):010d}.json")
+    if os.path.exists(p):
+        with open(p, encoding="utf-8") as fh:
+            return json.load(fh)
+    return xbrl.companyfacts(cik)
+
+
+def live_filer_checks():
+    print("\nper_share_or_raise, gated on the accounting identity")
+    for tk, cik, want, n_in, n_out in CASES:
+        f = _live_facts(cik)
+        try:
+            P.per_share_or_raise(f); got = "PASS"
+        except SourcingRaise:
+            got = "RAISE"
+        r = P.per_share_identity(f)
+        blocking = len(r["breaks"]) + len(r["scale"])
+        check(f"{tk} verdict {want}", got == want, f"got {got}")
+        check(f"{tk} in-window failures == {n_in}", blocking == n_in, f"got {blocking}")
+        check(f"{tk} out-of-window recorded == {n_out}", len(r["out_of_window"]) == n_out,
+              f"got {len(r['out_of_window'])}")
+
+    print("\ninstrument soundness")
+    aos = P.per_share_identity(_live_facts("0000091142"), window_years=None)
+    yrs = {b["period"][:4] for b in aos["breaks"]}
+    check("AOS flags 2015 (the real 2:1)", "2015" in yrs, str(sorted(yrs)))
+    check("AOS does NOT flag 2009 (the ratio instrument's false positive)", "2009" not in yrs)
+    check("AOS breaks corroborated by a tagged factor",
+          all(b["kind"] == "CONVENTION (tagged)" for b in aos["breaks"]))
+    pool = P.per_share_identity(_live_facts("0000945841"), window_years=None)
+    check("POOL's units defect classified SCALE, not CONVENTION",
+          all(b["kind"] == "SCALE" for b in pool["breaks"] + pool["scale"]) or
+          all(b["kind"] == "SCALE" for b in pool["scale"]))
+    check("POOL has no tagged split (so a split-gated check would miss it)",
+          pool["tagged_factors"] == [])
 
 
 # =============================================================================
@@ -232,6 +265,26 @@ check("P7.9  no live code reaches for /home/claude — primitives.py fell back t
       "'/home/claude/v37/scripts', a path inside a cloud session reclaimed months ago, so on "
       "any other machine the import failed naming a directory nobody has seen",
       not _bad, str(_bad))
+
+# v64 / P8.1: run the live-filer block LAST, and classify its failure instead of dying on it.
+# The seven expected verdicts (FAST's 0.4955 ratio against a tagged 2.0, POOL's 2009 share counts
+# in thousands) are FACTS ABOUT REAL FILINGS. They cannot be synthesised: a fabricated fixture
+# reproducing the answer would make the test tautological, which is the "fix without a test"
+# failure this register exists to stop, wearing a test's clothes. So the payloads must be RECORDED
+# once from a networked machine -- and until they are, this block FAILS and says so.
+try:
+    live_filer_checks()
+except Exception as e:                                    # noqa: BLE001 -- classified below, never swallowed
+    check("live-filer identity block ran", False,
+          f"{type(e).__name__}: {e}\n"
+          f"        No companyfacts fixture and no SEC access. This block needs one of the two.\n"
+          f"        Record the payloads ONCE from a machine that can reach data.sec.gov:\n"
+          f"          mkdir -p {FIXTURES}\n"
+          f"          python3 -c \"import sys,json,os; sys.path.insert(0,'scripts'); import xbrl; \"\n"
+          f"            \"[json.dump(xbrl.companyfacts(c), open(os.path.join('harvest/companyfacts',\"\n"
+          f"            \"'CIK%010d.json'%int(c)),'w')) for c in "
+          f"{[c for _, c, *_ in CASES]}]\"\n"
+          f"        They may not be synthesised -- see pipeline/defects.py row P8.1.")
 
 print(f"\n{'='*58}\n  {ok} passed, {fail} failed\n{'='*58}")
 sys.exit(1 if fail else 0)

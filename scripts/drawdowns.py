@@ -13,7 +13,7 @@ the stock and its matched benchmark (SPY or QQQ), both exported from the worksta
 
 Qualification (company leg): depth >= max(20%, 0.75 x trailing-3-yr annualized sigma at the peak).
 Market leg: benchmark drawdown inside the window >= 5% (SPY) or 8% (QQQ). Recovery = days from trough to the
-first close at or above the rolling trailing-2-year high (i.e. the episode's end), None if not yet recovered.
+first close at or above THE EPISODE'S OWN PEAK (i.e. the episode's end), None if not yet recovered.
 Depth never feeds a score — the table is recovery evidence and stress context.
 """
 import bisect, math, statistics, datetime as dt
@@ -57,15 +57,43 @@ def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=0.05):
         if dd < 0 and cur is None:
             cur = dict(peak_date=dates[px.index(hi, j, i + 1)], peak=hi, trough_date=d, trough=p, depth=dd, end=None)
         elif cur is not None:
-            if dd < cur['depth']: cur.update(trough_date=d, trough=p, depth=dd)
-            if dd >= 0: cur['end'] = d; eps.append(cur); cur = None
+            # v64 / P8.10. depth was minimised against the ROLLING trailing-2-year `hi` while
+            # `peak` stayed frozen at the high the episode opened on, so on any episode running
+            # more than 730 days from peak to trough the row printed its two prices on one
+            # denominator and its depth on another — and always LESS negative, because `hi` can
+            # only FALL as the window rolls (a rise closed the episode). On the INTC-shaped
+            # 3.3-year grind (68.47 2021-03-31 -> 18.99 2024-07-28) this read -61.02% where
+            # trough/peak-1 is -72.27%, and the rule-210 analogue landed at 26.69 where 18.99
+            # is correct (+40.5%). Depth is now measured against cur['peak'] — the price the
+            # row already prints — so the row is arithmetic on its own two numbers.
+            dd_ep = p / cur['peak'] - 1
+            if dd_ep < cur['depth']: cur.update(trough_date=d, trough=p, depth=dd_ep)
+            # v64 / P8.11. the episode closed on the price regaining the ROLLING high, which
+            # happens the moment the PEAK AGES OUT of the 730-day window rather than when the
+            # price regains it: a stock still 26-51% below its peak was reported RECOVERED with
+            # a recovery_days figure, and an OPEN episode entered the pool as COMPLETED. On a
+            # flat-forever-after-the-crash control recovery_days was 730 exactly, always — the
+            # window length, not a recovery. It now closes only on p >= cur['peak']; otherwise
+            # end stays None and recovery_days with it, which is what this module's docstring
+            # promised, what rule 210 needs to mean COMPLETED, and what makes rule 40c's
+            # "an OPEN episode QUALIFIES here" reachable at all.
+            if p >= cur['peak']: cur['end'] = d; eps.append(cur); cur = None
     if cur: eps.append(cur)
     out = []
     for e in eps:
-        s = _sigma3(dates, px, e['peak_date']); bar = max(0.20, 0.75 * s) if s == s else 0.20
+        s = _sigma3(dates, px, e['peak_date']); bar = max(min_depth, 0.75 * s) if s == s else min_depth
         bm, bmdd = _bench_move(bd, bp, e['peak_date'], e['trough_date']) if bd else (float('nan'), float('nan'))
         company_leg = e['depth'] <= -bar; market_leg = (bmdd <= -bench_bar) if bmdd == bmdd else False
-        if e['depth'] > -min_depth and not market_leg: continue
+        # v64 / P8.12. the gate skipped an episode whose depth was shallower than the bare
+        # min_depth unless the market leg fired, and so DROPPED THE SIGMA LIMB: `bar` was
+        # computed above and used only to set a display flag. On a 53.6%-sigma synthetic the
+        # single returned episode satisfied NEITHER research.md:17 trigger (-31.9% against
+        # its own bar 40.2%), and on a 60%-sigma walk 5 of 8 returned episodes carried
+        # company_leg=False and market_leg=False — one of which then became rule 210's "worst
+        # episode". The gate is now research.md:17's gate: the two triggers themselves.
+        # `min_depth` is no longer restated as a second, separate 0.20 — it IS the floor inside
+        # `bar`, so there is one qualification path and the parameter still means its name.
+        if not (company_leg or market_leg): continue
         # v61 / P4.17. rel_depth was `e['depth'] - (bm if bm == bm else 0.0)`, which SUBSTITUTES
         # a flat benchmark when the benchmark move is unavailable (no bd/bp passed, or no
         # benchmark bar inside the window) and reports the ABSOLUTE depth in the RELATIVE
@@ -137,13 +165,52 @@ def reaction_cycles(dates, px, print_dates, k=5):
                         post_days=k if fits else len(dates) - 1 - i))
     return out
 
-def ath(dates, px):
-    m = max(px); return dates[px.index(m)], m, px[-1] / m - 1
+def ath(dates, px, listed=None):
+    """The high of the LOADED WINDOW, stamped with the window it was computed over.
+
+    Returns dict(date, high, drawdown, window_start, window_end, all_time, label). `label` is
+    what the memo row prints: 'all-time high' only when the window reaches the listing.
+
+    v64 / P8.15. this returned a bare (date, high, drawdown) triple of max(px) over the loaded
+    window — capped at ten years by data-sources.md row 12 and by load_public_px(years=10) —
+    and that triple was published as the ALL-TIME high with a drawdown measured from it. On a
+    15-year series whose true all-time close is 74.88 the ten-year window reports 68.47 and
+    -48.9% against the true -53.3%, and nothing in the return said which of the two it was;
+    both certified controls (TMUS 2025-03-03, PEG 2024-11-26) sit inside ten years, so the
+    certification could not see it. The window is now returned and stamped. `listed` — the
+    issuer's first trading day — is REQUIRED and never inferred: whether this window reaches
+    the listing is not derivable from the window, and guessing it is what shipped -48.9% as
+    an all-time drawdown.
+    """
+    if len(dates) != len(px) or not px:
+        raise RuntimeError(f"ath(): needs aligned non-empty dates/px, got {len(dates)}/{len(px)} — "
+                           f"load the series before taking its high.")
+    if listed is None:
+        raise RuntimeError("ath(): `listed` (the issuer's first trading day) is REQUIRED — max(px) over "
+                           "a ten-year load is a TEN-YEAR high, not an all-time one, and this function "
+                           "will not guess which. Pass the listing date (data-sources.md row 12 'from "
+                           "listing date or 10 years, whichever is shorter'); pass listed=dates[0] only "
+                           "where the series is KNOWN to start at the listing.")
+    listed = dt.date.fromisoformat(listed) if isinstance(listed, str) else listed
+    m = max(px); i = px.index(m)
+    all_time = dates[0] <= listed
+    yrs = (dates[-1] - dates[0]).days / 365.25
+    return dict(date=dates[i], high=m, drawdown=px[-1] / m - 1,
+                window_start=dates[0], window_end=dates[-1], all_time=all_time,
+                label='all-time high' if all_time else f"{yrs:.0f}-year high (window opens {dates[0]}, "
+                                                       f"AFTER the {listed} listing — NOT the all-time high)")
 
 if __name__ == '__main__':
     import sys
-    d, p = load_factset_px(sys.argv[1]); bd, bp = load_factset_px(sys.argv[2]) if len(sys.argv) > 2 else (None, None)
-    print('rows', len(d), d[0], d[-1], 'ATH', ath(d, p)); print(episode_table(episodes(d, p, bd, bp))); print(return_windows(d, p, bd, bp))
+    # v64 / P8.15: the CLI printed `ath(d, p)` under the caption 'ATH'. The listing date is an
+    # INPUT here, not something the export can be asked for, so it is passed explicitly and the
+    # raise (rather than a guess) is the documented behaviour when it is missing.
+    _listed = next((a.split('=', 1)[1] for a in sys.argv[1:] if a.startswith('--listed=')), None)
+    _files = [a for a in sys.argv[1:] if not a.startswith('--')]
+    d, p = load_factset_px(_files[0]); bd, bp = load_factset_px(_files[1]) if len(_files) > 1 else (None, None)
+    _a = ath(d, p, listed=_listed)
+    print('rows', len(d), d[0], d[-1], _a['label'], _a['date'], f"{_a['high']:.2f}", f"{_a['drawdown']*100:.1f}%")
+    print(episode_table(episodes(d, p, bd, bp))); print(return_windows(d, p, bd, bp))
 
 
 # ---------------------------------------------------------------------------

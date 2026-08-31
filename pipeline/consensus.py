@@ -87,6 +87,66 @@ def _f(x):
         return None
 
 
+def _printed_decimals(x):
+    """How many digits the vendor PRINTED after the '.' in one value.
+
+    v64 / P8.18: this counted characters inline at three call sites and each of them
+    treated the answer as the vendor's precision. It is not. A printed decimal string is
+    ONE-SIDED evidence: an encoder drops trailing zeros but never invents digits, so k
+    printed decimals proves the vendor quotes to AT LEAST k and says NOTHING about at
+    most k. The count is kept here; the inference is made in _field_tick(), which is the
+    only place allowed to turn counts into a tick.
+
+    Exponent notation carries no readable decimal count at all ("4e-2" would count 0 and
+    read as a $1 tick), so it RAISES rather than returning a number that means nothing.
+    """
+    s = str(x)
+    if "e" in s or "E" in s:
+        raise SourcingRaise(
+            f"vendor value {s!r} is printed in exponent notation, whose digits-after-the-dot "
+            f"count is not its decimal precision — the quotation tick cannot be read from it. "
+            f"Re-serialise the payload in plain decimal notation before caching it",
+            "STRUCTURAL", "consensus", code="consensus.tick_unreadable")
+    return len(s.split(".")[1]) if "." in s else 0
+
+
+def _field_tick(rows, key):
+    """The vendor's quotation tick for ONE field, taken across the WHOLE window.
+
+    v64 / P8.18: THE TICK WAS READ OFF A SINGLE ROW'S PRINTED STRING, so a stripped
+    trailing zero was read as coarse quotation. The shipped WSO cache prints
+    2026-06-30 reportedEPS "4" against estimatedEPS "4.38" and surprise "-0.38" — the
+    row's own redundancy puts the value at 4.00 to the CENT — and `_tick` read it as
+    precise to the DOLLAR. V4 then propagated that one row's artefact to the whole
+    8-quarter window through `decimals = min(ticks)`, inflating the rounding floor 100x
+    (+/-15.1979% against +/-0.1520%) and flipping WSO's measured bias from ASSERTABLE to
+    not; V5's row tolerance was inflated 34x on the same row (0.51 against 0.015), which
+    waved through a surprise corrupted from -0.38 to -0.87.
+
+    Each print is a LOWER bound on the field's precision, so the only defensible estimator
+    over a window is the FINEST print in it — the maximum. The old `min` read the weakest
+    observation in the window as if it were the strongest, which is exactly backwards, and
+    made a FORMATTING ARTEFACT reachable: one stripped zero anywhere set the tick for
+    everything.
+
+    HOW A REAL DOLLAR-QUOTING VENDOR IS STILL DISTINGUISHED FROM A STRIPPED ZERO, since
+    swapping one unverified assumption for the other would be no fix. They differ in the
+    REST OF THE FIELD: a vendor genuinely quoting to the dollar prints no fractional digit
+    anywhere in the window, so max is 0 and the $1 tick survives intact and is still read
+    as such. A stripped zero is a coarse print sitting BESIDE finer prints of the SAME
+    FIELD, which is only possible if the field is quoted at the finer precision. That is
+    evidence about the ENCODER, and it is not admissible as evidence about the vendor.
+    Corroborated on the shipped corpus: all 172 est/act/surprise triples across the five
+    caches satisfy (act - est) - sur = 0.0 EXACTLY, which is what uniform quantization
+    plus trailing-zero stripping produces and what genuine per-row rounding would not.
+
+    Returns None where the field has no parseable print at all; every caller RAISES on
+    that rather than substituting a default tick.
+    """
+    dps = [_printed_decimals(r.get(key)) for r in rows if _f(r.get(key)) is not None]
+    return 10 ** (-max(dps)) if dps else None
+
+
 def _as_of_date(as_of, where):
     """The as-of date as a datetime.date. REQUIRED — see primitives.require_as_of (P4.3).
 
@@ -136,18 +196,35 @@ def check_earnings_integrity(payload):
     Returns a list of failures; empty means the payload is internally consistent.
     """
     fails = []
-    for r in payload.get("quarterlyEarnings") or []:
+    qrows = payload.get("quarterlyEarnings") or []
+    # v64 / P8.18: `_tick` was a closure over the CURRENT ROW's printed string, so the WSO
+    # 2026-06-30 row printing reportedEPS "4" for 4.00 bought a $1.00 tick and a tolerance
+    # of 0.51 on a $4 EPS — 34x the 0.015 the same row earns the moment it prints "4.00",
+    # and enough to pass a surprise corrupted from -0.38 to -0.87 through the one place a
+    # bad number could still be stopped cheaply. The tick is a property of the FIELD, not
+    # of one row's formatting, so it is measured once over the whole payload by
+    # _field_tick() (the finest print wins; see the argument there).
+    t_field = {k: _field_tick(qrows, k) for k in
+               ("estimatedEPS", "reportedEPS", "surprise", "surprisePercentage")}
+    for r in qrows:
         est, act = _f(r.get("estimatedEPS")), _f(r.get("reportedEPS"))
         sur, pct = _f(r.get("surprise")), _f(r.get("surprisePercentage"))
         if est is None or act is None:
             continue
-        def _tick(x):
-            s = str(x)
-            return 10 ** (-(len(s.split(".")[1]) if "." in s else 0))
-        t_est, t_act = _tick(r.get("estimatedEPS")), _tick(r.get("reportedEPS"))
+        def _tick(key):
+            t = t_field[key]
+            if t is None:
+                raise SourcingRaise(
+                    f"row {r.get('fiscalDateEnding')} carries a value for {key} but no row in "
+                    f"the payload prints a parseable one, so its quotation tick cannot be "
+                    f"measured — the row's own tolerance is not derivable. Supply the field "
+                    f"consistently or drop it from the payload",
+                    "STRUCTURAL", "consensus", code="consensus.tick_unreadable")
+            return t
+        t_est, t_act = _tick("estimatedEPS"), _tick("reportedEPS")
         per = r.get("fiscalDateEnding")
         if sur is not None:
-            t_sur = _tick(r.get("surprise"))
+            t_sur = _tick("surprise")
             # HALF a tick each, not a full one. A difference of rounded numbers carries at
             # most half the rounding of each term it is built from; asserting a full tick
             # would be twice as loose as the arithmetic allows and would wave through an
@@ -159,7 +236,7 @@ def check_earnings_integrity(payload):
                                   implied=round(act - est, 6), tol=round(tol, 6)))
             if pct is not None and est:
                 implied = sur / abs(est) * 100.0
-                t_pct = _tick(r.get("surprisePercentage"))
+                t_pct = _tick("surprisePercentage")
                 tol_pct = (0.5 * t_sur / abs(est)
                            + abs(sur) * 0.5 * t_est / (est * est)) * 100.0 + 0.5 * t_pct + 1e-9
                 if abs(implied - pct) > tol_pct:
@@ -703,16 +780,13 @@ def bias_and_resolution(quarterly_rows, as_of, window=BIAS_WINDOW):
     rows.sort(key=lambda r: str(r.get("fiscalDateEnding")), reverse=True)
     rows = rows[:window]
 
-    errs, ticks = [], []
+    errs, measured = [], []
     for r in rows:
         est, act = _f(r["estimatedEPS"]), _f(r["reportedEPS"])
         if est == 0:
             continue
         errs.append((act - est) / abs(est))
-        # granularity: the smallest decimal step the vendor actually prints for this name
-        for x in (r["estimatedEPS"], r["reportedEPS"]):
-            s = str(x)
-            ticks.append(len(s.split(".")[1]) if "." in s else 0)
+        measured.append(r)
     if not errs:
         raise SourcingRaise(
             f"every estimate in the {window}-quarter window reported on or before {cutoff} "
@@ -726,7 +800,41 @@ def bias_and_resolution(quarterly_rows, as_of, window=BIAS_WINDOW):
             f"measurable surprise. No bias record to measure",
             "STRUCTURAL", "consensus", code="consensus.surprise_record_thin")
 
-    decimals = min(ticks) if ticks else 2
+    # v64 / P8.18: THIS READ `min(ticks)` OVER EVERY INDIVIDUAL PRINTED STRING IN THE
+    # WINDOW, so the COARSEST single print set the floor for all eight quarters — and one
+    # stripped trailing zero is the coarsest print there is. On the shipped WSO cache the
+    # 2026-06-30 row prints reportedEPS "4" for a value its own row arithmetic pins at 4.00
+    # (4.38 + -0.38), and that one character took decimals from 2 to 0: the resolution went
+    # +/-0.1520% -> +/-15.1979%, the measured bias -5.2806% went from ASSERTABLE to
+    # unassertable, and WSO's year-1 anchor from x0.9472 to x1.0000 — a 5.3% move in the
+    # anchor of one of the ten names SKILL.md:598 names for 197c, decided by a JSON encoder.
+    #
+    # TWO SEPARATE QUESTIONS WERE COLLAPSED INTO ONE `min`, and both halves are restored:
+    #   1. What does the vendor quote each FIELD to? The finest print of that field in the
+    #      window (_field_tick) — a print is a lower bound on precision and never an upper
+    #      one, so max is the only defensible reduction and a formatting artefact can no
+    #      longer reach it. A vendor genuinely quoting to the dollar prints no fractional
+    #      digit anywhere and still reads as tick 1.0.
+    #   2. Which field's tick binds the SURPRISE? The coarser of the two, because a
+    #      difference of rounded numbers carries the rounding of the coarser term. That is
+    #      what the `min` was for and it is kept — but it now ranges over two per-field
+    #      window estimates, not over sixteen individual strings.
+    # On WSO that is min(max est dp 4, max act dp 2) = 2. It is measured on the rows the
+    # bias is actually measured on (`measured`), not on `rows`, for the same reason P5.6
+    # moved the MIN_SURPRISES floor there.
+    est_dp = [_printed_decimals(r["estimatedEPS"]) for r in measured]
+    act_dp = [_printed_decimals(r["reportedEPS"]) for r in measured]
+    if not est_dp or not act_dp:
+        # `min(ticks) if ticks else 2` stood here and SUBSTITUTED a two-decimal tick when it
+        # had measured nothing — a silent default on the quantity that decides whether the
+        # bias is asserted at all. It raises now.
+        raise SourcingRaise(
+            f"the {window}-quarter window reported on or before {cutoff} yields no printed "
+            f"estimatedEPS/reportedEPS pair to read the vendor's decimal granularity from, so "
+            f"the bias has no resolution floor and must not be asserted against one. Supply "
+            f"the printed values, not parsed floats stripped of their formatting",
+            "STRUCTURAL", "consensus", code="consensus.resolution_unmeasurable")
+    decimals = min(max(est_dp), max(act_dp))
     tick = 10 ** (-decimals)
     scale = mean(abs(_f(r["estimatedEPS"])) for r in rows if _f(r["estimatedEPS"]))
     resolution = (tick / 2) / scale if scale else float("inf")

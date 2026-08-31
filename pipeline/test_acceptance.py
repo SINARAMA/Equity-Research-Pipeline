@@ -39,8 +39,11 @@ if live:
     ok(v["agree"], "and these two genuinely agree", A.report(v))
 
 print("\n-- THE POINT: a secret disagreement under a matching headline is now CAUGHT")
+# v64 / P8.26: this fixture carried no `cap_bound`, which the module used to read as False by
+# default. compare() now demands the flag on every leg, so the fixture states it — a run whose
+# cap did not bind says so, exactly as `f1_block()` emits it.
 flo = lambda pw6, piv: dict(f1=0.0, floor_pinned=dict(hold=True, int=True),
-                            pw6=pw6, pwiv_ret=piv)
+                            cap_bound=False, e_uncapped=0.0, pw6=pw6, pwiv_ret=piv)
 same = A.compare(flo(-0.426, -0.712), flo(-0.431, -0.706))
 ok(same["verdict"] == "PASS (raw)", "legs that truly agree pass", A.report(same))
 secret = A.compare(flo(-0.426, -0.712), flo(-0.200, -0.350))
@@ -62,7 +65,10 @@ ok(A.compare(inf(4.8, .1), inf(4.3, .1))["agree"], "exactly at tolerance passes"
 ok(not A.compare(inf(4.8, .1), inf(4.2, .1))["agree"], "just beyond tolerance fails")
 
 print("\n-- a CAP-bound headline is treated the same way as a floored one")
-cap = lambda pw6: dict(f1=6.0, cap_bound=True, floor_pinned=dict(hold=False, int=False),
+# v64 / P8.22: `e_uncapped` added. The cap is a gate, not a verdict — a leg is only PINNED at
+# the cap where its UNCAPPED E reached it, and this fixture's did (6.4 clipped to 6.0).
+cap = lambda pw6: dict(f1=6.0, cap_bound=True, e_uncapped=6.4,
+                       floor_pinned=dict(hold=False, int=False),
                        pw6=pw6, pwiv_ret=pw6)
 v = A.compare(cap(0.10), cap(0.45))
 ok(v["basis"] == "RAW LEGS" and v["verdict"] == "FAIL (raw)",
@@ -94,8 +100,95 @@ ok(not A.informative(_hold_only),
    "`and` let two legs 52.8pp apart on pw6 report PASS on a headline of 0.00")
 ok(not A.informative(_int_only), "and the same for the intrinsic leg alone")
 ok(not A.informative({"floor_pinned": {"hold": True, "int": True}}), "both, as before")
-ok(A.informative({"floor_pinned": {"hold": False, "int": False}, "cap_pinned": {}}),
+ok(A.informative({"floor_pinned": {"hold": False, "int": False}, "cap_pinned": {},
+                  "cap_bound": False}),
    "and neither is still informative — the fix must not make everything uninformative")
+
+print("\n-- v64 / P8.22: the cap flag says the cap is ENGAGED, not that the score is AT it")
+# `_capped` read rule 206's INPUT FLAG as a verdict, so two legs whose E never reached the cap
+# were both called uninformative and routed to the raw test, and the report described two
+# unclipped measurements as "two pinned constants". Against the live engine: E 3.00 vs 4.06
+# under a 6.0 cap returned PASS (raw), worst raw leg delta 4.8% (tol 5%). It is now a HEADLINE
+# comparison and |dF1| = 1.10 FAILS.
+if live:
+    _capleg = lambda m: f1_block(100.0, {"bear": 85 * m, "base": 95 * m, "bull": 105 * m},
+                                 {"bear": 80 * m, "base": 95 * m, "bull": 110 * m}, 0.0, PR,
+                                 cap_bound=True)
+    _ca, _cb = _capleg(1.00), _capleg(1.05)
+    ok(_ca["e_uncapped"] < 6.0 and _cb["e_uncapped"] < 6.0,
+       "the engine's own cap-bound legs score 3.00 and 4.06 — the cap clipped NEITHER",
+       f"{_ca['e_uncapped']:.2f} / {_cb['e_uncapped']:.2f}")
+    ok(A.informative(_ca) and A.informative(_cb),
+       "A CAP-BOUND LEG UNDER THE CAP IS INFORMATIVE — the flag is a gate, not a verdict")
+    _cv = A.compare(_ca, _cb)
+    ok(_cv["basis"] == "HEADLINE" and _cv["verdict"] == "FAIL",
+       "and the pair is judged on the headline: dF1 = 1.10 FAILS where it returned PASS (raw)",
+       A.report(_cv))
+    ok("pinned constants" not in A.report(_cv),
+       "the report no longer calls two unclipped measurements 'two pinned constants'")
+_at_cap = dict(f1=6.0, cap_bound=True, e_uncapped=6.4,
+               floor_pinned=dict(hold=False, int=False), pw6=0.10, pwiv_ret=0.10)
+ok(not A.informative(_at_cap),
+   "a leg whose UNCAPPED E reached the cap is still uninformative — v33's 6.0=6.0 stands")
+_just_under = dict(f1=6.0, cap_bound=True, e_uncapped=5.96,
+                   floor_pinned=dict(hold=False, int=False), pw6=0.10, pwiv_ret=0.10)
+ok(A.informative(_just_under),
+   "E 5.96 under a 6.0 cap is informative even though f1 ROUNDS to 6.0 — which is why the "
+   "test is against e_uncapped and never against f1")
+raises(lambda: A.informative(dict(f1=6.0, cap_bound=True,
+                                  floor_pinned=dict(hold=False, int=False))),
+       "acceptance.no_uncapped_e",
+       "a leg claiming the cap engaged but publishing no e_uncapped RAISES — H7 says every "
+       "entry records whether it BOUND, and f1 is the post-cap rounded number")
+
+print("\n-- v64 / P8.26: a missing pin flag decides which tolerance judges the pair")
+_srow_shape = {"f1": 4.2, "pw6": -0.128, "pwiv_ret": 0.40}
+raises(lambda: A.compare(_srow_shape, dict(_srow_shape)), "acceptance.no_pin_flags",
+       "THE _srow SHAPE — f1, pw6, pwiv_ret and no flags — RAISES instead of reading "
+       "informative by default")
+if live:
+    from f1_engine import run as _run
+    _si = dict(price=459.45, divs_window=0.30,
+               g1_cells=dict(bear=78.66, base=158.76, bull=227.91),
+               g2_cells=dict(bear=62.95, base=86.65, bull=109.13),
+               weight_steps=[dict(against="G2", defect="year-1 not tied to guided cash figures")],
+               probs=dict(bear=0.20, base=0.55, bull=0.25),
+               ntm_today=dict(bear=9.65, base=16.84, bull=20.54),
+               ntm_horizon=dict(bear=9.65, base=17.06, bull=20.54),
+               current_mult=27.29, own_trough=3.68, pct75=7.45,
+               eps_cut=0.434, full_scale=0.50, c=1/3,
+               bull_choice=27.29, bull_named_argument=True,
+               references=dict(floor=66.69, analogue=454.30, mib=218.47),
+               cap_bound=False, recognition_share=0.95, with_sensitivities=True,
+               band_locked_cells={
+                   "lo_0.95": dict(g1=dict(bear=85.0, base=133.0, bull=181.0),
+                                   g2=dict(bear=80.0, base=122.0, bull=159.0)),
+                   "hi_1.25": dict(g1=dict(bear=75.0, base=118.0, bull=160.0),
+                                   g2=dict(bear=72.0, base=109.0, bull=142.0))})
+    _rows = _run(_si)["sensitivities"]
+    _row = list(_rows.values())[0]
+    while isinstance(_row, dict) and "f1" not in _row:
+        _row = list(_row.values())[0]
+    ok(set(_row) == {"f1", "pw6", "pwiv_ret"},
+       "the engine really does emit flagless sensitivity rows (f1_engine.py:421)", str(set(_row)))
+    raises(lambda: A.compare(_row, dict(_row)), "acceptance.no_pin_flags",
+           "and handing one to compare() raises rather than being adjudicated on a default")
+raises(lambda: A.informative({"f1": 4.2, "pw6": 0.1, "pwiv_ret": 0.1, "cap_bound": False}),
+       "acceptance.no_pin_flags", "informative() refuses the same leg for the same reason")
+raises(lambda: A.informative({"floor_pinned": {"hold": False}, "cap_bound": False}),
+       "acceptance.no_pin_flags",
+       "a half-filled floor_pinned decides nothing — F7-floor is about ANY floored E leg")
+raises(lambda: A.compare(dict(f1=4.2, pw6=0.1, pwiv_ret=0.1,
+                              floor_pinned=dict(hold=False, int=False)),
+                         inf(4.6, 0.09)),
+       "acceptance.no_cap_flag",
+       "a leg with no cap flag raises too — a cap that did not bind is stated, not inferred")
+raises(lambda: A.compare(inf(4.6, 0.09),
+                         dict(f1=0.0, pw6=-0.4, pwiv_ret=-0.7,
+                              floor_pinned=dict(hold=True, int=True))),
+       "acceptance.no_cap_flag",
+       "and the demand does not depend on the OTHER leg: a floor-pinned leg short-circuits "
+       "informative(), so this used to raise or not according to what its partner said")
 
 print(f"\n  test_acceptance: {P}/{P+F}")
 sys.exit(1 if F else 0)

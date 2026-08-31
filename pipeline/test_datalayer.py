@@ -393,5 +393,218 @@ raises(lambda: E.form4s(FIXCIK, "2026-06-16", "2026-06-19"), RuntimeError,
        "insider into one and making distinct_buyers/distinct_sellers read 1",
        "rptOwnerName")
 
+# ================================================================ v64 · the drawdown-engine pass
+# Four synthetic price series, no network and no fixture file. Each is shaped from the measurement
+# recorded in pipeline/defects.py for its row, so the assertion below is the defect, not a
+# restatement of the new code.
+def _weekdays(start, n):
+    d, cur = [], start
+    while len(d) < n:
+        if cur.weekday() < 5: d.append(cur)
+        cur += dt.timedelta(days=1)
+    return d
+
+
+# ================================================================ P8.10 · depth vs the frozen peak
+print("\n-- P8.10 · depth is measured against the EPISODE's peak, not the rolling 2-year high")
+def _grind():
+    """INTC-shaped: 68.47 on 2021-03-31 grinding to 18.99 on 2024-07-26, 3.3 years peak to trough,
+    so the peak leaves the 730-day window long before the trough is reached."""
+    d, p = [], []
+    a, k, t, z = dt.date(2019, 1, 1), dt.date(2021, 3, 31), dt.date(2024, 7, 26), dt.date(2026, 6, 30)
+    cur = a
+    while cur <= z:
+        if cur.weekday() < 5:
+            if cur <= k:   v = 40.0 + (cur - a).days / (k - a).days * (68.47 - 40.0)
+            elif cur <= t: v = 68.47 + (cur - k).days / (t - k).days * (18.99 - 68.47)
+            else:          v = 18.99 + (cur - t).days / (z - t).days * (22.00 - 18.99)
+            d.append(cur); p.append(round(v, 4))
+        cur += dt.timedelta(days=1)
+    p[d.index(k)] = 68.47; p[d.index(t)] = 18.99
+    return d, p
+GD, GP = _grind()
+geps, err = call(lambda: DD.episodes(GD, GP))
+_g = (geps or [None])[0]
+ok(err is None and _g is not None and abs(_g["depth"] - (_g["trough"] / _g["peak"] - 1)) < 1e-12,
+   "P8.10 depth is arithmetic on the row's own two prices — it was minimised against the ROLLING "
+   "2-year high while `peak` stayed frozen, two denominators in one row",
+   f"{err!r} depth={_g and round(_g['depth'], 4)} trough/peak-1="
+   f"{_g and round(_g['trough'] / _g['peak'] - 1, 4)}")
+ok(err is None and _g is not None and abs(_g["depth"] + 0.7227) < 5e-4,
+   "P8.10 the 3.3-year grind reads -72.27%, not the -61.06% the rolling high produced",
+   f"{_g and round(_g['depth'] * 100, 2)}")
+ok(err is None and _g is not None and abs(68.47 * (1 + _g["depth"]) - 18.99) < 0.02,
+   "P8.10 so rule 210's analogue on a 2y high of 68.47 lands at 18.99, not at 26.66 (+40.5%)",
+   f"{_g and round(68.47 * (1 + _g['depth']), 2)}")
+
+
+# ================================================================ P8.11 · an episode ends on RECOVERY
+print("\n-- P8.11 · an episode closes when the price regains its peak, never when the peak ages out")
+def _flat_after_crash():
+    """-40% and flat forever after: nothing here is a recovery, at any horizon."""
+    d = []
+    cur = dt.date(2019, 1, 1)
+    while cur <= dt.date(2026, 6, 30):
+        if cur.weekday() < 5: d.append(cur)
+        cur += dt.timedelta(days=1)
+    p = [(50.0 + i * 0.1) if i < 500 else
+         (100.0 * (1 - 0.40 * (i - 499) / 60) if i < 560 else 60.0) for i in range(len(d))]
+    p[499] = 100.0
+    return d, p
+FD, FP = _flat_after_crash()
+feps, err = call(lambda: DD.episodes(FD, FP))
+_f = (feps or [None])[0]
+ok(err is None and _f is not None and _f["end"] is None and _f["recovery_days"] is None,
+   "P8.11 a stock 40% below its peak and flat forever is OPEN — it was closed the day its peak "
+   "aged out of the 730-day window and reported recovered in 728 days at a close of 60.00",
+   f"{err!r} end={_f and _f['end']} rec={_f and _f['recovery_days']} last={FP[-1]}")
+ok(err is None and _f is not None and FP[-1] < _f["peak"],
+   "P8.11 (control) the series never regains its peak, so there is nothing a recovery could mean",
+   f"{FP[-1]} vs {_f and _f['peak']}")
+def _recovers():
+    d = _weekdays(dt.date(2022, 1, 3), 900)
+    p = [50.0 + i * (50.0 / 300) if i < 300 else
+         (100.0 - 40.0 * (i - 299) / 100 if i < 400 else
+          (60.0 + 45.0 * (i - 399) / 200 if i < 600 else 105.0)) for i in range(len(d))]
+    return d, p
+RD, RP = _recovers()
+reps, err = call(lambda: DD.episodes(RD, RP))
+_r2 = (reps or [None])[0]
+ok(err is None and _r2 is not None and _r2["end"] is not None
+   and RP[RD.index(_r2["end"])] >= _r2["peak"] and _r2["recovery_days"] == 250,
+   "P8.11 and a genuine recovery still closes, on the first close AT OR ABOVE the peak",
+   f"{err!r} {_r2 and (_r2['end'], _r2['recovery_days'])}")
+
+
+# ================================================================ P8.12 · the sigma limb of the gate
+print("\n-- P8.12 · qualification is research.md:17's two triggers, not a bare 0.20")
+def _highvol():
+    """~53% trailing sigma at the first peak: a -31.9% leg is BELOW its own bar (39.8%) and must
+    not qualify; a later -45.0% leg is above its bar (32.0%) and must."""
+    p = [100.0 * (1.034 if i % 2 == 0 else 1.0) for i in range(780)]
+    if p[-1] < p[-2]: p.append(p[-2])
+    k1 = p[-1]
+    p += [k1 * (1 - 0.319 * (i + 1) / 120) for i in range(120)]
+    lo = p[-1]
+    p += [lo + (k1 * 1.25 - lo) * (i + 1) / 160 for i in range(160)]
+    k2 = p[-1]
+    p += [k2 * (1 - 0.45 * (i + 1) / 150) for i in range(150)]
+    p += [p[-1]] * 120
+    return _weekdays(dt.date(2018, 1, 1), len(p)), p
+VD, VP = _highvol()
+veps, err = call(lambda: DD.episodes(VD, VP))
+ok(err is None and veps is not None and veps
+   and all(e["company_leg"] or e["market_leg"] for e in veps),
+   "P8.12 every returned episode fires a trigger — the sigma limb was dropped and a -31.9% leg "
+   "against its own 39.8% bar came back qualified on the bare 0.20",
+   f"{err!r} {[(round(e['depth'] * 100, 1), round(e['bar'] * 100, 1), e['company_leg'], e['market_leg']) for e in (veps or [])]}")
+ok(err is None and veps is not None and len(veps) == 1 and abs(veps[0]["depth"] + 0.45) < 1e-3,
+   "P8.12 the -45.0% leg (bar 32.0%) survives — the gate got narrower, not empty",
+   f"{[round(e['depth'] * 100, 1) for e in (veps or [])]}")
+_bar1 = _sig = None
+if veps is not None and veps:
+    _bar1 = veps[0]["bar"]; _sig = veps[0]["sigma3"]
+ok(_bar1 is not None and abs(_bar1 - max(0.20, 0.75 * _sig)) < 1e-12,
+   "P8.12 and the bar the gate uses IS max(min_depth, 0.75 x sigma3) — one path, not two",
+   f"bar={_bar1} sigma={_sig}")
+
+
+# ================================================================ P8.15 · ath() stamps its window
+print("\n-- P8.15 · ath() names the window it saw; the all-time claim is never guessed")
+def _fifteen():
+    """True all-time close 74.88 in 2013; the ten-year window's high is 68.47; last close 35.00."""
+    d = _weekdays(dt.date(2011, 1, 3), 3900)
+    p = []
+    for i, day in enumerate(d):
+        if day.year <= 2013:   p.append(50.0 + (74.88 - 50.0) * min(i, 780) / 780)
+        elif day.year <= 2016: p.append(60.0)
+        elif day <= dt.date(2021, 3, 31): p.append(45.0 + (68.47 - 45.0) * (day - dt.date(2017, 1, 3)).days / (dt.date(2021, 3, 31) - dt.date(2017, 1, 3)).days)
+        else: p.append(35.0)
+    p[780] = 74.88
+    p[d.index(dt.date(2021, 3, 31))] = 68.47
+    return d, p
+AD, AP = _fifteen()
+_cut = next(i for i, x in enumerate(AD) if x >= AD[-1] - dt.timedelta(days=3653))
+raises(lambda: DD.ath(AD[_cut:], AP[_cut:]), RuntimeError,
+       "P8.15 ath() with no `listed` RAISES — max(px) over a ten-year load was returned bare and "
+       "published as the ALL-TIME high", "listed")
+a10, err = call(lambda: DD.ath(AD[_cut:], AP[_cut:], listed=AD[0]))
+ok(err is None and a10 is not None and a10["all_time"] is False and "10-year high" in a10["label"]
+   and abs(a10["high"] - 68.47) < 1e-9,
+   "P8.15 a ten-year window on a 15-year issuer is stamped a 10-YEAR high, not an all-time one",
+   f"{err!r} {a10!r}")
+ok(err is None and a10 is not None and a10["window_start"] == AD[_cut] and a10["window_end"] == AD[-1]
+   and abs(a10["drawdown"] + 0.4888) < 1e-3,
+   "P8.15 and the window it was computed over comes back with it — the -48.9% is now labelled, "
+   "where the true all-time drawdown is -53.3%",
+   f"{err!r} {a10 and (a10['window_start'], a10['window_end'], round(a10['drawdown'], 4))}")
+aall, err = call(lambda: DD.ath(AD, AP, listed=AD[0]))
+ok(err is None and aall is not None and aall["all_time"] is True and aall["label"] == "all-time high"
+   and abs(aall["high"] - 74.88) < 1e-9 and abs(aall["drawdown"] + 0.5326) < 1e-3,
+   "P8.15 the full history IS the all-time high, 74.88 and -53.3%",
+   f"{err!r} {aall!r}")
+
+
+# ================================================================ P8.13 · density, not listing age
+print("\n-- P8.13 · the row-count receipt measures DENSITY; a short listing is stamped, not failed")
+class _FakeURL:
+    """Stands in for public_px's `urllib`. No socket is opened anywhere in this file."""
+    payload = ""
+    class _Resp:
+        def __init__(self, body): self._b = body
+        def read(self): return self._b
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    class request:
+        @staticmethod
+        def Request(url, headers=None): return url
+        @staticmethod
+        def urlopen(req, timeout=None): return _FakeURL._Resp(_FakeURL.payload)
+
+def _feed(days):
+    return json.dumps(dict(status=200, data=[dict(t=d.isoformat(), c=100.0 + i * 0.01)
+                                             for i, d in enumerate(days)]))
+
+def _trading_days(a, b, skip=26):
+    """Weekdays a..b less roughly one holiday in every `skip` — a real exchange calendar's density."""
+    out, cur, n = [], a, 0
+    while cur <= b:
+        if cur.weekday() < 5:
+            n += 1
+            if n % skip: out.append(cur)
+        cur += dt.timedelta(days=1)
+    return out
+
+_real_urllib, PX.urllib = PX.urllib, _FakeURL
+SPOT_DAYS = _trading_days(dt.date(2018, 4, 3), dt.date(2026, 8, 28))     # listed 2018-04, complete
+_FakeURL.payload = _feed(SPOT_DAYS)
+sd, err = call(lambda: PX.load_public_px("SPOT", years=10))
+ok(err is None and sd is not None and len(sd[0]) == len(SPOT_DAYS),
+   "P8.13 SPOT's COMPLETE 8.4-year history loads on a 10Y request — exp = years*251 with a 0.90 "
+   "floor demanded 9.0 years of closes and raised 'receipt check FAILED' on a sound series",
+   f"{err!r}")
+rec, err2 = call(lambda: PX.px_receipt("SPOT", years=10))
+ok(err2 is None and rec is not None and rec["span_short"] is True and rec["rows"] == len(SPOT_DAYS)
+   and 0.90 <= rec["density"] <= 1.06 and "SHORT WINDOW" in rec["label"],
+   "P8.13 and it is STAMPED short — a short history is distinguishable from a gappy one, and "
+   "both from a complete one", f"{err2!r} {rec!r}")
+FULL_DAYS = _trading_days(dt.date(2016, 8, 26), dt.date(2026, 8, 26))
+_FakeURL.payload = _feed(FULL_DAYS)
+fd, err = call(lambda: PX.load_public_px("BSXX", years=10))
+_frec, err2 = call(lambda: PX.px_receipt("BSXX", years=10))
+ok(err is None and err2 is None and _frec is not None and _frec["span_short"] is False
+   and "full 10Y window" in _frec["label"],
+   "P8.13 a full 10-year issuer is stamped complete, and nothing about that case moved",
+   f"{err!r} {err2!r} {_frec!r}")
+GAPPY = FULL_DAYS[::2]                        # ten years of span, half the trading days
+_FakeURL.payload = _feed(GAPPY)
+raises(lambda: PX.load_public_px("GAPY", years=10), RuntimeError,
+       "P8.13 a GAPPY ten-year series still raises, and says so in those words — the old message "
+       "could not tell a hole from a young listing", "DENSITY receipt check FAILED")
+raises(lambda: PX.px_receipt("NEVR", years=10), RuntimeError,
+       "P8.13 px_receipt on a series that was never loaded RAISES — an absent receipt is not a "
+       "clean one", "no price receipt")
+PX.urllib = _real_urllib
+
 print(f"\n  test_datalayer: {P}/{P+F}")
 sys.exit(1 if F else 0)

@@ -39,6 +39,17 @@ import re, os, ast, glob, zipfile, tempfile, shutil
 # A loss is EXCUSED where the new package explains it at the site. Same shape as C1's SUPERSEDED.
 SHRINK_MARKERS = ("DECLARED SHRINK OF THE LIVE RULEBOOK",)
 
+# v64 / P8.23: THE SHRINK TRIGGER WAS A BARE RATIO (0.98) AGAINST A CORPUS THAT GROWS EVERY
+# RELEASE, so the quantity of live rulebook that could vanish unreported grew with the rulebook:
+# 6.9k characters at v29's 344k, 11,110 characters at v63's 555k. A v63 rebuilt with 10,900
+# contiguous characters deleted -- one third of references/research.md -- returned PROBLEMS: []
+# and printed the loss as an ordinary receipt line at 1.96%, inside the deadband. The named-token
+# limbs cannot cover for it: deleted prose that repeats no rule number, callable, module ref or
+# registry key surviving nowhere else is invisible to every other limb here. The trigger is now
+# ABSOLUTE **or** relative, whichever binds first, so the tolerance stops tracking the corpus.
+SHRINK_ABS_CHARS = 2000
+SHRINK_REL = 0.005
+
 DELETION_MARKERS = ("was REMOVED", "is DELETED", "are DELETED", "was DELETED", "DELETED —",
                     "ROW DELETED", "struck v", "SUPERSEDED", "no longer", "retired")
 
@@ -171,6 +182,15 @@ def compare(new_pkg, prev_pkg, verbose=True):
         # Deleting Kenneth French from the registry passed C11 clean; reproduced.
         nall, pall = _all_text(nroot), _all_text(proot)
         ndocs, pdocs = ndocs, pdocs                  # kept: the char-count receipt below
+        # v64 / P8.23: the shrink limbs divide by the PRIOR rulebook size, so an empty
+        # predecessor is not a comparison — it is a missing input, and C11 must say so rather
+        # than divide by zero or wave the release through. Under the old ratio test an empty
+        # predecessor silently reported no shrink at all.
+        if not pdocs:
+            raise ValueError(
+                f"C11 cannot judge loss: the PREVIOUS package {prev_pkg!r} carries 0 chars of "
+                f"live rulebook (no .md outside CHANGELOG). Point --prev at the real previous "
+                f"release package, or fix the packaging step that dropped its docs.")
         problems, counts = [], {}
 
         for label, pat in PATTERNS.items():
@@ -219,20 +239,31 @@ def compare(new_pkg, prev_pkg, verbose=True):
         # deliberate, principled reduction could only be shipped by ignoring the gate, which is
         # how people learn to ignore gates. A shrink is now allowed exactly when the new package
         # DECLARES it, in the same shape a deletion is declared at its site.
-        if len(ndocs) < len(pdocs) * 0.98:
+        # v64 / P8.23: the test was `len(ndocs) < len(pdocs) * 0.98` — a pure ratio, so the
+        # absolute loss it tolerated scaled with the corpus and a third of a reference file
+        # could go unreported. It now fires on EITHER limb: SHRINK_ABS_CHARS characters or
+        # SHRINK_REL of the prior rulebook, whichever is smaller at this corpus size. The
+        # SHRINK_MARKERS excuse path is untouched — a principled reduction must still ship.
+        shrunk_by = len(pdocs) - len(ndocs)
+        if shrunk_by >= SHRINK_ABS_CHARS or shrunk_by >= len(pdocs) * SHRINK_REL:
             pct = 100 * (1 - len(ndocs) / len(pdocs))
             if not any(mk in nall for mk in SHRINK_MARKERS):
                 problems.append(f"live rulebook SHRANK {len(pdocs):,} -> {len(ndocs):,} chars "
-                                f"({pct:.1f}%) — unprecedented; confirm the deletion is "
-                                f"intended by declaring it (see SHRINK_MARKERS)")
+                                f"(−{shrunk_by:,} chars, {pct:.2f}%) — unprecedented; confirm "
+                                f"the deletion is intended by declaring it (see SHRINK_MARKERS)")
             elif verbose:
-                print(f"  DECLARED SHRINK  {len(pdocs):,} -> {len(ndocs):,} chars ({pct:.1f}%)")
+                print(f"  DECLARED SHRINK  {len(pdocs):,} -> {len(ndocs):,} chars "
+                      f"(−{shrunk_by:,} chars, {pct:.2f}%)")
 
         if verbose:
             for k, (tot, lost) in counts.items():
                 print(f"  {'PASS' if not lost else '….'}  {k:18s} {tot:>4d} in prior release; "
                       f"{lost} gone")
-            print(f"       rulebook {len(pdocs):,} -> {len(ndocs):,} chars")
+            # v64 / P8.23: the receipt printed the two sizes and left the reader to subtract,
+            # which is how a 10,900-character deletion read as an unremarkable line. The delta
+            # is stated.
+            print(f"       rulebook {len(pdocs):,} -> {len(ndocs):,} chars "
+                  f"({len(ndocs) - len(pdocs):+,})")
         return problems, counts
     finally:
         shutil.rmtree(ntmp, ignore_errors=True)
