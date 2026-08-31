@@ -37,42 +37,82 @@ def check(name, cond, detail=""):
     print(f"  {'PASS' if cond else 'FAIL'}  {name}" + (f"   {detail}" if detail else ""))
     ok, fail = ok + bool(cond), fail + (not cond)
 
-# v64 / P8.1: THE LIVE-FILER BLOCK USED TO RUN HERE, FIRST, AND FETCH data.sec.gov INLINE.
-# `xbrl.companyfacts` has no cache and no fixture has ever existed in git, so on any machine
-# without SEC access the very first statement of this suite raised a bare urllib error and the
-# whole file died at line 42 -- taking with it the SIXTEEN CHECKS BELOW, which need no network
-# at all and are the attestation for P5.1, P5.3, P5.4, P5.5, P5.14, P4.3 and P7.9.
-# One denied CONNECT therefore silently withdrew the evidence for seven registered defects, and
-# `release.sh` printed a urllib traceback naming no cause an operator could act on.
+# v65 / P8.1: THIS SUITE MAKES NO NETWORK CALL. It used to open with SEVEN LIVE
+# `data.sec.gov` fetches -- `xbrl.companyfacts` has no cache, and no fixture had ever existed in
+# git -- so one denied CONNECT raised a bare urllib error at the first statement and the whole
+# file died, taking the SIXTEEN OFFLINE CHECKS BELOW with it: the attestation for P5.1, P5.3,
+# P5.4, P5.5, P5.14, P4.3 and P7.9. `scripts/release.sh` runs this suite, so the gate's verdict
+# depended on a third party's uptime and NO OFFLINE OPERATOR COULD BUILD THE PACKAGE AT ALL --
+# against lens L8's own contract that the chain runs "with no network and no terminal".
 #
-# The live block is now a FUNCTION, called LAST, reading fixtures where they exist. Nothing is
-# skipped: with no fixtures and no network it still registers a FAILED check and the suite still
-# exits non-zero, so the build stays blocked -- that is correct, the evidence really is missing.
-# What changed is that the offline checks now run and report, and the failure says what to do.
+# v64 got half-way twice and neither half closed it. One leg moved the live block last and made
+# its failure classified, which recovered the sixteen checks and still blocked the build. The
+# other made it SKIP, which unblocked the build by not running the evidence. Both were arguing
+# about what to do when the payloads are missing. THE FIX IS TO STOP THEM BEING MISSING.
+#
+# `harvest/companyfacts/` now carries all seven, TRIMMED to the concepts primitives actually
+# reads with superseded restatements dropped -- 22.1 MB of raw documents down to 329 KB, every
+# value verbatim, full-vs-trimmed equivalence proven over every object this file reads. The
+# network path lives in `harvest/refresh_companyfacts.py` and NOWHERE ELSE, so a refresh is a
+# deliberate act with a command behind it. That is the P4.22 lesson: a fetch layer that quietly
+# served whatever it last got is the defect, so the preference is explicit and one-directional.
+#
+# A MISSING OR INCOMPLETE FIXTURE IS A FAILURE, NEVER A SKIP. Nothing here degrades quietly: the
+# check below fails, the suite exits non-zero and the build stops, which is right -- the evidence
+# really would be missing, and a suite that reports green while skipping is the pattern this
+# project has now found three times (P8.1, P8.47, P8.81).
 FIXTURES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                         "harvest", "companyfacts")
 
 
-def _live_facts(cik):
-    """companyfacts for `cik`, from a recorded fixture if one exists, else from SEC.
+REFRESH_ENV = "STOCK_ANALYSIS_REFRESH_FIXTURES"
 
-    Fixture-first, and DELIBERATELY ONLY IN THE TEST -- not in `xbrl.companyfacts` itself.
-    A runtime module that silently preferred a stale local payload over the filing it was asked
-    for is the P4.22 defect exactly (a fetch layer that cached whatever came back and served it
-    for the rest of the run), so the preference lives here, where it is opt-in and the payloads
-    are evidence rather than data.
+
+def _filer_facts(cik):
+    """The committed fixture for `cik`. NO NETWORK on this path, ever.
+
+    The one way to reach data.sec.gov from here is to set STOCK_ANALYSIS_REFRESH_FIXTURES=1,
+    which exists so a refresh can be verified in place before it is committed. It is opt-in,
+    it is loud, and it is not what CI or `release.sh` do.
     """
     p = os.path.join(FIXTURES, f"CIK{int(cik):010d}.json")
-    if os.path.exists(p):
-        with open(p, encoding="utf-8") as fh:
-            return json.load(fh)
-    return xbrl.companyfacts(cik)
+    if os.environ.get(REFRESH_ENV) == "1":
+        print(f"    [{REFRESH_ENV}=1] fetching CIK{int(cik):010d} LIVE, not reading the fixture")
+        return xbrl.companyfacts(cik)
+    if not os.path.exists(p):
+        raise RuntimeError(
+            f"missing fixture {p}. This suite reads committed evidence and does NOT fetch: "
+            f"record it with `python3 harvest/refresh_companyfacts.py`, which is the only "
+            f"thing in the repository that uses the network. It may not be synthesised — the "
+            f"expected verdicts are facts about real filings (v65 / P8.1).")
+    with open(p, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _fixture_coverage():
+    """Every concept `primitives` reads must be PRESENT in the fixtures that carry it.
+
+    Derived from primitives' own constants, never re-typed: a tag added there and not recorded
+    into the fixtures would otherwise be silently absent, and an absent tag reads as "this filer
+    does not report it" rather than as a hole in the evidence. That is P8.6's hand-written list
+    and P8.55's hand-maintained unit words, one layer down. Returns (missing, present).
+    """
+    need = set(P.SPLIT_TAGS) | set(P._SHARES_D) | set(P._NETINC) | {"EarningsPerShareDiluted"}
+    seen = set()
+    for _, cik, *_ in CASES:
+        f = _filer_facts(cik)
+        for tags in f.get("facts", {}).values():
+            seen |= set(tags)
+    # A fallback tag no filer here reports is legitimately absent; what must hold is that the
+    # PRIMARY reader of each family found something in every fixture.
+    primary = {P._SHARES_D[0], P._NETINC[0], "EarningsPerShareDiluted"}
+    return sorted(primary - seen), sorted(seen & need)
 
 
 def live_filer_checks():
     print("\nper_share_or_raise, gated on the accounting identity")
     for tk, cik, want, n_in, n_out in CASES:
-        f = _live_facts(cik)
+        f = _filer_facts(cik)
         try:
             P.per_share_or_raise(f); got = "PASS"
         except SourcingRaise:
@@ -85,13 +125,13 @@ def live_filer_checks():
               f"got {len(r['out_of_window'])}")
 
     print("\ninstrument soundness")
-    aos = P.per_share_identity(_live_facts("0000091142"), window_years=None)
+    aos = P.per_share_identity(_filer_facts("0000091142"), window_years=None)
     yrs = {b["period"][:4] for b in aos["breaks"]}
     check("AOS flags 2015 (the real 2:1)", "2015" in yrs, str(sorted(yrs)))
     check("AOS does NOT flag 2009 (the ratio instrument's false positive)", "2009" not in yrs)
     check("AOS breaks corroborated by a tagged factor",
           all(b["kind"] == "CONVENTION (tagged)" for b in aos["breaks"]))
-    pool = P.per_share_identity(_live_facts("0000945841"), window_years=None)
+    pool = P.per_share_identity(_filer_facts("0000945841"), window_years=None)
     check("POOL's units defect classified SCALE, not CONVENTION",
           all(b["kind"] == "SCALE" for b in pool["breaks"] + pool["scale"]) or
           all(b["kind"] == "SCALE" for b in pool["scale"]))
@@ -341,25 +381,20 @@ check("P7.9  no live code reaches for /home/claude — primitives.py fell back t
       "any other machine the import failed naming a directory nobody has seen",
       not _bad, str(_bad))
 
-# v64 / P8.1: run the live-filer block LAST, and classify its failure instead of dying on it.
-# The seven expected verdicts (FAST's 0.4955 ratio against a tagged 2.0, POOL's 2009 share counts
-# in thousands) are FACTS ABOUT REAL FILINGS. They cannot be synthesised: a fabricated fixture
-# reproducing the answer would make the test tautological, which is the "fix without a test"
-# failure this register exists to stop, wearing a test's clothes. So the payloads must be RECORDED
-# once from a networked machine -- and until they are, this block FAILS and says so.
-try:
-    live_filer_checks()
-except Exception as e:                                    # noqa: BLE001 -- classified below, never swallowed
-    check("live-filer identity block ran", False,
-          f"{type(e).__name__}: {e}\n"
-          f"        No companyfacts fixture and no SEC access. This block needs one of the two.\n"
-          f"        Record the payloads ONCE from a machine that can reach data.sec.gov:\n"
-          f"          mkdir -p {FIXTURES}\n"
-          f"          python3 -c \"import sys,json,os; sys.path.insert(0,'scripts'); import xbrl; \"\n"
-          f"            \"[json.dump(xbrl.companyfacts(c), open(os.path.join('harvest/companyfacts',\"\n"
-          f"            \"'CIK%010d.json'%int(c)),'w')) for c in "
-          f"{[c for _, c, *_ in CASES]}]\"\n"
-          f"        They may not be synthesised -- see pipeline/defects.py row P8.1.")
+# v65 / P8.1: the live-filer block reads the committed fixtures and runs unconditionally. It
+# used to sit inside a try/except that CLASSIFIED a network failure; there is no network call
+# left to fail, so an exception here is a real defect and is allowed to abort the file loudly
+# rather than be turned into one failed check that reads like a known condition.
+_missing, _present = _fixture_coverage()
+check("every concept primitives reads is present in the fixtures",
+      not _missing,
+      f"absent from all seven fixtures: {_missing}" if _missing else f"{len(_present)} concepts")
+for _tk, _cik, *_ in CASES:
+    _pv = _filer_facts(_cik).get("_provenance", {})
+    check(f"{_tk} fixture carries provenance (source URL + fetch date)",
+          bool(_pv.get("source_url")) and bool(_pv.get("fetched_utc")),
+          f"{_pv.get('fetched_utc', '(no date)')}  {_pv.get('source_url', '(no url)')}")
+live_filer_checks()
 
 print(f"\n{'='*58}\n  {ok} passed, {fail} failed\n{'='*58}")
 sys.exit(1 if fail else 0)

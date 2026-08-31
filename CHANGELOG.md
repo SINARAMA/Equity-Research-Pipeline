@@ -1,6 +1,45 @@
 # v17 — 2026-08-25 — The owner-delivery build (ADBE session; owner-set preferences)
 
 
+## v65 — 2026-08-31 · The gate runs offline: P8.1 closed by recording the evidence
+
+`pipeline/test_identity.py` opened with seven live `data.sec.gov` fetches. `xbrl.companyfacts`
+has no cache and no fixture had ever existed in git, and `scripts/release.sh` runs that suite —
+so the gate's verdict depended on a third party's uptime and **no offline operator could build
+or verify the package at all**, against lens L8's contract that the chain runs "with no network
+and no terminal".
+
+**The three-point measurement**, with every outbound socket, DNS lookup and `urlopen` blocked
+and no fixtures present:
+
+| | checks emitted | failed | live-filer checks run | exit |
+|---|---:|---:|---:|---:|
+| v63 | 0 — died at the first `urlopen` | — | 0 | 1 |
+| v64 | 23 | 1 | 0 | 1 (build blocked) |
+| v65 | 56 | 0 | 26 | 0 |
+
+v64's two legs argued about what to do when the payloads are MISSING — one failed loudly, one
+skipped. **Neither made them present.** `harvest/companyfacts/` now carries all seven, trimmed
+to the five concepts `primitives` actually reaches (derived from its own constants, never
+re-typed) with superseded restatements dropped — the readers keep the latest `filed` per
+(start, end) and `split_events` the earliest per (end, factor), so only the winning point can
+affect an answer. **22,134,730 bytes of raw documents to 329,398 — 1.49%** — every value
+verbatim, and full-vs-trimmed equivalence proven over `per_share_or_raise`,
+`per_share_identity` at both windows, `split_events` and `per_share` for all seven filers.
+
+Each fixture records its source URL and fetch date. The network path lives in
+`harvest/refresh_companyfacts.py` and nowhere else, behind an explicit
+`STOCK_ANALYSIS_REFRESH_FIXTURES` opt-in — the P4.22 lesson, that a fetch layer quietly serving
+whatever it last got is the defect. A missing or incomplete fixture **fails**; it never skips.
+A new coverage check derives the concept set from `primitives` and fails if a fixture predates a
+tag added there, which is P8.6's hand-written list and P8.55's hand-maintained unit words one
+layer down.
+
+**Correction.** v64's own account said "0 checks ran before; 16 run and pass now". The 16 does
+not reproduce: v64 offline emits 23 checks of which 22 pass. Superseded on row P8.1.
+
+**691 checks across eleven suites, all green with the network blocked.**
+
 ## v64 — 2026-08-31 · The arithmetic pass, run twice: 79 defects under one lens, 59 closed
 
 Pass 5 of the audit loop. Lens **L1 — arithmetic and units**: every formula recomputed by hand

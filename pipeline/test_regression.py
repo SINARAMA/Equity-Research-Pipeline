@@ -1,5 +1,6 @@
 """pipeline/test_regression.py — C11. Verified to FIRE, not merely to pass."""
 import os, sys, os, zipfile, shutil, tempfile
+import glob, json
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import regression as R
 
@@ -366,24 +367,6 @@ else:
 # the block above also proves, from different evidence. Neither is deleted: two
 # independent reproductions of one defect are worth more than one.
 # ---------------------------------------------------------------------------
-# v64 / P8.1 — THE SECOND LEG'S BLOCK STOOD HERE AND IS NOT RUN. It asserted the OTHER
-# design: that with data.sec.gov unreachable test_identity SKIPS its seven live filers,
-# prints a third `N skipped` column and EXITS 0, so an off-network operator can still build.
-# This merge kept the first leg's design instead — no fixture and no network is a FAILED
-# check and a blocked build, because a release that cannot execute its integration evidence
-# has not verified it, which is C0's argument one level up. The two are not reconcilable:
-# one exits 0 on an unreachable host and the other does not.
-# Nothing is lost by removing the checks: the second leg's claim, its measurement and its
-# design are recorded on row P8.1 in pipeline/defects.py, which is OPEN — because neither
-# leg actually closed it. The first leg recovers the 16 offline checks the URLError used to
-# destroy and still blocks; the second unblocks the build by not running the evidence.
-# WHAT CLOSES IT is neither: one networked run recording the seven companyfacts payloads
-# into harvest/companyfacts/, which test_identity already prefers over the network and which
-# the failing check prints the exact command for. They may not be synthesised.
-# (The second leg's summary line would also have broken release.sh's own receipt: P8.2
-# anchored suite_count to a WHOLE-LINE `N passed, M failed`, and `, K skipped` does not match
-# it, so the build would have aborted on an unparsable count. Recorded on the row.)
-
 print("\n-- v64 / P8.81: the gate is TOLD which package precedes this one")
 # P8.35 staged the build into a hidden dir; P8.57 gave C14 a limb that finds the previous
 # register beside the package under test. Together they put both C14 prior limbs to sleep on
@@ -413,6 +396,74 @@ ok(len(_gatecalls) == 2 and all("STOCK_ANALYSIS_TREE" in l for l in _gatecalls),
    "STOCK_ANALYSIS_TREE — the branch may not drop the other thing the gate needs",
    str([" ".join(l.split())[:80] for l in _gatecalls]))
 
+print("\n-- v65 / P8.1: the suite runs with NO NETWORK, and runs EVERYTHING")
+# THE THREE-POINT MEASUREMENT, all with outbound sockets blocked and no fixtures present:
+#   v63  0 checks emitted — the file died at its first urlopen and took the synthetic half with it
+#   v64  23 emitted, 1 failed, ZERO live-filer checks, exit 1 — the build stayed blocked
+#   v65  56 emitted, 0 failed, all 26 live-filer checks ran, exit 0
+# (The v64 narrative said "16 run and pass now". It does not reproduce: the recovered synthetic
+# half is 22 checks in 23 emitted. Corrected on row P8.1 rather than left standing.)
+import re as _re81
+_TI81 = os.path.join(HERE, "pipeline", "test_identity.py")
+_NONET = '\nimport socket, os, urllib.request\nclass Offline(OSError): pass\n_rc = socket.socket.connect\ndef _blk(self, addr, *a, **k):\n    h = addr[0] if isinstance(addr, (tuple, list)) else str(addr)\n    if isinstance(h, str) and (h.startswith("127.") or h in ("::1", "localhost")):\n        return _rc(self, addr, *a, **k)\n    raise Offline(f"[nonet] connect {addr!r} BLOCKED")\nsocket.socket.connect = _blk\nsocket.create_connection = lambda *a, **k: (_ for _ in ()).throw(Offline("[nonet] BLOCKED"))\nsocket.getaddrinfo = lambda *a, **k: (_ for _ in ()).throw(Offline("[nonet] DNS BLOCKED"))\nurllib.request.urlopen = lambda *a, **k: (_ for _ in ()).throw(Offline("[nonet] urlopen BLOCKED"))\nfor _v in ("HTTP_PROXY","HTTPS_PROXY","http_proxy","https_proxy","ALL_PROXY","all_proxy"):\n    os.environ.pop(_v, None)\n'
+
+_stub81 = tempfile.mkdtemp()
+try:
+    open(os.path.join(_stub81, "sitecustomize.py"), "w").write(_NONET)
+    _env81 = dict(os.environ)
+    _env81["PYTHONPATH"] = _stub81 + os.pathsep + _env81.get("PYTHONPATH", "")
+    for _v in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+        _env81.pop(_v, None)
+    _r81 = _sp.run([sys.executable, _TI81], cwd=os.path.join(HERE, "pipeline"),
+                   env=_env81, capture_output=True, text=True, timeout=600)
+    _o81 = _r81.stdout + _r81.stderr
+    _emitted = _re81.findall(r"^  (PASS|FAIL)  ", _o81, _re81.M)
+    _live = len(_re81.findall(r"verdict (?:PASS|RAISE)|in-window failures|out-of-window recorded"
+                              r"|AOS flags|AOS does NOT|AOS breaks|POOL's units|POOL has no tagged",
+                              _o81))
+    ok(_r81.returncode == 0,
+       "P8.1  test_identity EXITS 0 with every outbound socket, DNS lookup and urlopen blocked "
+       "— it used to die at its first data.sec.gov fetch, so release.sh could not build "
+       "off-network at all and the gate's verdict depended on a third party's uptime",
+       f"rc={_r81.returncode} tail={_o81.strip().splitlines()[-3:]}")
+    ok(_emitted and "FAIL" not in _emitted,
+       "P8.1  and every check it emits PASSES offline — no check is lost, none is skipped",
+       f"{_emitted.count('PASS')} PASS / {_emitted.count('FAIL')} FAIL")
+    ok(_live == 26,
+       "P8.1  ALL 26 LIVE-FILER CHECKS RAN offline — 7 filers x (verdict, in-window, "
+       "out-of-window) + 5 instrument-soundness. v63 ran 0 of them and v64 ran 0 of them; "
+       "they are the evidence the fixtures exist to carry",
+       f"{_live} live-filer checks emitted")
+    ok("SKIP" not in _o81,
+       "P8.1  and the word SKIP appears NOWHERE in the output — a suite that reports green "
+       "while standing checks down is the pattern this project has found three times "
+       "(P8.1, P8.47, P8.81)")
+finally:
+    shutil.rmtree(_stub81, ignore_errors=True)
+
+# THE DEFAULT PATH MAY NOT REACH FOR A SOCKET. Static, because the check above proves the
+# behaviour on THIS tree and this one proves the shape a future edit has to keep.
+_tisrc = open(_TI81, encoding="utf-8").read()
+_tibody = "\n".join(l for l in _tisrc.split("\n") if not l.lstrip().startswith("#"))
+ok(_tibody.count("xbrl.companyfacts(") == 1,
+   "P8.1  exactly ONE call to xbrl.companyfacts survives in the suite",
+   f"{_tibody.count('xbrl.companyfacts(')} calls")
+ok(_re81.search(r'os\.environ\.get\(REFRESH_ENV\) == "1":\s*\n(?:.*\n)?\s*print\('
+                r'(?:.*\n)*?\s*return xbrl\.companyfacts\(cik\)', _tibody) is not None,
+   "P8.1  and it sits behind the explicit STOCK_ANALYSIS_REFRESH_FIXTURES opt-in, so the "
+   "default path cannot reach the network even by accident",
+   _tibody[_tibody.find("REFRESH_ENV) =="):][:120].replace("\n", " "))
+_fixdir = os.path.join(HERE, "harvest", "companyfacts")
+_fx = sorted(glob.glob(os.path.join(_fixdir, "CIK*.json"))) if os.path.isdir(_fixdir) else []
+ok(len(_fx) == 7, "P8.1  all seven fixtures are committed", f"{len(_fx)} files in {_fixdir}")
+_prov = []
+for _f in _fx:
+    _d = json.load(open(_f, encoding="utf-8")).get("_provenance", {})
+    _prov.append(bool(_d.get("source_url")) and bool(_d.get("fetched_utc"))
+                 and _d.get("source_url", "").startswith("https://data.sec.gov/"))
+ok(_fx and all(_prov),
+   "P8.1  each fixture records its SOURCE URL and FETCH DATE, so a later run can tell how "
+   "stale it is and what to re-fetch", f"{sum(_prov)}/{len(_fx)} carry provenance")
 
 import io, contextlib
 import consistency as C

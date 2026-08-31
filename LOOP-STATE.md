@@ -1,7 +1,7 @@
 # LOOP STATE
 
     STATUS: RUNNING
-    CURRENT VERSION: v64
+    CURRENT VERSION: v65
     PASSES COMPLETED: 1          <- passes completed IN THIS LOOP; the loop opened at v63
     CONSECUTIVE CLEAN PASSES: 0
     LENSES USED: L1 (arithmetic and units)
@@ -74,11 +74,11 @@ would settle it.
 _(append one row per pass: number · lens · found · fixed · carried · CLEAN? · version built ·
 negative control result)_
 
-## Still open at v64 — 28 rows
+## Still open at v65 — 27 rows
 
-Seven carried in (P6.14, P7.1–P7.5, P7.10) and twenty-one opened by pass 5: P8.1, P8.9, P8.14,
+Seven carried in (P6.14, P7.1–P7.5, P7.10) and twenty opened by pass 5: P8.9, P8.14,
 P8.17, P8.19, P8.20, P8.21, P8.27, P8.31, P8.34, P8.44, P8.45, P8.50, P8.51, P8.53, P8.54,
-P8.56, P8.65, P8.67, P8.79, P8.80. **Five are BLOCKING: P7.3, P7.10, P8.1, P8.19, P8.21.**
+P8.56, P8.65, P8.67, P8.79, P8.80. **Four are BLOCKING: P7.3, P7.10, P8.19, P8.21.** P8.1 CLOSED in v65 — the gate runs offline.
 
 | ID | Sev | What |
 |---|---|---|
@@ -89,7 +89,6 @@ P8.56, P8.65, P8.67, P8.79, P8.80. **Five are BLOCKING: P7.3, P7.10, P8.1, P8.19
 | P7.4 | serious | The Alpha Vantage budget table's "hard ceiling 5" against rule 220's measured "3 calls per route-(c) F1 run". |
 | P7.5 | serious | `sources.failed()` calls `pin()`, never `pin_for_route()`, so on route (a) it names the route-(c) provider. |
 | P7.10 | **blocking** | **ARCHITECTURAL, owner's call.** `consensus.py` writes its vendor cache inside the package and 10 files ship inside the skill under C8's byte check. |
-| P8.1 | **blocking** | `test_identity` still depends on live `data.sec.gov` for seven filers. **Neither leg closed it** — see below. |
 | P8.19 | **blocking** | The derived-EBIT GROSS branch ships an uncertified subtotal bridge that `certify_annual_bridge` scores 40% wrong on the PPG shape, while the NET branch three lines below refuses on identical data. |
 | P8.21 | **blocking** | **OWNER'S CALL.** `RAW_LEG_TOL` 0.05 was never made commensurable with `HEADLINE_TOL` 0.5, so switching to the raw basis *relaxes* the ship test about 3× exactly where it should tighten it. Two defensible resolutions are in the register row. Not touched. |
 | P8.67 | serious | **OWNER'S CALL.** 218(ii)'s giveback corridor can put the BASE terminal margin below the BEAR one. |
@@ -147,24 +146,19 @@ raise; the named `None` shipped because a raise takes BREADTH down with it, and 
 argument is **P8.79**. `ddm(g_term)` — the shared growth guard shipped, and whether the DDM path
 should additionally refuse a negative terminal growth is **P8.80**.
 
-**P8.1 is the one thing neither leg fixed, and the merge did not fix it either.** The first leg
-made the live-filer block a function, called last, fixture-first: the 16 offline checks that a
-denied CONNECT used to destroy now run and report, and with no fixture and no network the suite
-still FAILS and the build still stops. The second leg made it SKIP instead — a third `N skipped`
-column, every skip printed and named, none counted as a pass — so an off-network operator can
-build. **The merge kept the first.** A release that cannot execute its integration evidence has
-not verified it, which is C0's argument one level up; and the second leg's summary line would
-have broken `release.sh`'s own receipt, because P8.2 anchored `suite_count` to a whole-line
-`N passed, M failed` and `, K skipped` does not match it. The second leg's design, measurement
-and test block are recorded on row P8.1, which stays **OPEN**.
+**P8.1 is CLOSED in v65, and by neither leg's design.** Both legs argued about what to do when
+the seven `companyfacts` payloads are MISSING — one failed loudly and still blocked the build,
+the other skipped and unblocked it by not running the evidence. Neither made them present.
+Measured with every outbound socket, DNS lookup and `urlopen` blocked: **v63 emitted 0 checks,
+v64 emitted 23 with 1 failure and 0 of the 26 live-filer checks, v65 emits 56 with 0 failures
+and all 26 live-filer checks, exit 0.** `harvest/companyfacts/` carries the seven payloads
+trimmed to the five concepts `primitives` reaches, 22.1 MB down to 329 KB, every value verbatim
+and the full-vs-trimmed equivalence proven rather than argued. The network path is
+`harvest/refresh_companyfacts.py` and nothing else. *(v64's account of this said "16 run and
+pass now"; it does not reproduce and is superseded on the row.)*
 
-**What actually closes P8.1 is neither design**: one networked run recording the seven
-`companyfacts` payloads into `harvest/companyfacts/`, which `test_identity` already prefers over
-the network and whose exact command the failing check prints. **They may not be synthesised** —
-the expected verdicts (FAST's 0.4955 ratio, POOL's 2009 share counts in thousands) are facts
-about real filings, and a fabricated fixture would make the test tautological.
-
-Suites: **675 checks across eleven files**, up from 452 at v63. All eleven pass.
+Suites: **691 checks across eleven files**, up from 452 at v63. All eleven pass — and all
+eleven pass with the NETWORK BLOCKED, which no release before v65 could do.
 `f1_engine.selftest()` and `constants.conformance_report()` both pass after being strengthened.
 
 Pass 5 is **NOT CLEAN**: it added twenty-one new OPEN rows and the manifest against v63 says
