@@ -110,6 +110,54 @@ ok(z["breadth"] == 0.0, "zero revisions WITH real coverage is a genuine 0.0, not
 raises(lambda: R.read_revisions({}), "receptivity.no_revisions", "empty payload raises")
 b = g
 
+print("\n-- v64 / P8.24: the 30-day drift had a SIGNED denominator and a truthiness guard")
+# `(avg - avg30) / avg30` divides by a base that goes negative, so every loss-making name's
+# drift carried the wrong sign; and `if (avg and avg30)` tested the NUMERATOR for truthiness,
+# so a consensus collapsing to exactly 0.0 -- a real -100% -- was reported as no reading.
+_dpay = lambda a, b: {"payload": {"estimates": [
+    {"horizon": "fiscal year", "date": "2026-12-31", "eps_estimate_analyst_count": 20,
+     "eps_estimate_revision_up_trailing_30_days": 5,
+     "eps_estimate_revision_down_trailing_30_days": 1,
+     "eps_estimate_average": a, "eps_estimate_average_30_days_ago": b}]}}
+_dr = lambda a, b: R.read_revisions(_dpay(a, b), as_of="2026-06-30")
+_imp = _dr(-0.50, -1.00)
+ok(abs(_imp["drift"] - 0.50) < 1e-9,
+   "A LOSS-MAKER IMPROVING -1.00 -> -0.50 DRIFTS +0.50 — it read -0.5, the wrong sign, on "
+   "every loss-making name in the certified envelope", str(_imp["drift"]))
+_wor = _dr(-1.00, -0.50)
+ok(abs(_wor["drift"] + 1.00) < 1e-9,
+   "and -0.50 -> -1.00 drifts -1.00, where it read +1.0", str(_wor["drift"]))
+_col = _dr(0.0, 0.50)
+ok(_col["drift"] is not None and abs(_col["drift"] + 1.00) < 1e-9,
+   "a consensus collapsing +0.50 -> 0.00 is a genuine -100%, not a missing reading — the "
+   "guard tested `avg` for truthiness and 0.0 is a number an analyst published",
+   str(_col["drift"]))
+_cross = _dr(0.40, -0.10)
+ok(_cross["drift"] is None and "drift_basis" in _cross
+   and _cross["drift_basis"].startswith("REFUSED"),
+   "A LOSS CROSSING INTO PROFIT REFUSES BY NAME — it returned -5.0, and a bare abs() would "
+   "return +5.0, both statements about how small the prior loss was",
+   str(_cross.get("drift")) + " / " + str(_cross.get("drift_basis"))[:40])
+_zero = _dr(0.40, 0.0)
+ok(_zero["drift"] is None and "drift_basis" in _zero
+   and _zero["drift_basis"].startswith("REFUSED"),
+   "a zero 30-day-ago base refuses too — there is no base to measure a change against")
+_nodata = R.read_revisions({"payload": {"estimates": [
+    {"horizon": "fiscal year", "date": "2026-12-31", "eps_estimate_analyst_count": 20,
+     "eps_estimate_revision_up_trailing_30_days": 5,
+     "eps_estimate_revision_down_trailing_30_days": 1}]}}, as_of="2026-06-30")
+ok(_nodata["drift"] is None and "drift_basis" in _nodata
+   and _nodata["drift_basis"].startswith("NO DATA"),
+   "AND A REFUSAL IS DISTINGUISHABLE FROM NO DATA — both are None and only `drift_basis` "
+   "says which", str(_nodata.get("drift_basis"))[:50])
+ok("drift_basis" in z and z["drift_basis"].startswith("NOT COMPUTED"),
+   "the zero-revision branch says its None is 'not computed', not a zero drift")
+ok(abs(_dr(-0.10, 0.50)["drift"] + 1.20) < 1e-9,
+   "a POSITIVE base is untouched: +0.50 -> -0.10 is -120%, an ordinary percent change",
+   str(_dr(-0.10, 0.50)["drift"]))
+ok(g["drift"] > 0 and "drift_basis" in g and g["drift_basis"].startswith("(avg - avg30)"),
+   "and the live GOOGL payload still reads positive, on a stated basis", str(g["drift"]))
+
 print("\n-- receptivity(): the half-score is not a licence")
 raises(lambda: R.receptivity(revisions=b), "receptivity.input_absent",
        "STRICT RAISES when a live source is skipped")

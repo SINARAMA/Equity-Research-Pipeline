@@ -197,6 +197,49 @@ def read_short_interest(payload, adv_shares=None):
 
 
 # ---------------------------------------------------------------- input 1 · estimate revisions
+# v64 · P8.24. THE DRIFT WAS ONE INLINE EXPRESSION IN `read_revisions`, DIVIDING BY A SIGNED
+# BASE BEHIND A TRUTHINESS GUARD, and it was wrong in three separate ways.
+#   * THE DENOMINATOR WENT NEGATIVE. On a loss-making name -- avg30 = -1.00 improving to
+#     avg = -0.50 -- a signed base flips the sign of the reading: it returned -0.50 for an
+#     IMPROVEMENT, and +1.00 for -0.50 deteriorating to -1.00. Every loss-maker's drift
+#     carried the wrong sign, and rule 200's `c` axis reads the sign.
+#   * THE GUARD TESTED THE NUMERATOR FOR TRUTHINESS, so it was False at avg = 0.0 and a
+#     consensus collapsing +0.50 -> 0.00 -- a genuine -100% -- was reported as NO READING AT
+#     ALL. The test is `is not None` now: 0.0 is a number an analyst published.
+#   * A REFUSAL AND AN ABSENCE WERE THE SAME None. Both are still None, because BREADTH, not
+#     drift, is the reading rule 200 asks for and killing the whole read over a secondary
+#     field trades one loss for another; but `drift_basis` now names which, so neither can be
+#     read as the other, nor as a zero. That is `sources.py:911`'s contract -- "it never
+#     returns a partial silently" -- applied to a field that is allowed to be absent.
+# THE BASE IS |avg30|, EXCEPT THAT A LOSS CROSSING INTO PROFIT REFUSES. Where avg30 > 0 the
+# quantity is an ordinary percent change and is assertable at any avg, including a crossing
+# DOWN into loss: the base is a real positive estimate. Where avg30 < 0 the base is a LOSS
+# MAGNITUDE and the ratio means "fraction of the prior loss recovered" -- assertable while the
+# estimate is still a loss, and NOT assertable once it crosses into profit, because a profit is
+# not commensurable with the size of the loss it replaced and the number explodes off however
+# small that loss was: -0.10 -> +0.40 returned -5.0, and +5.0 under a bare abs() is no better,
+# being a statement about the prior loss being small rather than about the revision. Never
+# assert below your resolution -- so that case REFUSES, by name.
+def _drift(avg, avg30):
+    """The 30-day consensus drift, with the ONE LINE that says what kind of answer it is."""
+    if avg is None or avg30 is None:
+        return None, ("NO DATA: the row carries no "
+                      + " and no ".join(nm for nm, v in
+                                        (("eps_estimate_average", avg),
+                                         ("eps_estimate_average_30_days_ago", avg30))
+                                        if v is None))
+    if avg30 == 0:
+        return None, ("REFUSED: the 30-day-ago consensus is 0.0, so there is no base to "
+                      "measure a change against — a ratio on a zero base is not a reading")
+    if avg30 < 0 < avg:
+        return None, (f"REFUSED: the consensus crossed zero, {avg30} -> {avg}. The base is a "
+                      f"LOSS magnitude and a profit is not a fraction of it; the ratio would "
+                      f"be a statement about how small the prior loss was")
+    return (round((avg - avg30) / abs(avg30), 4),
+            f"(avg - avg30) / |avg30|, {avg30} -> {avg}: the base is a MAGNITUDE, so the sign "
+            f"of the reading is the direction of the revision on a loss-maker too")
+
+
 def read_revisions(estimates_payload, as_of=None):
     """Breadth of estimate revisions on the CURRENT fiscal year, from Alpha Vantage's
     EARNINGS_ESTIMATES — the call rule 200b already makes mandatory on route (c).
@@ -261,13 +304,17 @@ def read_revisions(estimates_payload, as_of=None):
                         f"{n_an:.0f} analysts and no revisions — below resolution")
         return dict(up=0.0, down=0.0, breadth=0.0, n=0, analysts=n_an,
                     fy_end=str(row.get("date")), drift=None,
+                    # v64 · P8.24: this branch published `drift=None` with nothing to say which
+                    # of "not computed", "no data" and "refused" it meant. It reports breadth
+                    # only and now says so, so a None here can never be read as a zero drift.
+                    drift_basis="NOT COMPUTED: the zero-revision branch reports breadth only",
                     provenance="EARNINGS_ESTIMATES (Alpha Vantage, 200b-mandatory)")
 
     avg, avg30 = _n("eps_estimate_average"), _n("eps_estimate_average_30_days_ago")
-    drift = round((avg - avg30) / avg30, 4) if (avg and avg30) else None
+    drift, drift_basis = _drift(avg, avg30)
     return dict(up=up, down=down, breadth=round((up - down) / tot, 4), n=int(tot),
                 analysts=_n("eps_estimate_analyst_count"),
-                fy_end=str(row.get("date")), drift=drift,
+                fy_end=str(row.get("date")), drift=drift, drift_basis=drift_basis,
                 provenance="EARNINGS_ESTIMATES (Alpha Vantage, 200b-mandatory)")
 
 
