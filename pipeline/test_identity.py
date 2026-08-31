@@ -654,5 +654,23 @@ for _tk, _cik, *_ in CASES:
           f"{_pv.get('fetched_utc', '(no date)')}  {_pv.get('source_url', '(no url)')}")
 live_filer_checks()
 
+
+# v67 / P9.70: `raise SourcingRaise(f"no {tag} facts", ...)` carried NO code, in a module where
+# every other raise carries one, so interventions.Handler could only log it as 'unclassified' —
+# and per P9.46 an unclassified raise then DEFAULTS to the promotable class. Found while fixing
+# P9.38, one line from the split-normalisation guard, and it is the P9.34 species in the sibling
+# module: the two entry points that answer "this filer has no per-share facts at all" were the
+# two the classification pass missed.
+def _p9_70():
+    try:
+        P.per_share_normalized({"facts": {"us-gaap": {}}})
+    except SourcingRaise as e:
+        return getattr(e, "code", None) == "per_share.no_facts"
+    return False
+check("P9.70  a filer with no per-share facts raises a CODED refusal — it was a bare "
+      "SourcingRaise carrying no .code, which interventions.Handler logs as 'unclassified', "
+      "and an unclassified raise defaults to the class that PERMITS promotion (P9.46)",
+      _p9_70())
+
 print(f"\n{'='*58}\n  {ok} passed, {fail} failed\n{'='*58}")
 sys.exit(1 if fail else 0)
