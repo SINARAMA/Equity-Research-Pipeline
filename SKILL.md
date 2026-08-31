@@ -986,9 +986,7 @@ Analysis drifts optimistic because bullish material is more abundant and more ar
 
 # The Two-Factor Investment Opportunity Score
 
-> **Score = 0.70E + 0.30Q**  *(owner-set 2026-08-29, v33 — two scored factors; governance & insiders: reported, never scored)*
->
-> *(P11.38, v69 — this heading read ~~The Four-Factor Investment Opportunity Score~~ two lines above the weight table that names the two scored factors and strikes M and S as dissolved v33. The heading is the section's own title, so it is the site a reader takes the factor count from before reading the table beneath it; it is **superseded**. `scripts/constants.py`'s weight block cites this heading by name in a comment and that citation moves with it.)*
+> **Score = 0.70E + 0.30Q**  *(owner-set 2026-08-29, v33 — two scored factors; governance & insiders: reported, never scored)* *(P11.38, v69 — the heading above read ~~The Four-Factor Investment Opportunity Score~~, two lines above this very line and above a weight table that strikes M and S as dissolved v33. A heading is the site a reader takes the factor count from before reading the table beneath it; it is **superseded**. `scripts/constants.py`'s weight block cites this heading by name in a comment and that citation moves with it. The correction is folded into this line rather than added as a new one: `SKILL.md:NNN` citations live in `scripts/` and `pipeline/` and nothing checks them, so an edit here that adds lines silently invalidates every citation below it — P11.55.)*
 
 | Factor | Weight | What it asks |
 |---|---:|---|

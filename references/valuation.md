@@ -305,12 +305,14 @@ Never reverse-engineer `r` to hit a valuation. Show this table in every memo con
 | × Beta | x.xx | Named provider, index and window (e.g. 5-yr monthly vs MSCI World). State the figure used where sources disagree materially |
 | × Equity risk premium | x.x% | Named source and most recent published vintage |
 | = Systematic risk premium | x.x% | β × ERP |
-| + Country risk premium | x.x% | Revenue-weighted; 0 for pure developed-market revenue |
+| + Country risk premium | x.x% | Revenue-weighted; 0 for pure developed-market revenue. **Field `country_risk_premium`** — pinned to Damodaran's `datafile/ctryprem.html` in `sources.REGISTRY` (P11.26, v69; the row is named by its field key so this printed table and `sources.KE_BUILD_UP` agree by string and not by inference) |
 | + Size premium | x.x% | Micro <$300M market cap +2.0%; small $300M–$2B +1.0%; zero above $2B. Bucket assessed at Phase 0 as an entity-level profile fact, disclosed |
 | + Illiquidity premium | x.x% | **Separate condition, any size, additive:** trailing-3-mo median daily dollar volume <$5M or free float <20% of shares outstanding → +3.0% |
 | **= Cost of equity** | **x.x%** | |
 | After-tax cost of debt / weight | x.x% / xx% | Only where WACC is the correct rate |
 | **= Discount rate applied** | **x.x%** | State: cost of equity or WACC |
+
+> **Every printed row of this table is served by a pinned field EXCEPT the illiquidity premium, and that exception is stated here rather than left to be discovered (P11.56, v69, OPEN).** Its two triggers — a trailing-three-month median daily dollar volume and a free float — are served by **no registry row at all**: the pinned ten-year series carries closes and no volume, and float appears only inside a route-(a) short-interest reading. The row fires a flat **+3.0%** on the cost of equity, which reprices every DCF cell and both exit ladders, so the gap is material and it is **REGISTERED, NOT RESOLVED** — choosing a volume feed and a float provider is a pin decision, and rule 220 makes a pin a release with a CHANGELOG line and a C1 entry, never a side effect of a neighbouring fix. `sources.KE_BUILD_UP` declares the row `KE_UNPINNED` with its reason, so C9 can see it. **A run that must print this row states which reading it applied and that neither input is pinned.**
 
 ### Idiosyncratic risk is modelled, never discounted
 

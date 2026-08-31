@@ -115,7 +115,7 @@ def _routes(S):
     return routes
 
 
-def check(verbose=True, with_decisions=False):
+def check(verbose=True, with_decisions=False, root=None):
     """Run the spec against itself.
 
     Returns `problems` (blocking) — or `(problems, decisions)` when `with_decisions=True`.
@@ -505,6 +505,102 @@ def check(verbose=True, with_decisions=False):
     return (problems, decisions) if with_decisions else problems
 
 
+def _corpus(root=None):
+    """The twelve Phase-0 documents AS SHIPPED — SKILL.md plus references/*.md.
+
+    v69 / P11.49: C13 had no reader at all. `open(` did not appear in this file, so the 602
+    unit-bearing quantities in the 611,456-character rulebook were outside the entire gate's
+    denominator. A corpus that is not there RAISES, coded: this limb's whole subject is that a
+    check which examined nothing has not passed, and returning `{}` here would make it pass by
+    examining nothing."""
+    root = ROOT if root is None else root
+    out = {}
+    for p in ([os.path.join(root, "SKILL.md")]
+              + sorted(glob.glob(os.path.join(root, "references", "*.md")))):
+        if os.path.exists(p):
+            out[os.path.relpath(p, root)] = open(p, encoding="utf-8").read()
+    if not out:
+        raise CrossRuleError(
+            "C13-CORPUS-ABSENT",
+            f"C13 found no Phase-0 documents under {root!r}: no SKILL.md and nothing in "
+            f"references/. Limb 6 compares the values the rulebook states for each governed "
+            f"quantity, and it cannot do that against a corpus that is not there. Point C13 at "
+            f"the extracted package (rule 219), not at a directory beside it.")
+    return out
+
+
+# WORDS THE CORPUS WRITES ITS SMALL COUNTS IN. `memo.md:57` says "Five years or more" where
+# `research.md:245` says "over three years", and a limb that only read digits would compare
+# neither of them (v69 / P11.49).
+_WORD_NUMBER = {"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+                "seven": 7, "eight": 8, "nine": 9, "ten": 10, "twelve": 12}
+
+
+def _value(raw):
+    """One captured value, normalised so `0.70`, `70` and `seventy` cannot masquerade as three
+    different readings of one number. Returns a canonical STRING; a token that is neither a
+    number nor a number-word RAISES rather than being dropped, because a form that captured
+    something unreadable has stopped comparing what it claims to compare."""
+    t = raw.strip().lower().replace(",", "")
+    if t in _WORD_NUMBER:
+        return f"{float(_WORD_NUMBER[t]):g}"
+    try:
+        return f"{float(t):g}"
+    except ValueError:
+        raise CrossRuleError(
+            "C13-QUANTITY-UNREADABLE",
+            f"a GOVERNED_QUANTITIES form captured {raw!r}, which is neither a number nor a "
+            f"number-word. Narrow the form: a capture C13 cannot read is a statement it is not "
+            f"comparing, and silently skipping it is how a denominator goes to zero unseen.")
+
+
+def _superseded_near(text, a, b):
+    """Is this occurrence STRUCK rather than live instruction?
+
+    The rulebook's authoring style puts the correction marker inside the corrected paragraph and
+    quotes the old wording verbatim beside it — `read “At 20% it is the second-heaviest factor”`
+    — so a limb reading numbers out of prose reads the CORRECTED value and the SUPERSEDED one
+    side by side unless it knows the difference. The markers and the 200-character range are
+    C1's, imported rather than copied: two definitions of "struck" that merely agree today is
+    how the price wall came to have two halves (P8.49)."""
+    import consistency as K
+    ls = text.rfind("\n", 0, a) + 1
+    le = text.find("\n", b)
+    if le == -1:
+        le = len(text)
+    seg = text[max(ls, a - K.SUPERSESSION_WINDOW):min(le, b + K.SUPERSESSION_WINDOW)]
+    return any(m in seg for m in K.SUPERSEDED)
+
+
+def quantity_statements(root=None):
+    """{quantity id: [(value, 'file:line', snippet), ...]} over the LIVE corpus.
+
+    Every governed quantity, every place the corpus states it, with struck text excluded. This
+    is the denominator limb 6 declares: the number of statements actually compared."""
+    docs = _corpus(root)
+    out = {qid: [] for qid, _what, _forms in GOVERNED_QUANTITIES}
+    for qid, _what, forms in GOVERNED_QUANTITIES:
+        for path, text in docs.items():
+            for form in forms:
+                for m in re.finditer(form, text):
+                    if _superseded_near(text, m.start(), m.end()):
+                        continue
+                    ln = text.count("\n", 0, m.start()) + 1
+                    out[qid].append((_value(m.group(1)), f"{path}:{ln}",
+                                     text[m.start():m.end()].strip()))
+    return out
+
+
+def register_status():
+    """{defect id: status} from the register SHIPPED IN THIS PACKAGE.
+
+    `r["status"]` is indexed and the import is not guarded: the excuse mechanism below decides
+    whether a contradiction blocks the build, so a register it cannot read must make C13
+    STRICTER by failing, never looser by excusing everything."""
+    import defects as D
+    return {r["id"]: r["status"] for r in D.DEFECTS}
+
+
 def open_decisions():
     """Contradictions C13 has found but will not auto-correct, because resolving them changes
     a pinned construction. Reported on every release; never silently carried."""
@@ -568,6 +664,97 @@ DEPENDS = {
     "beta_own":              ["price_history_10y", "benchmark_history_10y"],
     "beta_industry":         ["beta_industry_ff"],
     "multiple_percentile":   ["current_close"],
+}
+
+# ---------------------------------------------------------------------------------------------
+# THE GOVERNED QUANTITIES (v69 / P11.49).
+#
+# `(id, what it is, [statement forms])`. Each form is a regex with EXACTLY ONE group, which
+# captures the value; the id is the quantity, not the phrasing. That distinction is the whole
+# difference between this table and C1's: C1 lists PHRASINGS ALREADY FOUND WRONG, so it can only
+# ever catch a defect that has already been found once, and 43 of the register's 55 corrected
+# prose rules have no entry at all. This table lists the QUANTITY, and every place the corpus
+# states it is then compared mechanically — so P6.8's "Factor Q at 20%", re-inserted into
+# `memo.md` at a second live site while `scoring.md:163`'s corrected "At 30%" stays put, is a
+# quantity with two values and fails, without anyone having written that phrasing down.
+#
+# THE FORMS ARE THE CORPUS'S OWN, taken from it rather than invented, exactly as P8.55 took
+# C11's rule-citation forms from the corpus. Two of them are worth their notes:
+#   * the weight vector is matched only where NOTHING FOLLOWS the Q term — `0.70E + 0.30Q` and
+#     not `0.60E+0.20Q+0.10M+0.10S`. The v5 four-factor vector is LIVE text in five places
+#     (the calibration protocol requires every backtest to state the score under both weight
+#     versions), and reading its 0.60 as this quantity would report a contradiction where the
+#     corpus is doing exactly what it is told to do.
+#   * the primitive count is matched only where the word `primitives` stands beside it. The
+#     `resolved n/10` receipt at `data-sources.md:510` counts `xbrl.CONCEPTS`, which is a
+#     DIFFERENT LIST — that conflation is P11.47 and it is a naming defect, not one number
+#     stated twice, so it is not decided here.
+GOVERNED_QUANTITIES = [
+    ("factor-E-weight",
+     "Factor E's weight in the live score vector (0.70E + 0.30Q, frozen since v33)",
+     [r"\b0\.(\d\d)\s*E\s*\+\s*0\.\d\d\s*Q(?!\s*[\+0-9])",
+      r"Factor E[^\n]{0,80}?\((\d{2})%\)",
+      r"\bE at \*{0,2}(\d{2})%"]),
+    ("factor-Q-weight",
+     "Factor Q's weight in the live score vector",
+     [r"\b0\.\d\d\s*E\s*\+\s*0\.(\d\d)\s*Q(?!\s*[\+0-9])",
+      r"Factor Q[^\n]{0,80}?\((\d{2})%\)",
+      r"\bQ at \*{0,2}(\d{2})%"]),
+    ("scored-factor-count",
+     "how many scored factors the framework has (two since v33, when M and S dissolved)",
+     [r"[Tt]here are \*{0,2}(two|three|four|five)\*{0,2} scored factors",
+      r"\*{0,2}(TWO|two|three|four)\*{0,2} scored factors\b"]),
+    ("primitives-count",
+     "how many primitives the 7-of-9 hard scoring gate counts",
+     [r"\bof (\d+) primitives\b", r"[Pp]rimitives sourced:\s*n\s*/\s*(\d+)",
+      r"\bprimitives n/(\d+)"]),
+    ("primitives-gate-threshold",
+     "how many primitives must be obtainable before a numeric score may be published",
+     [r"[Ff]ewer than (\d+) of \d+ primitives"]),
+    ("structural-bear-gate-cap",
+     "the Factor Q cap the structural-bear gate applies when either limb fires",
+     [r"cap (?:Factor )?Q at \*{0,2}(\d\.\d)"]),
+    ("structural-bear-outyear-cut",
+     "the out-year consensus cut that fires the structural-bear gate's second limb",
+     [r"out-year[^\n]{0,30}?consensus cut (?:of more than|>)\s*\*{0,2}(\d{1,2})%"]),
+    ("market-cap-floor-bn",
+     "the certified universe's market-capitalisation floor, in $bn",
+     [r"\$(\d+)bn (?:certified )?(?:floor|boundary|universe)",
+      r"market cap[^\n]{0,40}?≥\s*\*{0,2}\$(\d+)bn"]),
+    ("exit-T1-score",
+     "the score at which T1 sells half (rule 73's exit plan)",
+     [r"score falls to \*{0,2}(\d\.\d)\*{0,2}\s*(?:—|--)\s*sell half",
+      r"T1 = the score-(\d\.\d) price"]),
+    ("exit-T2-score",
+     "the score at which T2 sells the rest",
+     [r"score falls to \*{0,2}(\d\.\d)\*{0,2}\s*(?:—|--)\s*sell the rest",
+      r"T2 = the score-(\d\.\d) price"]),
+    ("buy-price-score",
+     "the score the buy price is solved for, and the score re-entry requires",
+     [r"price at which the score reads \*{0,2}(\d\.\d)",
+      r"[Rr]e-entry only on a fresh run scoring ≥ \*{0,2}(\d\.\d)"]),
+    ("price-history-years",
+     "how many years of price history the certified export carries",
+     [r"[Pp]rice history \| \*\*(\d+) years\*\*", r"from listing date or (\d+) years",
+      r"\*\*(\d+) years\*\* of (?:daily )?price history"]),
+    ("years-since-high-structural-impairment",
+     "the time since the all-time high that reads as structural impairment",
+     [r"(\w+) years? or more suggests structural impairment",
+      r"over (\w+) years?[^\n]{0,30}?suggests structural impairment"]),
+]
+
+# THE EXCUSE, KEYED TO THE REGISTER (v69 / P11.49, constraint (b)). `{quantity id: register
+# row}`. The row must be OPEN in the SHIPPED `defects.py` for the collision to report instead of
+# blocking — so a disagreement the owner has already been handed is a decision, a disagreement
+# nobody has recorded is a failure, and an excuse whose row has been closed is a failure too.
+# A free-text allowlist here would be the thing this limb was written to replace: it would say
+# "this is allowed" and name nothing that could ever expire.
+KNOWN_DISAGREEMENTS = {
+    # P11.15 (RECORDED, OPEN): memo.md:57 bands the time-since-high diagnostic at "Five years or
+    # more" and research.md:245 at "over three years", leaving 3-to-5 years in no band on one
+    # side and in structural impairment on the other. Prose diagnosis, not a scored input, and
+    # reserved to the owner.
+    "years-since-high-structural-impairment": "P11.15",
 }
 
 # A dual-phase page is allowed ONLY with a written protocol saying how one read serves both.
