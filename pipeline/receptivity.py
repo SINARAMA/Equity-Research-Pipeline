@@ -19,10 +19,8 @@ the correct seam. The runner FETCHES (one named tool call, arguments fixed by th
 contribution). Nothing about the reading is left to the caller's discretion, which is what
 217b requires and what the MUSA legs did not do when they hand-rolled sourcing.
 
-So: `plan(ticker, as_of=...)` returns the exact calls to make. `read_*` takes each raw payload
-AND THE ANALYSIS DATE and returns a decided number with its provenance. `receptivity()`
-combines them or RAISES. All three readers require the as-of date since v67 (P10.6): every
-vendor window here ends at NOW, so the reader is the only place the window can be closed.
+So: `plan(ticker)` returns the exact calls to make. `read_*` takes each raw payload and
+returns a decided number with its provenance. `receptivity()` combines them or RAISES.
 
 --------------------------------------------------------------------------------------------
 THE PRICE-BLIND WALL APPLIES TO THIS MODULE (rule 3b / the route-(c) lock line).
@@ -35,8 +33,6 @@ the answer, so the gate is the phase instead. A run that calls this before its l
 broken the wall whether or not it looked at the number.
 """
 
-import re as _re
-
 RAISE = "receptivity."
 
 
@@ -45,38 +41,6 @@ class Raise(Exception):
     def __init__(self, code, detail=""):
         self.code, self.detail = RAISE + code, detail
         super().__init__(f"{self.code}: {detail}")
-
-
-# v67 · P10.6. OF THE THREE STRUCK-INPUT READERS `c` IS BUILT FROM, EXACTLY ONE TOOK `as_of`.
-# `read_revisions` filtered on it and stated the doctrine in its own docstring -- "THE ROW IS
-# SELECTED BY DATE, NEVER BY POSITION" -- while `read_multiple_percentile(payload,
-# current=None)` and `read_short_interest(payload, adv_shares=None)` had no as-of parameter at
-# all, and `plan()` had none either. So one sibling refused to read its own future and the
-# other two could not do anything else: on 365 weekly bars running 100 -> 300 by 2024-06-30 and
-# then down to 97.84 by 2026, a 2024-06-30 backtest read percentile 0.0 on n=365 with current
-# 97.84, where the reading at that date is 99.6 on n=261 with current 300.2 -- the expectation
-# bar read as the BOTTOM of its five-year range when it was the TOP, and short interest read
-# off a 2026 settlement. `c` is one of three votes on rule 205's rung and `c` enters E directly.
-# The doctrine is extended to both siblings here: every reader takes the analysis date, filters
-# on it, and REFUSES without it, in the same shape `primitives.require_as_of` refuses.
-_ISO_DATE = _re.compile(r"^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?:\b|$)")
-
-
-def _asof(as_of, where):
-    """The analysis date as 'YYYY-MM-DD'. A date nobody supplied is not a date."""
-    if as_of is None or as_of == "":
-        raise Raise("as_of_required",
-                    f"{where} needs the analysis date: it SELECTS which bars are readable, so "
-                    f"it selects the reading. Defaulting to the end of the fetched payload is "
-                    f"how a backtest reads its own future — pass the analysis date "
-                    f"('YYYY-MM-DD').")
-    s = str(as_of)
-    if not _ISO_DATE.match(s):
-        raise Raise("bad_as_of",
-                    f"{where} was handed as_of={as_of!r}, which is not an ISO date. Every "
-                    f"filter in this module is a STRING comparison against it, and '2024-6-1' "
-                    f"sorts after '2024-06-30' — pass 'YYYY-MM-DD'.")
-    return s[:10]
 
 
 # ---------------------------------------------------------------- what the runner must call
@@ -127,79 +91,41 @@ ROUTE_A_REQUESTS = {
 }
 
 
-# v67 · P10.6, the plan's own limb. THE TWO WINDOWED CALLS THIS FUNCTION MANDATES ARE
-# {'window': '5Y'} AND {'limit': 24}, AND BOTH WINDOWS END AT NOW. `plan()` took no as-of, so
-# the analysis date was nowhere in the mandated call and nothing downstream of it could tell a
-# 2024 run's payload from a 2026 one.
-#
-# THE BOUND IS APPLIED AT THE READ, AND THAT IS NOT A COMPROMISE. Neither vendor window can be
-# closed from here without asserting a query parameter this project has not verified against
-# the live tool -- and swapping an unverified default for an unverified argument is not a fix
-# (rule 221: the search SELECTS, the document VERIFIES). So the plan CARRIES the analysis date
-# and names the bound, and all three `read_*` functions REFUSE without it and filter on it.
-# `as_of=None` is a LIVE plan and says so in the row: the vendor window ending at now is then
-# the correct window, exactly as `sources.truncate_series(at=None)` is correct on a live run.
-# It is not a licence to read an undated payload — the readers still refuse.
-def plan(ticker, phase="post_lock", route="c", as_of=None):
-    """The exact calls the runner makes, FOR THE NAMED ROUTE, AS OF A STATED DATE.
+def plan(ticker, phase="post_lock", route="c"):
+    """The exact calls the runner makes, FOR THE NAMED ROUTE.
 
     `phase="pre_lock"` omits every price-bearing request. That omission is the wall.
     `route="a"` returns the FactSet pages, because rule 220 pins them there and a plan that
-    contradicts the pin is worse than no plan.
-    `as_of` is the analysis date. Each row carries it and the bound its reader must apply;
-    omitted, the row says LIVE, and the reader still refuses to read without one."""
+    contradicts the pin is worse than no plan."""
     if phase not in ("pre_lock", "post_lock"):
         raise Raise("bad_phase", phase)
     if route not in ("a", "b", "c"):
         raise Raise("bad_route", route)
-    asof = _asof(as_of, "plan") if as_of is not None else None
     table = ROUTE_A_REQUESTS if route in ("a", "b") else REQUESTS
     out = []
     for key, r in table.items():
         if r["phase"] == "post_lock" and phase == "pre_lock":
             continue
         out.append(dict(key=key, toolkit=r["toolkit"], tool=r["tool"], route=route,
-                        arguments=r["args"](ticker), closes=r["closes"], as_of=asof,
-                        bound=(f"the vendor window ends NOW; the reader TRUNCATES at {asof} — "
-                               f"pass as_of={asof!r} to the `read_*` that consumes this row"
-                               if asof else
-                               "LIVE RUN: no as-of supplied, so the vendor's window ending now "
-                               "IS the window. The reader still requires the analysis date.")))
+                        arguments=r["args"](ticker), closes=r["closes"]))
     return out
 
 
 # ---------------------------------------------------------------- input 3 · multiple percentile
-def _closes(payload, asof):
-    """The 5Y weekly closes AT OR BEFORE `asof`, as (date, price), oldest first.
-
-    v67 · P10.6. This returned BARE PRICES IN PAYLOAD ORDER and used the date field for one
-    thing only -- de-duplicating the bare quote the feed repeats -- so the only date comparison
-    in the whole reader was a row against itself. The dates are kept, checked, filtered and
-    SORTED here, so `read_multiple_percentile` can select by date instead of by position."""
+def _closes(payload):
     g = (((payload or {}).get("data") or {}).get("results") or {}).get("graph") or []
     seen, out = set(), []
     for row in g:
         d, p = row.get("date"), row.get("price")
         if d is None or p is None or d in seen:
             continue                      # the feed repeats the last bar as a bare quote
-        # v67 · P10.6. AN UNDATED BAR CANNOT BE PLACED RELATIVE TO THE ANALYSIS DATE, and the
-        # old reader did not need it to be: it took the last element of the list. A bar whose
-        # date this module cannot compare is not a bar it can admit into an as-of window, and
-        # dropping it silently would leave the percentile short of its own denominator.
-        if not _ISO_DATE.match(str(d)):
-            raise Raise("undated_series",
-                        f"a 5Y weekly bar carries date={d!r}, which is not an ISO date, so it "
-                        f"cannot be placed at or before the as-of date. The percentile is read "
-                        f"BY DATE now, never by position — fix the parse or report this.")
         seen.add(d)
-        out.append((str(d)[:10], float(p)))
-    out = [dp for dp in out if dp[0] <= asof]
-    out.sort(key=lambda dp: dp[0])
+        out.append(float(p))
     return out
 
 
-def read_multiple_percentile(payload, current=None, as_of=None):
-    """Where the level AT THE ANALYSIS DATE sits in its own five-year distribution.
+def read_multiple_percentile(payload, current=None):
+    """Where today's level sits in its own five-year distribution.
 
     Returns the percentile of `current` among the 5Y weekly closes. Reported on the PRICE
     series, which is the multiple series up to the denominator — and the denominator is
@@ -208,72 +134,25 @@ def read_multiple_percentile(payload, current=None, as_of=None):
     honest conversion needs a trailing-EPS series the free feed does not carry, so the run
     either supplies one (`eps_series`, same dates) or takes the price percentile WITH THE
     SUBSTITUTION NAMED. Never assert below your resolution: an unlabelled price percentile
-    presented as a multiple percentile is exactly that error.
-
-    `as_of` IS REQUIRED, on `read_revisions`' precedent: it bounds the distribution AND selects
-    the level compared against it, so it selects the answer."""
-    # v67 · P10.6. `cur = ... else px[-1]` READ TODAY'S LEVEL AS THE LAST ELEMENT OF A LIST, in
-    # the same module whose sibling reader sorts by `settlement_date` before taking its last
-    # row and whose other sibling's docstring says "THE ROW IS SELECTED BY DATE, NEVER BY
-    # POSITION". Two consequences, both measured. (1) The window had no upper bound: at
-    # as_of=2024-06-30 on 365 weekly bars it compared the 2026 close against all 365 of them
-    # and returned percentile 0.0, n=365, current 97.84 -- BOTTOM of the range -- where the
-    # reading at that date is 99.6 on n=261 with current 300.2, the TOP. That is one of the
-    # three votes rule 205 moves a rung on, flipped end to end. (2) The answer depended on
-    # PAYLOAD ORDER: the same 260 observations gave 99.6 ascending and 0.0 newest-first, so two
-    # legs of one acceptance pair could disagree on nothing but the order the vendor replied in.
-    asof = _asof(as_of, "read_multiple_percentile")
-    px = _closes(payload, asof)
+    presented as a multiple percentile is exactly that error."""
+    px = _closes(payload)
     if len(px) < 200:
-        raise Raise("thin_series",
-                    f"{len(px)} weekly closes at or before {asof}; need >=200 for a 5Y read. "
-                    f"A window bounded at the analysis date is SHORTER than the fetched "
-                    f"payload, and it is the bounded one the reading has to stand on.")
-    prices = [p for _, p in px]
-    cur = float(current) if current is not None else px[-1][1]
-    below = sum(1 for p in prices if p < cur)
-    pct = 100.0 * below / len(prices)
-    return dict(percentile=round(pct, 1), n=len(prices), current=cur,
-                low=min(prices), high=max(prices),
-                as_of=asof, current_bar=px[-1][0],
+        raise Raise("thin_series", f"{len(px)} weekly closes; need >=200 for a 5Y read")
+    cur = float(current) if current is not None else px[-1]
+    below = sum(1 for p in px if p < cur)
+    pct = 100.0 * below / len(px)
+    return dict(percentile=round(pct, 1), n=len(px), current=cur,
+                low=min(px), high=max(px),
                 basis="PRICE percentile (multiple percentile requires an EPS series)",
                 provenance="COMPOSIO_SEARCH_FINANCE 5Y weekly")
 
 
 # ---------------------------------------------------------------- input 2 · short interest
-def read_short_interest(payload, adv_shares=None, as_of=None):
-    """Short interest and DAYS-TO-COVER at the latest settlement AT OR BEFORE `as_of`.
-
-    `as_of` IS REQUIRED. POLYGON_GET_SHORT_INTEREST is called with `{'limit': 24}` — 24
-    semi-monthly periods counted back from NOW — so the payload a backtest is handed reaches
-    past its own analysis date and the reader is the only thing that can stop it."""
-    # v67 · P10.6. THIS READER ALREADY SORTED BY `settlement_date` BEFORE TAKING ITS LAST ROW --
-    # it was the sibling that got the "by date, never by position" half right -- and then had no
-    # upper bound to sort against, so a 2024 backtest took a 2026 settlement's days-to-cover and
-    # published it beside a 2024 as-of date. The same date field bounds the window now.
-    asof = _asof(as_of, "read_short_interest")
+def read_short_interest(payload, adv_shares=None):
     rows = ((payload or {}).get("data") or {}).get("results") or []
     if not rows:
         raise Raise("no_short_interest", "POLYGON_GET_SHORT_INTEREST returned no rows")
-    # v67 · P10.6. `sorted(..., key=lambda r: r.get("settlement_date") or "")` SORTED AN UNDATED
-    # ROW TO THE FRONT AND CARRIED ON. A row with no settlement date cannot be placed either in
-    # the ordering or in the as-of window, and `settlement` is published as this reading's
-    # provenance — the date IS half of what the caller is being told.
-    undated = [r for r in rows if not _ISO_DATE.match(str(r.get("settlement_date")))]
-    if undated:
-        raise Raise("no_settlement_date",
-                    f"{len(undated)} of {len(rows)} short-interest rows carry no ISO "
-                    f"settlement_date (first: {undated[0].get('settlement_date')!r}). An "
-                    f"undated row sorted silently to the front of the window and the reading "
-                    f"is published WITH its settlement date — it cannot be one nobody knows.")
-    in_window = [r for r in rows if str(r["settlement_date"])[:10] <= asof]
-    if not in_window:
-        raise Raise("si_rows_future",
-                    f"every short-interest settlement in the payload is AFTER {asof}: "
-                    f"{sorted(str(r['settlement_date']) for r in rows)[:4]}... — "
-                    f"`{{'limit': 24}}` counts 24 periods back from NOW, so a backtest is handed "
-                    f"its own future. There is no reading at that date; report this.")
-    rows = sorted(in_window, key=lambda r: str(r["settlement_date"]))
+    rows = sorted(rows, key=lambda r: r.get("settlement_date") or "")
     latest = rows[-1]
     si = latest.get("short_interest")
     if si in (None, ""):
@@ -312,10 +191,8 @@ def read_short_interest(payload, adv_shares=None, as_of=None):
         trend = (si - prior[-1]) / prior[-1]
     return dict(short_interest=si,
                 days_to_cover=round(float(dtc), 2),      # never None: see the raise above
-                settlement=latest.get("settlement_date"), as_of=asof,
+                settlement=latest.get("settlement_date"),
                 delta_vs_prior=(round(trend, 4) if trend is not None else None),
-                # v67 · P10.6: `n_periods` counts the rows INSIDE the as-of window, which is the
-                # history that actually stands behind the reading, not the 24 the vendor sent.
                 n_periods=len(rows), provenance="POLYGON_GET_SHORT_INTEREST")
 
 

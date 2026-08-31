@@ -174,14 +174,8 @@ REGISTRY = {
   # construction as the held-aside quote banner: the quantity enters a bounded computation and
   # is discarded inside it. A general pre-lock close would be the wall coming down; a named
   # one-consumer pin is the exemption written where rule 220 says exemptions are written.
-  # v67 · P10.5. THIS ROW SPECIFIED THE CLOSE BY ITS POSITION IN A SERIES AND NEVER BY ITS
-  # DATE — "the trailing bar" — and `truncate_series` held aside a tail with no upper bound, so
-  # on a backtest the pin resolved to today's close while `envelope_test` stamped the as-of
-  # date beside it. The pin has not moved and cannot: same provider, same page, same one
-  # consumer. What it says is now WHICH BAR — the last one AT OR BEFORE `at`.
   "envelope_close": ("stockanalysis", "history?range=10Y&period=Daily — THE HELD-ASIDE "
-      "TRAILING BAR from `sources.truncate_series(dates, values, at=as_of)`, i.e. the last bar "
-      "AT OR BEFORE the as-of date, released ONLY into `envelope.envelope_test`",
+      "TRAILING BAR from `sources.truncate_series`, released ONLY into `envelope.envelope_test`",
       "pre_lock", 0,
       "ZERO MARGINAL CALL: the 10-year series is already fetched pre-lock on every route, and "
       "the tail `truncate_series` withholds IS this number. It is NOT `current_close` under "
@@ -1138,8 +1132,7 @@ _ANCHOR_RE = _re.compile(r"^\d{4}-(?:0[1-9]|1[0-2])(?:-\d{2})?(?:\b|$)")
 
 def truncate_series(dates, values, at=None):
     """PRE-LOCK reads of a price series stop at the PRIOR MONTH-END. Returns (dates, values,
-    held_tail), where `held_tail` is the withheld trailing partial month -- BOUNDED BELOW by
-    the cut and ABOVE by `at`, so it ends at the as-of bar and never at the fetch's own tip.
+    held_tail), where `held_tail` is the withheld trailing partial month.
 
     A 10-year daily close series is not like a beta: its last bar IS the quote. `phase` cannot
     express "you may have this, minus its tip", so v59's page-masking doctrine is applied to a
@@ -1187,62 +1180,13 @@ def truncate_series(dates, values, at=None):
     y, m = int(last[:4]), int(last[5:7])
     y, m = (y - 1, 12) if m == 1 else (y, m - 1)
     cut = f"{y:04d}-{m:02d}-32"          # sorts after every day in the prior month
-    # v67 · P10.5. THIS FUNCTION TOOK THE AS-OF DATE AND FILTERED ONLY THE LOWER HALF OF THE
-    # SPLIT. The head was bounded below by the cut and the tail was bounded by NOTHING: it ran
-    # to the end of the FETCHED series. On a live run the two are the same object, so it read
-    # correctly for four releases; on a BACKTEST the "withheld trailing partial month" was every
-    # bar from the cut to today. Measured on a 10-year daily series at at='2024-06-15': the head
-    # ended 2024-05-31 correctly and the tail was 822 bars running to 2026-08-31, so
-    # `REGISTRY['envelope_close']` -- pinned to "THE HELD-ASIDE TRAILING BAR from
-    # `sources.truncate_series`" and released into `envelope.envelope_test`, the one consumer
-    # allowed to see a pre-lock close -- read TODAY'S close and `envelope_test` stamped its
-    # verdict with the as-of date the caller supplied. A 200m-share name at 60.00 on the as-of
-    # date, drifting to 40.52 by 2026, came back FAIL / certifiable False / ladder_eligible
-    # False stamped 2024-06-15, where the truth at that date is PASS: an in-envelope name
-    # de-certified out of the acceptance ladder by a number from two years after its own
-    # verdict. That is P4.3's failure shape arriving through the INPUT rather than the clock, in
-    # the module that exists because the MUSA pair mis-certified an envelope. The tail is
-    # bounded ABOVE by `at` now, on the same string comparison the cut already used.
-    #
-    # SECOND LIMB, same line: the split was `k = keep[-1] + 1`, a POSITIONAL slice taken off a
-    # DATE predicate, so one out-of-order bar dragged post-as-of data into the PRE-LOCK half --
-    # the class P9.24 recorded for `edgar.latest_results_8k` ("a function named `latest` now
-    # TAKES A MAX over its own candidates instead of trusting an undocumented vendor guarantee
-    # about ordering"). Both halves are selected by DATE now, and the held tail is ordered by
-    # date so its last element is the trailing bar it is pinned to be, not the last row the
-    # vendor happened to send.
-    #
-    # `at=None` IS UNCHANGED AND MUST STAY SO: the anchor is then the series' own last
-    # observation, every bar sorts at or before it, and a live run is bounded above by the
-    # fetch itself. There is no upper bound to impose there and imposing one would be inventing
-    # a cutoff nobody supplied.
-    if at is None:
-        hi = None
-    elif len(last) >= 10:
-        hi = last[:10]
-    else:
-        hi = f"{last[:7]}-32"            # a 'YYYY-MM' anchor admits the whole anchor month
-    pairs = list(zip(dates, values))
-    head = [(d, v) for d, v in pairs if str(d) < cut]
-    if not head:
+    keep = [i for i, d in enumerate(dates) if str(d) < cut]
+    if not keep:
         raise Raise("series_all_withheld",
                     f"truncating at {cut[:7]} leaves no observations — the series is shorter "
                     f"than one month and no pre-lock statistic can be built from it.")
-    held = sorted((dv for dv in pairs
-                   if str(dv[0]) >= cut and (hi is None or str(dv[0])[:10] <= hi)),
-                  key=lambda dv: str(dv[0]))
-    # v67 · P10.5, the other end of the same window. With `at` supplied the tail can now be
-    # EMPTY -- a fetch that stopped before the as-of month -- where before it silently contained
-    # whatever the fetch did reach. An empty tail is not a tail: `envelope_close` is pinned to
-    # its last bar, so the caller's next move is `held[-1]`, an IndexError with no `.code` on
-    # it, or a `close=None` handed to `envelope_test`. The window is named instead.
-    if at is not None and not held:
-        raise Raise("series_tail_absent",
-                    f"no observation falls between {cut[:7]} month-end and the as-of date {hi} "
-                    f"— the series' last bar is {str(dates[-1])!r}. The held tail IS "
-                    f"`REGISTRY['envelope_close']`, so there is no Phase-0 envelope close at "
-                    f"that date; report this rather than reaching for the fetch's own last bar.")
-    return [d for d, _ in head], [v for _, v in head], held
+    k = keep[-1] + 1
+    return list(dates[:k]), list(values[:k]), list(zip(dates[k:], values[k:]))
 
 
 def page_masked(slug):
