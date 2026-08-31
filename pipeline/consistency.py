@@ -150,13 +150,29 @@ MANDATED = [("primitives", "quarterly"), ("primitives", "stitched_or_raise"),
 # v60: C7, C10 and C12's RUNTIME limb declared no denominator at all, so C0 -- whose whole
 # contract is "a check that examined nothing FAILS" -- could not see them. C10 was in fact
 # examining nothing, for seven releases.
-FLOORS = {"C1 docs": 5, "C2 docs": 5, "C3 docs": 5, "C4 modules named": 5,
+FLOORS = {"C1 docs": 5, "C3 docs": 5, "C4 modules named": 5,
+          # v64 / P8.8: `C2 docs` was the DOCUMENT count — the same number C1 and C3 declare,
+          # and not a quantity C2's verdict depends on. C2 matching zero enumeration segments
+          # printed PASS with a floor of 5 satisfied by documents it had merely opened. The
+          # floor is now on SEGMENTS MATCHED. It is 1 because the ENUMERATIONS table carries
+          # one entry: the floor states "at least one entry found its anchor", and it rises
+          # with the table, not with the corpus.
+          "C2 enum segments": 1,
           "C5 mandated calls": 39, "C6 source modules": 12, "C6 fixtures": 8,
           "C8 files compared": 60, "C9 pinned fields": 20, "C10 composites": 2,
           "C12 header chars": 400, "C12 runtime chars": 300_000,
           # v61: the register may not quietly shrink. A row deleted is a defect lost,
           # and losing findings between versions is this project's oldest failure.
-          "C14 defects tracked": 85}
+          # v64 / P8.3: this floor was the WHOLE of that protection, and it could not bind —
+          # 85 against a register of 98 is thirteen rows of slack, and only eight rows are
+          # OPEN. Deleting every OPEN row, both BLOCKING ones included, left 90 and the gate
+          # returned PASS. The floor stays as a coarse shrink alarm; the row-level guard is
+          # `C14 prior OPEN rows` below, which compares ID SETS against the previous package.
+          "C14 defects tracked": 85,
+          # The count of previous-release OPEN ids actually compared. A comparison that
+          # examined nothing may not print PASS: that is C0's whole contract, and this limb
+          # is exactly the shape of check that had been evading it.
+          "C14 prior OPEN rows": 1}
 
 
 # ---------------------------------------------------------------- C12 · the price-blind wall
@@ -192,7 +208,20 @@ KNOWN_TICKERS = (
     "MSFT MUSA NDSN NKE NVO ODFL ORCL ORLY PAYX PEG PG POOL PPG RKT ROL ROST SPOT TGT TJX "
     "TMUS TSCO TSN WDC WM WMT WSO").split()
 
-_PRICE = re.compile(r"\$\s*\d[\d,]*\.\d{2}\b|\b(?:USD|CAD|EUR|GBP)\s*\d[\d,]*\.\d{2}\b")
+# v64 / P8.7: ONE PREDICATE, USED BY BOTH LIMBS OF C12. Until now each limb carried its own
+# copy and the two copies disagreed about what a decimal is: the header limb's currency branch
+# accepted one decimal place, this pattern — the one the 555k-char RUNTIME limb runs, the limb
+# that actually matters — required two. So "GWW last traded at USD 1,306.3" FAILED the header
+# check and PASSED the runtime check, and "$180.5" was invisible to every detector in the file.
+# A wall with two limbs that disagree about the thing being walled is one limb.
+# The resolution is one-or-two decimals, NOT one-or-more: a threshold is a round magnitude
+# ($10bn, $50/month) and the trailing \b already refuses "$10.5bn". P1.9 (this regex once
+# carried the very hole it was written to catch) and P2.3 (a regex fix that silently narrowed
+# while its test watched a dead detector) are why the widening was MEASURED, not argued: over
+# the real v63 package's 555,505 runtime characters it reports exactly what the two-decimal
+# form reported and nothing else — zero additional hits, on a ticker line or off one.
+_PRICE_AMOUNT = r"\d[\d,]*\.\d{1,2}\b"
+_PRICE = re.compile(r"\$\s*" + _PRICE_AMOUNT + r"|\b(?:USD|CAD|EUR|GBP)\s*" + _PRICE_AMOUNT)
 
 
 def contaminated_names(root):
@@ -276,7 +305,14 @@ def check(package=None, root=None, tree=TREE, verbose=True):
 
     try:
         docs = _docs(root)
-        counts["C1 docs"] = counts["C2 docs"] = counts["C3 docs"] = len(docs)
+        # v64 / P8.8: `C2 docs` used to be assigned here alongside C1 and C3, which meant C0's
+        # declared denominator for C2 was THE NUMBER OF DOCUMENTS OPENED — a quantity C2's own
+        # verdict does not depend on. C2's pattern is case-sensitive and anchored on one
+        # sentence; lower-case that sentence and C2 matches zero segments, examines nothing,
+        # and prints PASS while C0 prints "C2 docs 12 (floor 5)" beside it. C2 now declares
+        # `C2 enum segments` — what it actually looked at — and the doc count stays only as
+        # C1's and C3's, which is whose it always was.
+        counts["C1 docs"] = counts["C3 docs"] = len(docs)
 
         say("\nC1  contradictions — a rule changed and its old text survived")
         for label, rule, phrasings in CONTRADICTIONS:
@@ -293,19 +329,26 @@ def check(package=None, root=None, tree=TREE, verbose=True):
                 fails.append(("C1", label, live))
 
         say("\nC2  enumerations that must be complete wherever they appear")
+        segments = 0
         for label, members, pattern in ENUMERATIONS:
-            bad = []
+            bad, hits = [], 0
             for path, text in docs.items():
                 for m in re.finditer(pattern, text):
+                    hits += 1
                     seg = m.group(0)
                     missing = [x for x in members if x not in seg]
                     if missing:
                         bad.append(f"{path}: missing {missing} in '{seg[:60]}...'")
-            say(f"  {'PASS' if not bad else 'FAIL'}  {label}")
+            segments += hits
+            say(f"  {'PASS' if not bad else 'FAIL'}  {label}  ({hits} segment(s) examined)")
             for h in bad[:3]:
                 say(f"          {h}")
             if bad:
                 fails.append(("C2", label, bad))
+        # The denominator C0 must see: a list that appears NOWHERE cannot be incomplete, so an
+        # enumeration check with zero matched segments is the vacuous pass P1.1 and P1.8 exist
+        # for, one check further along (v64 / P8.8).
+        counts["C2 enum segments"] = segments
 
         say("\nC3  explicit deletions must not appear as live text")
         for label, phrase in DELETIONS:
@@ -474,8 +517,12 @@ def check(package=None, root=None, tree=TREE, verbose=True):
         # drafting this very release printed "security prices: none". A wall check with the
         # same off-by-one-character hole as the guard it mirrors is not a second opinion.
         # Currency-coded amounts count as well: `USD 63,410.2` is a quote wearing a hat.
-        prices = (re.findall(r"\$\s*\d[\d,]*\.\d{2}\b", hdr_txt)
-                  + re.findall(r"\b(?:USD|CAD|EUR|GBP)\s*\d[\d,]*\.\d{1,2}\b", hdr_txt))
+        # v64 / P8.7: this limb used to inline TWO patterns of its own, and its dollar branch
+        # demanded two decimals while its currency branch took one — so this limb and C12b
+        # below disagreed with each other AND with themselves. Both now call `_PRICE`, the
+        # single predicate defined at the head of this file; there is one definition of "a
+        # price" in the module and no second copy left to drift.
+        prices = _PRICE.findall(hdr_txt)
         say(f"  {'PASS' if not prices else 'FAIL'}  {len(hdr_txt):,} header chars scanned; "
             f"security prices: {sorted(set(prices)) or 'none'}")
         if prices:

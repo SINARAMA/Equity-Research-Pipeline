@@ -89,24 +89,42 @@ def compare(leg_a, leg_b, headline_tol=HEADLINE_TOL, raw_tol=RAW_LEG_TOL):
     a_inf, b_inf = informative(leg_a), informative(leg_b)
     d_head = abs(float(leg_a["f1"]) - float(leg_b["f1"]))
 
+    # v64 · P8.4. THE VERDICT WAS ADJUDICATED ON A NUMBER THE REPORT NEVER PRINTED. `agree`
+    # compared the UNROUNDED binary float against the tolerance while `delta` -- the figure
+    # `report()` prints -- was rounded to 4dp, so the two could disagree. `f1_engine.f1_block`
+    # returns `f1=round(f1,1)`, so F1 lives on a 0.1 grid, and over all 101x101 ordered pairs
+    # on that grid EIGHT come back as 0.5000000000000001 rather than 0.5: (0.6,1.1), (1.7,2.2),
+    # (3.9,4.4), (7.8,8.3) and their mirrors. Each was adjudicated FAIL while its own evidence
+    # line read "FAIL · headline basis · |ΔF1| = 0.50 (tol 0.5)" -- a verdict contradicting the
+    # only number a reader is shown, on a pair that SKILL.md:732 says agrees ("at <=0.5").
+    # The comparison is now made against the printed value.
+    # THE TOLERANCES DO NOT MOVE: HEADLINE_TOL IS STILL 0.5 AND RAW_LEG_TOL IS STILL 0.05.
+    # This changes neither; it makes the comparison agree with the value the report already
+    # prints, which is what a pair adjudicated at the boundary was always entitled to.
+    d_print = round(d_head, 4)
     if a_inf and b_inf:
         return dict(basis="HEADLINE", informative=True,
-                    delta=round(d_head, 4), tolerance=headline_tol,
-                    agree=d_head <= headline_tol,
-                    verdict=("PASS" if d_head <= headline_tol else "FAIL"),
+                    delta=d_print, tolerance=headline_tol,
+                    agree=d_print <= headline_tol,
+                    verdict=("PASS" if d_print <= headline_tol else "FAIL"),
                     note="both headlines informative; compared directly")
 
     d6 = abs(float(leg_a["pw6"]) - float(leg_b["pw6"]))
     div = abs(float(leg_a["pwiv_ret"]) - float(leg_b["pwiv_ret"]))
-    worst = max(d6, div)
+    # v64 · P8.4, second limb. The raw-leg comparison had the same split -- `delta` published
+    # at 4dp, `agree` taken on the unrounded max -- and a pw6 pair of -0.93 against -0.88
+    # differences to 0.050000000000000044, printed as "worst raw leg Δ = 5.0% (tol 5%)" and
+    # adjudicated FAIL (raw). Both limbs now compare the published figure, so the headline and
+    # the raw basis cannot drift apart from each other again.
+    worst = round(max(d6, div), 4)
     why = []
     if _pinned(leg_a) or _pinned(leg_b):
         why.append("floor-pinned")
     if _capped(leg_a) or _capped(leg_b):
         why.append("cap-bound")
     return dict(basis="RAW LEGS", informative=False,
-                headline_delta=round(d_head, 4),
-                delta=round(worst, 4), pw6_delta=round(d6, 4), pwiv_delta=round(div, 4),
+                headline_delta=d_print,
+                delta=worst, pw6_delta=round(d6, 4), pwiv_delta=round(div, 4),
                 tolerance=raw_tol, agree=worst <= raw_tol,
                 verdict=("PASS (raw)" if worst <= raw_tol else "FAIL (raw)"),
                 note=f"headline is {' and '.join(why)} and therefore NOT EVIDENCE of agreement "

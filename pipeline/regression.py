@@ -93,18 +93,38 @@ def _open(pkg):
     return (inner if os.path.isdir(inner) else tmp), tmp
 
 
+def _is_changelog(path):
+    """The one exclusion both corpora share. See `_docs` for the rationale; it is stated once
+    and applied twice so the two halves of C11 cannot drift apart again (v64 / P8.5)."""
+    return "CHANGELOG" in os.path.basename(path)
+
+
 def _docs(root):
     """The LIVE rulebook. CHANGELOG is excluded on purpose: it narrates what a release did,
     so a rule named only there is a historical record, not an instruction."""
     return "\n".join(open(p, encoding="utf-8", errors="ignore").read()
                      for p in glob.glob(root + "/**/*.md", recursive=True)
-                     if "CHANGELOG" not in os.path.basename(p))
+                     if not _is_changelog(p))
 
 
 def _all_text(root):
+    """The live rulebook PLUS the source modules — markdown and python, changelog excluded.
+
+    v64 / P8.5: this read every .md in the package, CHANGELOG.md included, while the shrink
+    limb ten lines below it read `_docs()`, which excludes it. Two halves of one check on two
+    different corpora, 310kB apart. The consequence was not academic: a rule deleted from the
+    LIVE rulebook stayed visible to C11 for as long as that release's OWN changelog line still
+    named it — and narrating the deletion in the changelog is what every real deletion does, so
+    the limb was blind in precisely the case it was written for. Reproduced on two synthetic
+    packages: `**rule 917.**` dropped from SKILL.md but narrated in CHANGELOG.md returned
+    problems: []; dropped from both, it was correctly reported.
+    The `.py` files STAY IN. The v60 widening from `_docs()` to this function existed to make
+    C11 see `pipeline/sources.py` — defect P1.2, the Kenneth French loss — and undoing that in
+    the name of fixing this would trade one blindness for another."""
     return "\n".join(open(p, encoding="utf-8", errors="ignore").read()
                      for p in glob.glob(root + "/**/*", recursive=True)
-                     if os.path.isfile(p) and p.endswith((".md", ".py")))
+                     if os.path.isfile(p) and p.endswith((".md", ".py"))
+                     and not _is_changelog(p))
 
 
 REGISTRY_DICTS = ("PROVIDERS", "REGISTRY", "COMPOSITES", "ROUTE_A_OVERRIDES",
@@ -169,6 +189,9 @@ def compare(new_pkg, prev_pkg, verbose=True):
         # v60: PATTERNS used to run over `_docs()` -- MARKDOWN ONLY. The loss C11 exists
         # for happened in `pipeline/sources.py`, and this module's own docstring says so.
         # Deleting Kenneth French from the registry passed C11 clean; reproduced.
+        # v64 / P8.5: `_all_text` carried the changelog, which `_docs` beneath it drops, so
+        # this line and the shrink limb judged two different corpora. Both drop it now; the
+        # .py files stay, so v60's reason for this line is untouched.
         nall, pall = _all_text(nroot), _all_text(proot)
         ndocs, pdocs = ndocs, pdocs                  # kept: the char-count receipt below
         problems, counts = [], {}

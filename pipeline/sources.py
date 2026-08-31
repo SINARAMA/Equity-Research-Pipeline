@@ -99,6 +99,22 @@ PROVIDERS = {
                        note="routes (a)/(b) only; absent on route (c)"),
 }
 
+# v64 · P8.9. THE BUDGET CHECK COMPARED A PER-RUN TOTAL AGAINST A PER-DAY CAP. `plan()` read
+# the Alpha Vantage row's cap figure — 25 — and ignored the `unit` key sitting beside it in the
+# same dict, which says `day`. The two quantities are not the same constraint: a single run
+# costing 25 Alpha Vantage calls, FIVE TIMES the rulebook's hard single-run ceiling, reported
+# `within_budget=True`. (With distinct fields the reachable maximum is 3, so the boolean was in
+# practice a constant True and could never bind — a check that cannot fail, which is the same
+# vacuity family as C5 in v43.) The run ceiling is now ITS OWN NAMED CONSTANT, compared against
+# the per-run total, and the daily cap is reported separately so the two units cannot be read as
+# one number again.
+#
+# THE NUMBER IS `references/data-sources.md`'s LIVE, UNSTRUCK ROW: "Hard ceiling, any single
+# run | 5". It is deliberately in ONE place. Defect P7.4 is OPEN and records that this 5 stands
+# against rule 220's measured "3 calls per route-(c) F1 run"; that contradiction is not settled
+# here and is not settled in code — whoever closes P7.4 changes this one constant.
+ALPHA_VANTAGE_RUN_CEILING = 5
+
 # ---------------------------------------------------------------- the pins
 # field -> (provider, endpoint, phase, av_cost, why this provider and not another)
 REGISTRY = {
@@ -283,8 +299,22 @@ def plan(fields, phase="post_lock"):
                         f"{f} is POST-LOCK ({row['provider']}) and was requested pre-lock")
         out.setdefault(row["provider"], []).append(row)
         av += row["alpha_vantage_cost"]
+    # v64 · P8.9. `within_budget` used to test the run total against the provider table's own
+    # cap figure — a per-RUN total against a per-DAY quota. The `unit` key that says which is
+    # which, and which sat unread beside that figure the whole time, is CONSULTED now rather
+    # than ignored, so a later edit that re-bases the cap to some other period cannot slide
+    # through this comparison unnoticed.
+    cap, unit = PROVIDERS["alpha_vantage"]["cap"], PROVIDERS["alpha_vantage"]["unit"]
+    if unit != "day":
+        raise Raise("budget_unit_mismatch",
+                    f"alpha_vantage's cap is quoted per {unit!r}, and `within_budget` is a "
+                    f"PER-RUN test against ALPHA_VANTAGE_RUN_CEILING. Restate the daily cap or "
+                    f"the ceiling — comparing a run total against a cap in another unit is "
+                    f"exactly the defect P8.9 records.")
     return dict(by_provider=out, alpha_vantage_calls=av,
-                within_budget=av <= PROVIDERS["alpha_vantage"]["cap"])
+                alpha_vantage_run_ceiling=ALPHA_VANTAGE_RUN_CEILING,
+                alpha_vantage_daily_cap=cap, alpha_vantage_cap_unit=unit,
+                within_budget=av <= ALPHA_VANTAGE_RUN_CEILING)
 
 
 def failed(field, detail=""):
@@ -341,9 +371,15 @@ def route_c_budget():
     fields = [f for f, v in REGISTRY.items() if v[2] == "pre_lock"] + \
              ["current_close", "short_interest", "multiple_percentile", "price_history_10y"]
     p = plan(sorted(set(fields)), phase="post_lock")
+    # v64 · P8.9. `names_per_day` is the ONE place the per-DAY cap belongs — a daily quota
+    # divided by a per-run cost gives runs per day. The per-RUN question ("is this one run
+    # inside the hard ceiling?") is a different comparison and is now published beside it under
+    # its own name, because collapsing the two into one `within_budget` is what P8.9 records.
     return dict(alpha_vantage_calls=p["alpha_vantage_calls"],
                 names_per_day=(PROVIDERS["alpha_vantage"]["cap"] // p["alpha_vantage_calls"]
                                if p["alpha_vantage_calls"] else None),
+                run_ceiling=ALPHA_VANTAGE_RUN_CEILING,
+                within_run_ceiling=p["within_budget"],
                 providers={k: len(v) for k, v in p["by_provider"].items()})
 
 

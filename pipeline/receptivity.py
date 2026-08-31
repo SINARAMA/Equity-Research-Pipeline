@@ -197,6 +197,56 @@ def read_short_interest(payload, adv_shares=None):
 
 
 # ---------------------------------------------------------------- input 1 · estimate revisions
+def _drift(avg, avg30, fy_end=None):
+    """The 30-day consensus drift, signed as an IMPROVEMENT, or a coded refusal.
+
+    v64 · P8.6. THE DENOMINATOR WAS SIGNED. The difference over the RAW 30-days-ago figure is
+    a percentage change only where the base is positive; on a loss-making name the negative
+    denominator FLIPPED THE SIGN of the reading:
+
+        -0.50 -> -0.40   a 20% IMPROVEMENT   published as drift -0.20
+        -0.40 -> -0.50   a 25% DETERIORATION published as +0.25
+         2.00 ->  2.50   (profitable control)          +0.25, correct
+
+    So the one class of name where an estimate revision matters most — the one still in loss —
+    read exactly backwards, and read plausibly, which is the shape of every defect in this
+    register that survived a release. Dividing by `abs(avg30)` fixes the sign and leaves the
+    profitable case untouched.
+
+    A STRADDLE IS NOT A PERCENTAGE CHANGE AND IS NOT RETURNED AS ONE. Where `avg` and `avg30`
+    sit on opposite sides of zero (-0.10 -> +0.10, a swing to profit) the old expression
+    returned -2.00: wrong sign and a magnitude that means nothing, because there is no base
+    the move can be expressed as a fraction of. Same for a zero base. "Never assert below your
+    resolution" — and the module's own precedent (`no_days_to_cover`, v61/P5.12: "a None
+    inside a complete-looking dict is not a way to say so") is to RAISE with a code the
+    `interventions.Handler` can route, not to hand back a number nobody can check or a silent
+    `None` that reads as "no drift". The swing itself is real and reportable — as two levels,
+    which is what the caller is told to print.
+
+    The old truthiness guard on the two averages also read a legitimate 0.0 as absent and
+    returned nothing. Absence now raises with its own code, because a missing input raises and
+    never falls back."""
+    where = f" (fiscal year {fy_end})" if fy_end else ""
+    if avg is None or avg30 is None:
+        raise Raise("no_consensus_average",
+                    f"row{where} carries no {'eps_estimate_average' if avg is None else ''}"
+                    f"{' and ' if avg is None and avg30 is None else ''}"
+                    f"{'eps_estimate_average_30_days_ago' if avg30 is None else ''} — the "
+                    f"30-day drift has no base. Supply the field or report this code — the "
+                    f"truthiness guard that stood here returned a silent None and also read a "
+                    f"real 0.0 as absent.")
+    if avg30 == 0.0:
+        raise Raise("drift_no_base",
+                    f"the 30-days-ago consensus{where} is exactly 0.00, so a percentage change "
+                    f"off it is undefined. Report the two levels, not a ratio.")
+    if (avg < 0.0) != (avg30 < 0.0):
+        raise Raise("drift_straddles_zero",
+                    f"consensus{where} moved from {avg30} to {avg}, across zero. A percentage "
+                    f"change has no meaning across a sign change — the base is not a magnitude "
+                    f"the move is a fraction of. Report the two levels and the swing itself.")
+    return round((avg - avg30) / abs(avg30), 4)
+
+
 def read_revisions(estimates_payload, as_of=None):
     """Breadth of estimate revisions on the CURRENT fiscal year, from Alpha Vantage's
     EARNINGS_ESTIMATES — the call rule 200b already makes mandatory on route (c).
@@ -261,13 +311,20 @@ def read_revisions(estimates_payload, as_of=None):
                         f"{n_an:.0f} analysts and no revisions — below resolution")
         return dict(up=0.0, down=0.0, breadth=0.0, n=0, analysts=n_an,
                     fy_end=str(row.get("date")), drift=None,
+                    # v64 · P8.6. `drift=None` used to arrive here AND out of the computed
+                    # branch below, so a caller could not tell "nobody revised, there is no
+                    # 30-day drift to compute" from "the drift could not be computed". The
+                    # basis is now stated in both returns, and the only `None` left is this
+                    # one, which says why it is None.
+                    drift_basis="NOT COMPUTED — no revisions in the trailing 30 days",
                     provenance="EARNINGS_ESTIMATES (Alpha Vantage, 200b-mandatory)")
 
     avg, avg30 = _n("eps_estimate_average"), _n("eps_estimate_average_30_days_ago")
-    drift = round((avg - avg30) / avg30, 4) if (avg and avg30) else None
     return dict(up=up, down=down, breadth=round((up - down) / tot, 4), n=int(tot),
                 analysts=_n("eps_estimate_analyst_count"),
-                fy_end=str(row.get("date")), drift=drift,
+                fy_end=str(row.get("date")),
+                drift=_drift(avg, avg30, row.get("date")),
+                drift_basis="(avg - avg30) / abs(avg30), signed as an IMPROVEMENT",
                 provenance="EARNINGS_ESTIMATES (Alpha Vantage, 200b-mandatory)")
 
 
