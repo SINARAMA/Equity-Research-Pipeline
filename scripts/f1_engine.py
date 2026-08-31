@@ -302,6 +302,30 @@ def adequacy(bear_iv, floor, analogue, mib, price):
     the 'one re-run' of a failing bear is judgment and happens upstream — this
     is the test applied to the bear as (re-)submitted."""
     refs = {"floor": floor, "analogue": analogue, "mib": mib}
+    # v66 / P9.2. THE THREE REFERENCES WENT STRAIGHT INTO min()/max() WITH NO NUMERIC GUARD,
+    # and Python's min/max SILENTLY IGNORE a NaN that is not first and silently RETURN one that
+    # is -- so an unmeasurable reference either vanished from the test, leaving the other two
+    # to decide the bear rail, or poisoned both bounds, and which of the two happened was
+    # decided by the floor/analogue/mib INSERTION ORDER rather than by the data. Measured:
+    # bear_iv 78 / floor 60 / mib 65 with the analogue measured at 90 gives outcome=stands,
+    # bear 78.00; with the analogue unmeasurable it gave outcome=replaced_shallowest, bear
+    # 65.00 -- the bear intrinsic rail moving 16.7% on whether a reference was measurable --
+    # and floor=NaN returned bear=NaN under replaced_with='floor', with a full run() then
+    # publishing F1 6.0 under rails.note 'bear stands; no rebuild required'. v61/P4.5 made
+    # _interp RAISE on a NaN for exactly this reasoning; the function that PICKS the bear rail
+    # had no equivalent and now refuses, NAMING the reference that was not measurable.
+    for _name, _v in refs.items():
+        if (isinstance(_v, bool) or not isinstance(_v, (int, float))
+                or not _math.isfinite(_v)):
+            raise ValueError(
+                f"rule 209 (adequacy): reference {_name!r} = {_v!r} is not a finite number, so "
+                f"the two-sided test has no bound to apply. Until v66 min()/max() absorbed it: "
+                f"a NaN that was not first VANISHED from the test and the other two references "
+                f"decided the bear rail (78.00 -> 65.00 measured, 16.7%), and a NaN that was "
+                f"first was RETURNED, so the run carried bear=NaN under "
+                f"replaced_with={_name!r}. Rule 209 needs THREE measured references; measure "
+                f"this one or report the raise -- an unmeasurable reference is not a "
+                f"reference, and it is not the other two either.")
     deepest = min(refs.values())
     shallowest = max(refs.values())
     if deepest - 1e-9 <= bear_iv <= shallowest + 1e-9:
@@ -373,6 +397,26 @@ def _bisect_rate(f, a, b, tol, what):
     """Shared bisection for both reverse-rate solves, so the blend solve and the diagnostic
     cannot drift apart in their bracketing or their tolerance (v64/P8.78)."""
     fa, fb = f(a), f(b)
+    # v66 / P9.4 (a). THE BRACKET GUARD BELOW READ `if fa * fb > 0` AND `nan > 0` IS FALSE, so
+    # an interval whose endpoints could not even be evaluated PASSED the not-bracketed test and
+    # the bisection ran on it. solve_reverse_rate's own docstring contemplates a blend cell
+    # "that cannot take a rate -- a FLOAT" and nothing checked that float was finite. Measured
+    # with one of the four locked method cells arriving as NaN: r_star came back 59.99999...%,
+    # the scan CEILING rather than a root, delta_r = +50.30pp, and the returned basis string
+    # asserted it had been solved on the locked blend -- only blend_at_r_star = NaN betrayed
+    # it, and that is a diagnostic field. The market-implied bear derived from that delta_r is
+    # one of adequacy()'s three references (P9.2 is the same failure at the other end). An
+    # endpoint that is not a finite number is refused, naming which end.
+    for _end, _r, _fx in (("low", a, fa), ("high", b, fb)):
+        if not _math.isfinite(_fx):
+            raise ValueError(
+                f"reverse rate: the {_end} end of the bracket for {what} evaluates to {_fx!r} "
+                f"at r = {_r:.4%}, which is not a finite number, so the interval cannot be "
+                f"shown to be bracketed at all. Until v66 the guard was `fa * fb > 0` and "
+                f"`nan > 0` is False, so this passed and the bisection returned the scan "
+                f"CEILING as a root (59.9999...%, delta_r +50.30pp measured) under a basis "
+                f"line stating it had been solved on the locked blend. Check the cells: a "
+                f"non-rate-bearing cell entering the blend as a non-finite float does this.")
     if fa * fb > 0:
         raise ValueError(
             f"reverse rate not bracketed in [{a:.4%}, {b:.4%}] for {what}: the value is "
@@ -388,7 +432,20 @@ def _bisect_rate(f, a, b, tol, what):
             b, fb = m, fm
         else:
             a, fa = m, fm
-    return (a + b) / 2
+    # v66 / P9.4 (b). THIS LINE USED TO BE `return (a + b) / 2`, UNCONDITIONALLY: 200 halvings
+    # that never met `tol` returned a rate anyway, and the returned rate is indistinguishable
+    # from a solved one -- solve_reverse_rate stamps the same basis string on it either way and
+    # publishes delta_r from it. 200 bisections of [0.5%, 60%] leave an interval of order
+    # 1e-60, so a midpoint that still misses tol means there is no root here, not that more
+    # iterations were needed; the only honest answer is a refusal. It now raises with the
+    # residual it actually reached, so the caller can see whether the target or the cells are
+    # wrong rather than being handed a number the solve did not find.
+    raise ValueError(
+        f"reverse rate did not converge for {what}: after 200 bisections the interval is "
+        f"[{a:.6%}, {b:.6%}] and |f| is still {abs(fm):.6g} against tol {tol:g}, so no rate in "
+        f"the bracket prices at the target. Until v66 this returned the midpoint "
+        f"{(a + b) / 2:.4%} anyway, under the same basis string a solved rate carries. Check "
+        f"the price and the blend cells; a discontinuous or non-finite cell does this.")
 
 
 def solve_reverse_rate(inp, scen_base, price, blend=None, lo=0.005, hi=0.60, tol=1e-6):
@@ -467,14 +524,52 @@ def run(i):
     """The full downstream chain from one INPUTS dict (schema in the module
     docstring). Sensitivities re-run this same function with one input swapped —
     never a hand-scaled shortcut."""
-    lock = group_lock(i["g1_cells"], i["g2_cells"], i.get("weight_steps", []))
+    # v66 / P9.8. THE RULE-213 STEP LIST WAS READ AS `i.get("weight_steps", [])` ON A DECLARED
+    # SCHEMA INPUT (line 36), so an inputs dict that LOST the key locked 50/50 and returned
+    # `defects: []` -- an output stating that the run cited no closed-list defect, which is a
+    # claim about the analysis and not the absence of a key. Measured on one step against G2
+    # over cells 80/125/170 vs 70/105/138: present gives weights (0.55, 0.45), locked base
+    # 116.0000, F1 5.6 and defects ['year-1 not tied to guided cash figures']; OMITTED gave
+    # (0.50, 0.50), locked base 115.0000, F1 5.5, defects [] and no raise -- 0.1 of F1 at one
+    # step and roughly double at the 60/40 cap, with the rule-213 evidence receipt silently
+    # reading empty. A run that cites no defect states [] explicitly, exactly the way P4.1's
+    # divs_window states a zero dividend as 0.0.
+    if "weight_steps" not in i:
+        raise ValueError(
+            "weight_steps is missing: rule 213's step list is a declared INPUTS key and it is "
+            "also the run's evidence receipt -- `defects` is built from it. Until v66 an "
+            "absent key was read as [], which locks the weights at 50/50 AND publishes "
+            "`defects: []`, i.e. states that the run cited nothing where in fact the key was "
+            "lost (F1 5.5 against the cited run's 5.6 on the measured fixture). Pass "
+            "weight_steps=[] where the run cites no closed-list defect.")
+    lock = group_lock(i["g1_cells"], i["g2_cells"], i["weight_steps"])
     locked = lock["locked"]
+    # v66 / P9.1. RUN() FABRICATED THE 25/50/25 PRIOR WHEN THE INPUTS STATED NO PROBABILITIES
+    # AT ALL. Both keys were read with .get -- `probs` is a declared schema input (line 34) and
+    # `moves` is not in the schema -- so an inputs dict carrying NEITHER fell through to
+    # probabilities([]), which returns dict(PRIOR): a full, valid-looking distribution that
+    # P4.7's assert_distribution then passes, because a fabricated prior IS a distribution.
+    # Measured on the shipped test fixture: the run's own ledger probs 0.35/0.50/0.15 give
+    # F1 4.8 and pw6 -1.8776%; with the probs key simply omitted the same inputs gave F1 6.0
+    # and pw6 +7.8255% with no raise -- 1.2 of F1, 0.84 of the Investment Opportunity Score,
+    # and pw6 CROSSING ZERO. A run whose ledger moved nothing states moves=[] and puts the
+    # prior on the record as a statement; an absent key is not that statement. Same shape as
+    # the recognition_share raise in sensitivities() below.
+    if i.get("probs") is None and i.get("moves") is None:
+        raise ValueError(
+            "rule 208: the inputs state neither `probs` nor `moves`, so there is no stated "
+            "distribution to score. Until v66 both keys were .get and the chain was computed "
+            "on probabilities([]) -- the 25/50/25 PRIOR, fabricated (F1 6.0 / pw6 +7.83% "
+            "against the same fixture's own ledger 4.8 / -1.88%, pw6 crossing zero). Pass "
+            "`probs` = the three stated probabilities, or `moves` = the rule-208 ledger, "
+            "which is [] where the ledger moved nothing -- that states the prior instead of "
+            "leaving it to be assumed.")
     # v61 / P4.7. This line used to read `i["probs"] if isinstance(i.get("probs"), dict)
     # else probabilities(...)`: a caller-supplied dict went straight through, so rule 208's
     # own distribution test -- which lives at the bottom of probabilities() -- was applied
     # to the ledger path ONLY. It is now applied to both, through the same function.
     probs = (assert_distribution(i["probs"], "probs supplied directly to run()")
-             if i.get("probs") is not None else probabilities(i.get("moves", [])))
+             if i.get("probs") is not None else probabilities(i["moves"]))
     warranted = locked["base"] / i["ntm_today"]["base"]
     ex = exit_multiples(i["current_mult"], warranted, i["own_trough"],
                         i["eps_cut"], i["full_scale"], i.get("c", C_DEFAULT),
@@ -656,7 +751,20 @@ def sensitivities(i, warranted=None):
     # ladders, so the try/except that swallowed ValueError is gone with it -- an exception
     # here is now a real failure and propagates instead of printing a note.
     _n_to_cap = int(round((GROUP_W_CAP[0] - GROUP_W_START[0]) / GROUP_W_STEP))     # 2 steps
-    _own = {s["against"] for s in i.get("weight_steps", [])}
+    # v66 / P9.8, the second site. `i.get("weight_steps", [])` here decides `is_run_direction`,
+    # the flag that tells a reader which of the two cap rows is the run's OWN tilt, and a lost
+    # key silently marked BOTH rows as not the run's direction -- the same absent-key-reads-as-
+    # no-steps failure that run() published as `defects: []`. sensitivities() is also called
+    # directly (the C20 control below, and pipeline/test_engine.py), so the guard is stated
+    # here as well and not left to the caller.
+    if "weight_steps" not in i:
+        raise ValueError(
+            "weight_steps is missing: rule 213's step list is a declared INPUTS key, and the "
+            "cap rows below mark which direction is the RUN's own from it. Until v66 an "
+            "absent key was read as [] here and in run(), which locks 50/50 and publishes "
+            "`defects: []` as though the run had cited nothing. Pass weight_steps=[] where "
+            "the run cites no closed-list defect.")
+    _own = {s["against"] for s in i["weight_steps"]}
     rows["weights_50_50"] = dict(_srow(run(dict(base_i, weight_steps=[]))), weights=(0.50, 0.50))
     for _against in ("G1", "G2"):
         _ladder = [dict(against=_against,
@@ -799,8 +907,18 @@ def selftest():
     try:
         sensitivities(dict(i, with_sensitivities=True))
         _raised = False
-    except ValueError:
-        _raised = True
+    except ValueError as e:
+        # v66 / P9.5. THIS PREDICATE WAS SET BY A BARE `except ValueError`, i.e. by "some
+        # ValueError escaped sensitivities()" and not by "the band guard fired". sensitivities()
+        # runs the c ladder, the MIB row and three weight rows -- about fourteen full run()
+        # calls, every one of which can raise ValueError -- before it ever reaches the band
+        # check, so with band_locked_cells SUPPLIED (the guard this control names then cannot
+        # fire) and one unrelated mis-specification anywhere in the same inputs, the control
+        # still printed PASS; deleting the band raise at the site outright left it printing PASS
+        # too, on any inputs that raise for any other reason. A control that attests a repair it
+        # did not verify is exactly what C14 exists to stop one level up. It now reads the
+        # MESSAGE, so it can only pass on the guard it is named for.
+        _raised = "band_locked_cells" in str(e)
     out.append(("engine: sensitivities demands band_locked_cells", _raised,
                 "a mandatory sensitivity must raise when absent, not return quietly (C20)"))
 

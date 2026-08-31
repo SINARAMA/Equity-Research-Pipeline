@@ -573,6 +573,66 @@ def mc(inp: Inputs, scen: dict, corr: dict = None, n: int = 10000,
             "`single_method_reason=<why the DCF alone>` and `locked_base=<the locked blend "
             "base per share>` (the direction cannot be computed without it). Both POOL legs "
             "ran this on one cell and reported a median 30% above the locked base.")
+    # v66 / P9.7. THE BETA-BAND GUARD BELOW TESTED ELEMENT 0 ONLY -- `r = inp.r if
+    # r_band[0] is None else rng.uniform(*r_band)` -- so a HALF-STATED band (None, 0.115)
+    # silently fell back to the fixed inp.r and threw the stated upper end away, while the
+    # mirror case (0.085, None) raised TypeError out of rng.uniform. The failure was one-sided,
+    # which is the worst shape for it: measured at n=1500 seed=7 the stated band gives p50
+    # 2.348673 and the half-stated band 2.447057 -- byte-identical to passing no band at all,
+    # +4.2% on the median and +9.1% on p5 -- and the mandatory mismatch_line then measures the
+    # DCF median against locked_base out of a distribution built on a rate that was never
+    # varied. Both ends or neither, decided here rather than by which end was dropped.
+    if len(tuple(r_band)) != 2:
+        raise ValueError(
+            f"mc(): r_band states the rule-128 beta band as exactly two ends (lo, hi); got "
+            f"{r_band!r}. Pass (None, None) to hold the rate at inp.r.")
+    if (r_band[0] is None) != (r_band[1] is None):
+        raise ValueError(
+            f"mc(): r_band = {r_band!r} states one end of the beta band and not the other. "
+            f"Until v66 only element 0 was tested, so (None, hi) silently DISCARDED the stated "
+            f"upper end and drew every path at the fixed inp.r -- byte-identical to passing no "
+            f"band at all (p50 2.447057 against the stated band's 2.348673, +4.2%) -- while "
+            f"(lo, None) raised. State BOTH ends of the band, or (None, None) to hold the rate "
+            f"at inp.r; a half-stated band is a mis-specification, not a band.")
+    # v66 / P9.3. THE CORRELATION DICT WAS NORMALISED TO SORTED TUPLES AND THEN READ WITH THREE
+    # rho.get(pair, 0.0), so ANY key that did not normalise to exactly ('g','m'), ('c','g') or
+    # ('c','m') -- a case slip, a spelled-out driver name, a three-tuple, a fourth driver -- was
+    # DROPPED TO ZERO CORRELATION with no error, and _chol3 (the v61/P4.10 validator) only ever
+    # inspected the three pairs it found, so an out-of-range rho on an unrecognised pair was
+    # never validated either. Measured at n=2000 seed=7: the stated ('g','m'): 0.9 gives p5
+    # 1.6983 / p95 3.2510, and the same value under the key ('g','M') gives 1.8962 / 2.9995 --
+    # BYTE-IDENTICAL to corr=None, p5 +11.7% and p95 -7.7%, on the tails, which is the only
+    # thing the rule-212 quantile table exists to say -- and rho = 1.9, the exact input P4.10
+    # was written to refuse, ran clean on a mis-keyed pair. The key set is validated BEFORE the
+    # .get()s now, the same way lattice()'s override keys are (v61/P4.16): a correlation naming
+    # a pair that is not a pair of these drivers is a mis-specification, not a zero.
+    # Found at the same site while fixing P9.3 and closed with it rather than carried: two
+    # DIFFERENT keys can normalise to the SAME pair -- ("g","m") and ("m","g") in one dict --
+    # and the comprehension below keeps whichever came last, so one stated correlation is
+    # silently discarded by the same normalisation. Two statements about one pair is a
+    # mis-specification with no admissible reading, so it is named here.
+    _CORR_PAIRS = (("c", "g"), ("c", "m"), ("g", "m"))
+    _seen = {}
+    for _k in (corr or {}):
+        try:
+            _pair = tuple(sorted(_k))
+        except TypeError:                  # unsortable key -> named below, never absorbed
+            _pair = None
+        if _pair not in _CORR_PAIRS:
+            raise ValueError(
+                f"rule 212: correlation key {_k!r} (normalised {_pair!r}) is not one of the "
+                f"three driver pairs {_CORR_PAIRS}. The drivers are g (growth), m (margin) and "
+                f"c (capex+da+roic), and mc() reads exactly those three. Until v66 anything "
+                f"else was read as ZERO correlation with no error and never reached _chol3's "
+                f"validation: ('g','M') printed a quantile table byte-identical to corr=None "
+                f"(p5 1.8962 against the stated set's 1.6983, +11.7%) and a rho of 1.9 on a "
+                f"mis-keyed pair ran clean. Fix the key.")
+        if _pair in _seen:
+            raise ValueError(
+                f"rule 212: correlation keys {_seen[_pair]!r} and {_k!r} both name the pair "
+                f"{_pair!r}, so one of the two stated correlations is discarded by the "
+                f"normalisation and which one survives is dict order. State each pair once.")
+        _seen[_pair] = _k
     rng = random.Random(seed)
     base, bear, bull = scen["base"], scen["bear"], scen["bull"]
     rho = {tuple(sorted(k)): v for k, v in (corr or {}).items()}
@@ -835,8 +895,23 @@ def f1_at_price(price, values, hp_prices, probs, divs, cap_bound):
     # $1.45 (103.26 -> 101.81) and the engine scored 6.17 at the price this function called
     # the score-6.0 price. A zero dividend is a FACT and is stated as 0.0; it is not the
     # absence of the argument. `divs` is REQUIRED now, exactly like `price`.
-    pw6 = sum(probs[k] * (hp_prices[k] + divs - price) / price for k in probs)
-    pwiv = sum(probs[k] * values[k] for k in probs)
+    # v66 / P9.6. BOTH SUMS ITERATED `for k in probs` -- THE CALLER'S DICT, NOT THE SCENARIO
+    # SET -- so a probs dict missing a scenario key quietly shrank E instead of raising, while
+    # f1_engine.f1_block iterates `for k in SCEN` and raises KeyError on the same input. This
+    # is the module's SECOND F1 implementation and constants.conformance_report() calls it,
+    # i.e. the rule-214 gate ran through it. Measured on values 78/120/160, hp 85/125/150,
+    # $2.50 divs at $100: full probs give E = 7.518994 and probs missing 'bull' give E =
+    # 4.676136 with no raise -- 2.84 of E, 1.99 of the Investment Opportunity Score. It also
+    # meant P8.3's structural identity f1_at_price == f1_block['f1'], installed to stop these
+    # two F1s drifting apart a third time, held only for well-formed probs and broke silently
+    # otherwise. v61/P4.7's assert_distribution guarded both entry points into run() and not
+    # this one; it is the same test, called here, and the iteration set is now SCEN.
+    # (f1_engine is imported inside the function because it imports THIS module at the top --
+    # the same lazy import exit_targets() uses below, for the same cycle.)
+    import f1_engine as _engine
+    _engine.assert_distribution(probs, "f1_at_price()")
+    pw6 = sum(probs[k] * (hp_prices[k] + divs - price) / price for k in _engine.SCEN)
+    pwiv = sum(probs[k] * values[k] for k in _engine.SCEN)
     hold_s = _interp(pw6, T_HOLD)
     int_s = _interp(pwiv / price - 1, T_INT)
     if price > values["bear"]:

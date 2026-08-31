@@ -1,8 +1,10 @@
 """pipeline/test_engine.py — v61. One test per confirmed defect in the two engine files.
 
 Scope: `scripts/f1_engine.py` and `scripts/valuation_model.py`, register rows P4.1, P4.4,
-P4.5, P4.6, P4.7, P4.8, P4.9, P4.10, P4.15, P4.16, P4.18, P4.19, P4.23, P4.24, and — added
-in v64, audit pass 5 — P8.3, P8.4, P8.5, P8.6, P8.7, P8.8, P8.28.
+P4.5, P4.6, P4.7, P4.8, P4.9, P4.10, P4.15, P4.16, P4.18, P4.19, P4.23, P4.24; added
+in v64, audit pass 5 — P8.3, P8.4, P8.5, P8.6, P8.7, P8.8, P8.28, P8.40, P8.41, P8.42, P8.43,
+P8.78; and added in v66, audit pass 6 (lens L2, silent defaults and fail-open guards) —
+P9.1, P9.2, P9.3, P9.4, P9.5, P9.6, P9.7, P9.8.
 
 EVERY check below was run against the pre-fix files first and FAILS there — the numbers in
 the failure clauses are what the original code actually returned on these exact inputs, not
@@ -718,6 +720,216 @@ ok(holds(_p8_43),
    "16.0 and the same call clean. Same reasoning as divs_window (P4.1) and P4.19",
    str(attempt(lambda: E.exit_multiples(12.5, 12.0, 8.0, 0.25, 0.40, 1/3,
                                         bull_choice=15.0))[1])[:150])
+
+# ---------------------------------------------------------------------------
+# ================================================================ v66 · audit pass 6, lens L2
+# Register rows P9.1 - P9.8: silent defaults and fail-open guards in the two engine files.
+# Same discipline as the two blocks above. EVERY check here was run against the STASHED
+# pre-fix scripts/f1_engine.py and scripts/valuation_model.py first and FAILS there, and every
+# number in a failure clause is what the original code actually returned on these exact
+# inputs — not an estimate, and not the register's fixture restated.
+
+print("\n-- P9.1 · a run states its probabilities; it does not inherit the prior by omission")
+_led91 = INPUTS(probs=dict(bear=0.35, base=0.50, bull=0.15))
+_noprobs91 = {k: v for k, v in _led91.items() if k != "probs"}
+def _p9_1():
+    r = E.run(_led91)
+    return (r["core"]["f1"] == 4.8 and abs(r["core"]["pw6"] + 0.0187760) < 1e-6
+            and raised(lambda: E.run(_noprobs91), ValueError, "rule 208")
+            and raised(lambda: E.run(dict(_noprobs91, probs=None)), ValueError, "rule 208")
+            # and the ledger path is untouched: moves = [] STATES the prior, and still runs
+            and E.run(dict(_noprobs91, moves=[]))["probs"] == dict(bear=0.25, base=0.50, bull=0.25)
+            and E.run(INPUTS())["core"]["f1"] == 6.0)
+ok(holds(_p9_1),
+   "P9.1  run() RAISES when the inputs state neither probs nor moves — both keys were .get, "
+   "so an inputs dict carrying NEITHER fell through to probabilities([]) and the whole "
+   "probability-weighted chain was computed on a FABRICATED 25/50/25 prior that P4.7's "
+   "assert_distribution passes, because a fabricated prior is a distribution. On this "
+   "fixture the run's own ledger 0.35/0.50/0.15 gives F1 4.8 and pw6 -1.8776%; omitting the "
+   "key gave F1 6.0 and pw6 +7.8255% with no raise — 1.2 of F1, 0.84 of the Investment "
+   "Opportunity Score, and pw6 CROSSING ZERO. moves=[] still states the prior explicitly",
+   str(attempt(lambda: E.run(_noprobs91))[1])[:150])
+
+print("\n-- P9.2 · an unmeasurable rule-209 reference is refused, never min()'d away")
+_nan92 = float("nan")
+def _p9_2():
+    good = E.adequacy(78.0, 60.0, 90.0, 65.0, 100.0)
+    return (good["outcome"] == "stands" and abs(good["bear"] - 78.0) < 1e-9
+            and raised(lambda: E.adequacy(78.0, 60.0, _nan92, 65.0, 100.0), ValueError, "analogue")
+            and raised(lambda: E.adequacy(78.0, _nan92, 90.0, 65.0, 100.0), ValueError, "floor")
+            and raised(lambda: E.adequacy(78.0, 60.0, 90.0, _nan92, 100.0), ValueError, "mib")
+            and raised(lambda: E.adequacy(78.0, 60.0, None, 65.0, 100.0), ValueError, "analogue")
+            and raised(lambda: E.run(INPUTS(references=dict(floor=70.0, analogue=_nan92,
+                                                            mib=88.0))), ValueError, "analogue")
+            # the measurable case is unchanged, at run() as well as at the function
+            and E.run(INPUTS())["adequacy"]["outcome"] == "stands")
+ok(holds(_p9_2),
+   "P9.2  a non-finite rule-209 reference RAISES, naming which one — min()/max() silently "
+   "IGNORE a NaN that is not first and silently RETURN one that is, so an unmeasurable "
+   "reference either vanished from the two-sided test or poisoned both bounds, decided by "
+   "the floor/analogue/mib INSERTION ORDER rather than by the data: bear_iv 78 / floor 60 / "
+   "mib 65 with the analogue at 90 gives outcome=stands, bear 78.00, and with the analogue "
+   "unmeasurable gave outcome=replaced_shallowest, bear 65.00 — the bear intrinsic rail "
+   "moving 16.7% on whether a reference was measurable — while floor=NaN returned bear=NaN "
+   "under replaced_with='floor' and a full run() published F1 6.0 carrying rails.note 'bear "
+   "stands; no rebuild required'. P4.5 made _interp raise on a NaN for the same reasoning",
+   str(attempt(lambda: E.adequacy(78.0, 60.0, _nan92, 65.0, 100.0))[1])[:150])
+
+print("\n-- P9.4 · a bisection that was never bracketed, and one that never converged")
+_RRB94 = [(0.60, lambda r: VM.dcf(RR_INP, RR_SCEN, r=r)["ps"]), (0.40, float("nan"))]
+def _p9_4():
+    return (raised(lambda: E.solve_reverse_rate(RR_INP, RR_SCEN, RR_PRICE, blend=_RRB94),
+                   ValueError, "finite")
+            and raised(lambda: E._bisect_rate(lambda r: -1.0 if r < 0.30 else 1.0,
+                                              0.01, 0.60, 1e-6, "a step"), ValueError, "converge")
+            # and the solved case is untouched — P8.78's mandated blend answer, to 1e-5
+            and abs(E.solve_reverse_rate(RR_INP, RR_SCEN, RR_PRICE,
+                                         blend=RR_BLEND)["r_star"] - 0.0914626) < 1e-5)
+ok(holds(_p9_4),
+   "P9.4  a non-finite bracket end and a bisection that never met tol both RAISE — the "
+   "bracket guard was `fa * fb > 0` and `nan > 0` is False, so an interval that was never "
+   "bracketed PASSED it: one locked method cell arriving as NaN returned r_star = "
+   "59.99999...%, the scan CEILING rather than a root, delta_r +51.00pp, under a basis "
+   "string asserting it had been solved on the locked blend, with only the diagnostic "
+   "blend_at_r_star = NaN to betray it. And the 200-iteration loop fell through to "
+   "`return (a + b) / 2` unconditionally — a bracketed step function whose |f| is 1.0 "
+   "throughout returned 0.2999999999999999 as a solved rate",
+   str(attempt(lambda: E.solve_reverse_rate(RR_INP, RR_SCEN, RR_PRICE, blend=_RRB94))[1])[:150])
+
+print("\n-- P9.5 · the C20 control attests the guard it names, not any ValueError at all")
+def _p9_5():
+    # This check reads SOURCE, so it reads CODE: comments are stripped first, exactly as
+    # crossrules.py does, because the comment at the site QUOTES the old predicate.
+    src = "\n".join(l.split("#")[0] for l in _inspect.getsource(E.selftest).splitlines())
+    predicate = ('_raised = "band_locked_cells" in str(e)' in src
+                 and "_raised = True" not in src)
+    # The input the bare predicate passed on: band_locked_cells SUPPLIED, so the guard the
+    # control names CANNOT fire, plus one unrelated mis-specification (probs summing to 0.95,
+    # P4.7's own input) that raises out of one of the ~14 nested run() calls first.
+    _unrelated = INPUTS(with_sensitivities=True, band_locked_cells=BAND,
+                        probs=dict(bear=0.25, base=0.50, bull=0.20))
+    returned, e = attempt(lambda: E.sensitivities(_unrelated))
+    bare_would_have_passed = (not returned) and isinstance(e, ValueError)
+    return (predicate and bare_would_have_passed
+            and "band_locked_cells" not in str(e)
+            # and the control still PASSES on the case it exists for
+            and all(p for _n, p, _d in E.selftest()))
+ok(holds(_p9_5),
+   "P9.5  the C20 control reads the band_locked_cells message, not any ValueError — its "
+   "predicate was set by a BARE `except ValueError`, i.e. by 'some ValueError escaped "
+   "sensitivities()' and not by 'the band guard fired', and sensitivities() makes about "
+   "fourteen full run() calls before it reaches the band check. With the band SUPPLIED (so "
+   "the named guard cannot fire) and one unrelated mis-specification in the same inputs the "
+   "control printed PASS, and deleting the band raise outright left it printing PASS too — "
+   "the gate attesting a repair it did not verify, which is what C14 stops one level up",
+   str(attempt(lambda: E.sensitivities(INPUTS(with_sensitivities=True, band_locked_cells=BAND,
+                                              probs=dict(bear=0.25, base=0.50, bull=0.20))))[1])[:150])
+
+print("\n-- P9.8 · the rule-213 step list is an input, and `defects: []` is a claim")
+_W98 = INPUTS(g1_cells=dict(bear=80.0, base=125.0, bull=170.0),
+              g2_cells=dict(bear=70.0, base=105.0, bull=138.0),
+              weight_steps=[dict(against="G2",
+                                 defect="year-1 not tied to guided cash figures")])
+_NO98 = {k: v for k, v in _W98.items() if k != "weight_steps"}
+def _p9_8():
+    r = E.run(_W98)
+    return (r["lock"]["weights"] == (0.55, 0.45)
+            and abs(r["lock"]["locked"]["base"] - 116.0) < 1e-9 and r["core"]["f1"] == 5.6
+            and r["lock"]["defects"] == ["year-1 not tied to guided cash figures"]
+            and raised(lambda: E.run(_NO98), ValueError, "weight_steps")
+            and raised(lambda: E.sensitivities(dict(_NO98, with_sensitivities=True,
+                                                    band_locked_cells=BAND)),
+                       ValueError, "weight_steps")
+            # a run that cites no defect says so explicitly, and still scores
+            and E.run(INPUTS())["lock"]["defects"] == [])
+ok(holds(_p9_8),
+   "P9.8  a missing weight_steps RAISES instead of publishing defects: [] — it was read as "
+   "i.get('weight_steps', []) on a declared schema input, so a LOST key locked the weights "
+   "at 50/50 and returned `defects: []`, an output stating that the run cited no closed-list "
+   "defect, which is a claim about the analysis and not the absence of a key. Measured on "
+   "one step against G2 over cells 80/125/170 vs 70/105/138: present gives (0.55, 0.45), "
+   "locked base 116.0000, F1 5.6 and the cited defect; omitted gave (0.50, 0.50), 115.0000, "
+   "F1 5.5 and defects [] with no raise — 0.1 of F1 at one step, roughly double at the cap",
+   str(attempt(lambda: E.run(_NO98))[1])[:150])
+
+print("\n-- P9.6 · f1_at_price iterates the SCENARIO SET, not whatever the caller passed")
+_V96 = dict(bear=78.0, base=120.0, bull=160.0)
+_HP96 = dict(bear=85.0, base=125.0, bull=150.0)
+_short96 = dict(bear=0.25, base=0.50)
+def _p9_6():
+    full = VM.f1_at_price(100.0, _V96, _HP96, dict(bear=0.25, base=0.50, bull=0.25), 2.50, False)
+    return (abs(full - 7.518994) < 1e-6
+            and raised(lambda: VM.f1_at_price(100.0, _V96, _HP96, _short96, 2.50, False),
+                       ValueError, "f1_at_price()")
+            # a SHORT distribution over all three keys is refused here too, as in run()
+            and raised(lambda: VM.f1_at_price(100.0, _V96, _HP96,
+                                              dict(bear=0.25, base=0.50, bull=0.20), 2.50, False),
+                       ValueError, "rule 208")
+            # the engine's own F1 already refused this input; the two now agree on it
+            and raised(lambda: E.f1_block(100.0, _V96, _HP96, 2.50, _short96), KeyError))
+ok(holds(_p9_6),
+   "P9.6  f1_at_price iterates SCEN and asserts the distribution — both sums read `for k in "
+   "probs`, the CALLER'S dict, so a probs dict missing a scenario key silently shrank E "
+   "instead of raising, where f1_engine.f1_block iterates `for k in SCEN` and raises KeyError "
+   "on the same input. On values 78/120/160, hp 85/125/150, $2.50 divs at $100: full probs "
+   "E = 7.518994, probs missing 'bull' E = 4.676136 with no raise — 2.84 of E, 1.99 of the "
+   "Investment Opportunity Score. This is the module's SECOND F1 implementation and "
+   "constants.conformance_report() calls it, so the rule-214 gate ran through it, and P8.3's "
+   "identity f1_at_price == f1_block['f1'] held only for well-formed probs",
+   str(attempt(lambda: VM.f1_at_price(100.0, _V96, _HP96, _short96, 2.50, False))[1])[:150])
+
+# One fixture for both mc() rows. r = 0.09 with the term_roic sentinel resolving to it, so
+# the beta band (8.5%, 11.5%) brackets the locked rate the way rule 128's band does.
+_MC9 = VM.Inputs(r=0.09, g=0.02, shares=SHARES, tax=0.21)
+_MCKW9 = dict(seed=7, locked_base=2.0, single_method_reason="P9.3/P9.7 probe: DCF-only draw")
+
+print("\n-- P9.3 · a correlation this function does not read is refused, not zeroed")
+def _p9_3():
+    stated = VM.mc(_MC9, SCEN, corr={("g", "m"): 0.9}, n=2000, **_MCKW9)
+    return (abs(stated["p5"] - 1.8200) < 5e-4 and abs(stated["p95"] - 3.5029) < 5e-4
+            and raised(lambda: VM.mc(_MC9, SCEN, corr={("g", "M"): 0.9}, n=200, **_MCKW9),
+                       ValueError, "('c', 'g')")
+            # the rho P4.10 refuses, on a key that never reached P4.10's validator
+            and raised(lambda: VM.mc(_MC9, SCEN, corr={("g", "M"): 1.9}, n=200, **_MCKW9),
+                       ValueError, "rule 212")
+            and raised(lambda: VM.mc(_MC9, SCEN, corr={("growth", "margin"): 0.5}, n=200,
+                                     **_MCKW9), ValueError, "rule 212")
+            # two keys normalising to ONE pair: one of the two was silently discarded
+            and raised(lambda: VM.mc(_MC9, SCEN, corr={("g", "m"): 0.5, ("m", "g"): 0.2},
+                                     n=200, **_MCKW9), ValueError, "rule 212"))
+ok(holds(_p9_3),
+   "P9.3  a correlation key that names no driver pair RAISES, naming the key and the three "
+   "admissible pairs — mc() normalised the dict to sorted tuples and then read it with three "
+   "rho.get(pair, 0.0), so ANY key not normalising to ('g','m'), ('c','g') or ('c','m') was "
+   "DROPPED TO ZERO with no error, and _chol3 (P4.10's validator) only ever inspected the "
+   "three it found. At n=2000 seed=7 the stated ('g','m'): 0.9 gives p5 1.8200 / p95 3.5029; "
+   "the same value under ('g','M') gave 2.0282 / 3.2345, byte-identical to corr=None — p5 "
+   "+11.4%, p95 -7.7%, on the TAILS, which is the only thing the rule-212 quantile table "
+   "exists to say — and rho = 1.9, the exact input P4.10 refuses, ran clean on a mis-key",
+   str(attempt(lambda: VM.mc(_MC9, SCEN, corr={("g", "M"): 0.9}, n=200, **_MCKW9))[1])[:150])
+
+print("\n-- P9.7 · a beta band states both ends or neither; half of one is not a band")
+def _p9_7():
+    stated = VM.mc(_MC9, SCEN, r_band=(0.085, 0.115), n=1500, **_MCKW9)
+    fixed = VM.mc(_MC9, SCEN, n=1500, **_MCKW9)
+    return (abs(stated["p50"] - 2.330870) < 5e-5 and abs(stated["p5"] - 1.743834) < 5e-5
+            and abs(fixed["p50"] - 2.622060) < 5e-5
+            and raised(lambda: VM.mc(_MC9, SCEN, r_band=(None, 0.115), n=200, **_MCKW9),
+                       ValueError, "half-stated")
+            and raised(lambda: VM.mc(_MC9, SCEN, r_band=(0.085, None), n=200, **_MCKW9),
+                       ValueError, "half-stated")
+            and raised(lambda: VM.mc(_MC9, SCEN, r_band=(0.085,), n=200, **_MCKW9),
+                       ValueError, "two ends"))
+ok(holds(_p9_7),
+   "P9.7  a half-stated r_band RAISES at both ends, not just one — the guard read `r = inp.r "
+   "if r_band[0] is None else rng.uniform(*r_band)`, testing element 0 ONLY, so (None, 0.115) "
+   "silently discarded the stated upper end and drew every path at the fixed inp.r while the "
+   "mirror (0.085, None) raised TypeError: the failure was ONE-SIDED. At n=1500 seed=7 the "
+   "stated band gives p50 2.330870 / p5 1.743834 and the half-stated band gave 2.622060 / "
+   "2.012358 — byte-identical to passing no band at all, +12.5% on the median — and the "
+   "mandatory mismatch_line then measures the DCF median against locked_base out of a "
+   "distribution built on a rate that was never varied",
+   str(attempt(lambda: VM.mc(_MC9, SCEN, r_band=(None, 0.115), n=200, **_MCKW9))[1])[:150])
 
 print(f"\n  test_engine: {P}/{P+F}")
 sys.exit(1 if F else 0)
