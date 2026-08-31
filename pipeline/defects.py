@@ -786,3 +786,13 @@ D("P11.73", "scripts/public_px.py (load_public_px, and RECEIPTS keyed without an
   "BLOCKING", "OPEN",
   note="Registered on main out of band, not by a pass. The same defect is claude/stoic-sagan-1fqv2u\'s P10.30; main\'s own P10.30 is pipeline/consensus.py fy_end_month and is unrelated -- see the note on that row. Cite this defect by `where`, never by the bare id."),
 ]
+
+# ================================================================ PART 12b · pass 9, the shipped artifact
+# Scope fixed by the owner to ONE class: the committed package against the tree that is supposed
+# to produce it. No lens rotation this pass, and no fix ported from another leg.
+DEFECTS += [
+D("P11.74", "repo root (.skill artifacts) and the pass-close procedure",
+  "The .skill package committed to the repo is not required to re-derive from the tree at HEAD. C8 proves package<->tree identity only for the package under test; no check compares the committed artifact against a rebuild from HEAD. A pass can therefore land rows on the tree that never reach the shipped package.",
+  "BLOCKING", "OPEN",
+  note="MEASURED ON main AT 8dfcc06, BEFORE THIS FIX. Rebuilding v68 from the tree at HEAD gives sha256 a1c7ae06bfa917afc183b19f116250c446fa6cb59bfcb980605021242ee47b4f; the committed stock-analysis-v68.skill is 02421c03d7f7db05e83dc0f25c13cbca1d1f26cc213afb3f27c5d0f0b37f035e. 27 of 90 entries differ IN CONTENT with an IDENTICAL entry set -- no file added, none removed, so nothing in the package NAMES the drift and C8 passes on both packages because each is byte-identical to the tree IT was built from. The register is the measurable half: the committed package carries 299 rows / 245 FIXED / 54 OPEN and ZERO P11 rows, while the tree at HEAD carries 372 / 245 / 127. The whole of pass 8 -- 72 rows -- plus P11.73 is on the tree and in no shipped artifact. P11.73 is the specific case that exposed it (2 occurrences on the tree, 0 in the committed package); this row is the CLASS. The .skill files sit at the repo ROOT and build_package copies only SKILL.md, CHANGELOG.md, references, scripts, pipeline and harvest, so the artifact is OUTSIDE the tree it packages and a rebuild-and-compare check is not self-referential."),
+]
