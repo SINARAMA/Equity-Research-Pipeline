@@ -405,7 +405,6 @@ def lattice(values: dict, leg_probs: dict, base_value, cond: dict = None, overri
     """
     legs = sorted(leg_probs)
     norm = lambda cell: ''.join(sorted(cell))
-    values = {norm(k): v for k, v in values.items()}
     # v64 / P8.4. THE EMPTY CELL WAS NEVER VALUED. `cells` enumerated only the 2^n - 1
     # NON-EMPTY combinations, `Z = sum(w.values())` summed only those, and the line's own
     # comment claimed the behaviour the code did not perform ("# empty cell renormalizes into

@@ -326,13 +326,58 @@ def adequacy(bear_iv, floor, analogue, mib, price):
                 f"replaced_with={_name!r}. Rule 209 needs THREE measured references; measure "
                 f"this one or report the raise -- an unmeasurable reference is not a "
                 f"reference, and it is not the other two either.")
+    # v68 / P10.1. WHICH REFERENCE BOUND WAS DECIDED BY DICT INSERTION ORDER, ON A TIE.
+    # All three replacement branches below named the binding reference with
+    # `max(refs, key=refs.get)` / `min(...)` / `max(below, ...)` over the dict literal above,
+    # and Python returns the FIRST extremum in insertion order -- so where two references are
+    # EQUAL the winner was floor, then analogue, then mib, a precedence stated nowhere.
+    # SKILL.md:1023-1027 says only "replace with the shallowest reference and NAME WHICH ONE
+    # BOUND"; on a tie there is no single shallowest and the rule's own demand is unanswerable.
+    # The name is not decoration: run() reads `replaced_with` to set
+    # `value_object = replaced_with in ('floor','mib')`, which decides whether the bear HORIZON
+    # rail is ADDITIONALLY capped at the drawdown analogue -- 60% of E. Measured on the $100
+    # fixture with bear_horizon_override = 95.0 and analogue == mib == 74.00: the tie gave
+    # replaced_with='analogue', hp_bear 95.0000, pw6 0.187083, F1 7.0, uncapped; nudging mib
+    # 1e-7 higher gave replaced_with='mib', hp_bear 74.0000, pw6 0.134583, F1 6.5, capped.
+    # Half a point of F1 -- 0.35 of the Investment Opportunity Score -- and a 22% move in the
+    # bear rail, decided by 'analogue' sitting before 'mib' in a dict literal. The
+    # replaced_deepest branch carries the identical swing on the identical tie (floor/analogue
+    # tied at 74.00 gave 'floor' -> capped -> F1 6.5, analogue/mib tied at 74.00 gave
+    # 'analogue' -> uncapped -> F1 7.0), and the 209a(ii) backstop names its reference the same
+    # way, so all three sites are guarded here rather than only the one the register measured.
+    # Inventing a tie-break would be deciding something section 5 reserves to the rulebook, and
+    # references are stated to 2dp in inputs.json so the tie is reachable. It REFUSES, naming
+    # the tied references and the value they share. This fires even where both tied names are
+    # value objects (floor/mib) and the cap outcome would coincide: the run PUBLISHES the name,
+    # and "name which one bound and why" has no answer when two references bound equally.
+    def _bound(candidates, extremum, which):
+        tied = sorted(n for n, v in candidates.items() if v == extremum)
+        if len(tied) > 1:
+            err = ValueError(
+                f"rule 209 (adequacy): the {which} reference is a TIE -- {' and '.join(tied)} "
+                f"both sit at {extremum:.4f} -- so there is no single reference to name, and "
+                f"SKILL.md:1023-1027 requires the replacement to NAME WHICH ONE BOUND. Until "
+                f"v68 the winner was the first one in the floor/analogue/mib dict literal, "
+                f"which is a precedence stated nowhere: run() reads that name to decide "
+                f"value_object = replaced_with in ('floor','mib'), i.e. whether the bear "
+                f"HORIZON rail is additionally capped at the drawdown analogue (60% of E). "
+                f"Measured with analogue == mib == 74.00: 'analogue' left the rail at 95.0000 "
+                f"(pw6 0.187083, F1 7.0) and 'mib' capped it to 74.0000 (pw6 0.134583, F1 "
+                f"6.5). Re-measure the tied references so one of them binds, or state which "
+                f"construction governs and re-run adequacy on that reference -- the engine "
+                f"will not pick one, because no rule says which.")
+            err.code = "F1-209-REFERENCE-TIE"      # routable by interventions.Handler
+            err.klass = "JUDGMENT"                 # a per-name measurement, never promotable
+            raise err
+        return tied[0]
+
     deepest = min(refs.values())
     shallowest = max(refs.values())
     if deepest - 1e-9 <= bear_iv <= shallowest + 1e-9:
         return dict(outcome="stands", bear=bear_iv, deepest=deepest,
                     shallowest=shallowest, refs=refs, replaced_with=None)
     if bear_iv < deepest:
-        target_name = min(refs, key=refs.get)
+        target_name = _bound(refs, deepest, "DEEPEST")
         return dict(outcome="replaced_deepest", bear=deepest, deepest=deepest,
                     shallowest=shallowest, refs=refs, replaced_with=target_name)
     # bear above the shallowest reference
@@ -341,10 +386,11 @@ def adequacy(bear_iv, floor, analogue, mib, price):
         if not below:
             return dict(outcome="n_m", bear=None, deepest=deepest,
                         shallowest=shallowest, refs=refs, replaced_with=None)
-        k = max(below, key=below.get)  # SHALLOWEST reference below price (209a-ii)
+        # SHALLOWEST reference below price (209a-ii)
+        k = _bound(below, max(below.values()), "SHALLOWEST-BELOW-PRICE (209a(ii) backstop)")
         return dict(outcome="replaced_backstop", bear=below[k], deepest=deepest,
                     shallowest=shallowest, refs=refs, replaced_with=k)
-    k = max(refs, key=refs.get)
+    k = _bound(refs, shallowest, "SHALLOWEST")
     return dict(outcome="replaced_shallowest", bear=shallowest, deepest=deepest,
                 shallowest=shallowest, refs=refs, replaced_with=k)
 
