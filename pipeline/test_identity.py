@@ -709,5 +709,197 @@ check("P9.70  a filer with no per-share facts raises a CODED refusal — it was 
       "and an unclassified raise defaults to the class that PERMITS promotion (P9.46)",
       _p9_70())
 
+# =============================================================================
+# v68 / PASS 7, LENS L3 — DETERMINISM AND THE AS-OF WALL. Every block below runs the
+# SAME payload at MORE THAN ONE as-of date and asserts that the answers differ. That
+# is the whole content of the lens, and it is what this file could not do before: it
+# ran the chain over all seven filers on the FULL payload and asserted break/scale/
+# applied counts that were only ever true there.
+# =============================================================================
+
+# ---- P10.11: the wall is the FILED date, not the period END ----------------------
+# `x["end"] <= cutoff` in the function whose docstring says "most recent REPORTED period
+# end AS OF as_of". A period end on or before the as-of date says nothing about whether the
+# filer had FILED it, and the 10-Q deadline alone is 40-45 days.
+print("\nP10.11  latest_reported_period filtered on the period END, never the FILED date")
+_cat = _filer_facts("0000018230")
+_cat_ends = [(x["end"], x["filed"]) for tags in _cat["facts"].values() for t in tags.values()
+             for pts in t["units"].values() for x in pts if x.get("end")]
+check("P10.11 the CAT fixture really does carry 2024-03-31 facts, none filed before 2025-05-07 "
+      "— the period EXISTS, it had just not been filed",
+      min(f for e, f in _cat_ends if e == "2024-03-31") == "2025-05-07",
+      min(f for e, f in _cat_ends if e == "2024-03-31"))
+kind, r = _verdict(P.latest_reported_period, _cat, "2024-04-15")
+check("P10.11 CAT as of 2024-04-15 reports 2022-09-30 — the latest end the filer had FILED — "
+      "and not 2024-03-31, whose earliest filing is thirteen months later",
+      kind == "value" and r == "2022-09-30", f"{kind}: {r}")
+# A SECOND as-of date, because a gate that always fires is not a gate: behind the wall the
+# fixtures were recorded at, the whole payload is admissible and the answer is the last end.
+kind, r = _verdict(P.latest_reported_period, _cat, FIX_AS_OF)
+check("P10.11 and at the fixtures' own as-of date the answer is still 2026-06-30",
+      kind == "value" and r == "2026-06-30", f"{kind}: {r}")
+# The shape, not the ticker: one filer, one 10-K, T0 ten days before it lands.
+p1011 = _facts({"Revenues": {"USD": [
+    ("2021-01-01", "2021-12-31", 900.0, "2022-02-20"),
+    ("2022-01-01", "2022-12-31", 1000.0, "2023-02-20")]}})
+kind, r = _verdict(P.latest_reported_period, p1011, "2023-02-10")
+check("P10.11 a 10-K filed 2023-02-20 is not reported on 2023-02-10 — the answer is "
+      "2021-12-31, not the 2022-12-31 the period end alone admitted",
+      kind == "value" and r == "2021-12-31", f"{kind}: {r}")
+kind, r = _verdict(P.latest_reported_period, p1011, "2023-03-01")
+check("P10.11 and ten days the other side of the filing it IS reported",
+      kind == "value" and r == "2022-12-31", f"{kind}: {r}")
+kind, r = _verdict(P.latest_reported_period, p1011, "2021-06-30")
+check("P10.11 an as-of date before the filer's first FILING raises filer.no_dated_facts "
+      "rather than returning a period nobody had filed",
+      kind == "raise" and r.code == "filer.no_dated_facts",
+      (r.code if kind == "raise" else f"{kind}: {r}"))
+
+# ---- P10.21 (code limb): 217b's route reads AS FILED, behind a filed-date wall ----
+# `pts[(start, end)] = x["val"]` over every fact, no filed filter, no as-of, last write wins.
+# The only as-of control on primitives.quarterly / primitives.stitched_or_raise was
+# `latest_period` — a PERIOD-END bound, which is the basis references/backtesting.md:14
+# forbids in as many words.
+print("\nP10.21  stitch took the restatement, and took filings that post-dated T0")
+_P1021 = [(f"{y}-01-01", f"{y}-12-31", 1000.0 - 100.0 * (2022 - y), f"{y + 1}-02-20")
+          for y in range(2018, 2023)]                     # FY2022 as filed = 1000.0 (2023-02-20)
+_RESTATE = ("2022-01-01", "2022-12-31", 1200.0, "2024-02-20")     # the same year, a year later
+p1021 = _facts({"Revenues": {"USD": _P1021 + [_RESTATE]}})
+_FY22 = ("2022-01-01", "2022-12-31")
+kind, r = _verdict(P.stitch, p1021, "revenue", as_of="2023-06-30")
+check("P10.21 at an as-of AFTER the 10-K and BEFORE the restatement, FY2022 revenue is the "
+      "AS-FILED 1000.0 — the restatement filed 2024-02-20 used to win by serialisation order",
+      kind == "value" and r["series"][_FY22] == 1000.0,
+      f"{kind}: {r['series'][_FY22] if kind == 'value' else r}")
+kind, r = _verdict(P.stitch, p1021, "revenue", as_of="2024-06-30")
+check("P10.21 and once the restatement HAS been filed it is the number, 1200.0 — the wall "
+      "moves with the as-of date, it does not pin the original forever",
+      kind == "value" and r["series"][_FY22] == 1200.0,
+      f"{kind}: {r['series'][_FY22] if kind == 'value' else r}")
+kind, r = _verdict(P.stitch, p1021, "revenue", as_of="2023-02-10")
+check("P10.21 at T0 2023-02-10 the FY2022 10-K has not landed, so the year is absent and the "
+      "series ends 2021-12-31 — a backtest was being handed that 10-K's whole year",
+      kind == "value" and _FY22 not in r["series"] and r["latest_end"] == "2021-12-31",
+      f"{kind}: latest_end {r['latest_end'] if kind == 'value' else r}")
+kind, r = _verdict(P.stitched_or_raise, p1021, "revenue", None, None, as_of="2023-02-10")
+check("P10.21 and 217b's named route carries the wall it read behind in the receipt",
+      kind == "value" and r.get("as_of") == "2023-02-10" and r["series"][
+          ("2021-01-01", "2021-12-31")] == 900.0,
+      f"{kind}: {r.get('as_of') if kind == 'value' else r}")
+# THE ELEVEN FUNCTIONS THAT TOOK NO as_of AT ALL. Two of thirteen data functions took one;
+# the eleven that did not include the whole per-share chain and the whole 217b route. A
+# missing as-of is a MISSING INPUT and it raises with the code interventions.Handler groups
+# on — it may not quietly mean "the entire payload".
+_NEEDS_ASOF = [("stitch", lambda: P.stitch(p1021, "revenue")),
+               ("stitched_or_raise", lambda: P.stitched_or_raise(p1021, "revenue")),
+               ("quarterly", lambda: P.quarterly(p1021, "revenue")),
+               ("annual", lambda: P.annual(p1021, "revenue")),
+               ("filer_latest_period", lambda: P.filer_latest_period(p1021, None)),
+               ("ebit_series", lambda: P.ebit_series(p1021)),
+               ("fiscal_calendar", lambda: P.fiscal_calendar(p1021)),
+               ("split_events", lambda: P.split_events(_fast)),
+               ("per_share", lambda: P.per_share(_fast)),
+               ("per_share_normalized", lambda: P.per_share_normalized(_fast)),
+               ("per_share_convention_check", lambda: P.per_share_convention_check(_fast)),
+               ("per_share_identity", lambda: P.per_share_identity(_fast)),
+               ("per_share_or_raise", lambda: P.per_share_or_raise(_fast))]
+_no_asof = []
+for _nm, _fn in _NEEDS_ASOF:
+    _k, _e = _verdict(_fn)
+    if not (_k == "raise" and getattr(_e, "code", None) == "asof.required"):
+        _no_asof.append(f"{_nm}:{_k}:{getattr(_e, 'code', type(_e).__name__)}")
+check("P10.21 every data function in primitives refuses a missing as-of with asof.required — "
+      "eleven of the thirteen took no as-of date at all and silently read the whole payload",
+      not _no_asof, f"still answering without one: {_no_asof}")
+
+# ---- P10.9: the per-share path, rule 40c's denominator, took no as-of at all -------
+# The lattice was anchored on the payload's NEWEST filing rather than on the analysis date,
+# so the series came back in a split convention that did not exist at the as-of date.
+print("\nP10.9  the per-share chain resolved every period to the payload's latest filing")
+check("P10.9 the FAST fixture's three tagged 2:1 splits are first filed 2012-04-20, "
+      "2019-07-16 and 2025-07-17",
+      [f for _e, _f, f in P.split_events(_fast, as_of=FIX_AS_OF)]
+      == ["2012-04-20", "2019-07-16", "2025-07-17"],
+      str(P.split_events(_fast, as_of=FIX_AS_OF)))
+check("P10.9 as of 2025-03-01 only TWO of them had been disclosed — a split first filed "
+      "2025-07-17 is not a split that had happened",
+      len(P.split_events(_fast, as_of="2025-03-01")) == 2,
+      str(P.split_events(_fast, as_of="2025-03-01")))
+_f22 = ("2022-01-01", "2022-12-31")
+_fast_late = P.per_share_normalized(_fast, as_of=FIX_AS_OF)["annual"][_f22]
+_fast_early = P.per_share_normalized(_fast, as_of="2025-03-01")["annual"][_f22]
+check("P10.9 FAST FY2022 EPS is 1.89 as of 2025-03-01 — the number on file, filed 2025-02-06 — "
+      "where the unfiltered lattice returned 0.945, exactly half, on every date including 2021",
+      abs(_fast_early - 1.89) < 1e-9 and abs(_fast_late - 0.945) < 1e-9,
+      f"as of 2025-03-01 {_fast_early}, at the fixtures' own date {_fast_late}")
+# ORLY IS THE 15x VERSION, and it is the error this module's header says it exists to
+# eliminate, arrived at from the other side.
+_o19, _o20 = ("2019-01-01", "2019-12-31"), ("2020-01-01", "2020-12-31")
+_orly_late = P.per_share_normalized(_orly, as_of=FIX_AS_OF)["annual"]
+_orly_early = P.per_share_normalized(_orly, as_of="2024-06-30")["annual"]
+check("P10.9 ORLY FY2020 EPS is 23.53 and FY2019 is 17.88 as of 2024-06-30, against the "
+      "1.5687 and 1.1920 the June-2025 15:1 convention imposed on the whole history",
+      abs(_orly_early[_o20] - 23.53) < 1e-9 and abs(_orly_early[_o19] - 17.88) < 1e-9
+      and abs(_orly_late[_o20] - 1.5686666666666667) < 1e-9
+      and abs(_orly_late[_o19] - 1.192) < 1e-9,
+      f"2024-06-30 FY2020 {_orly_early[_o20]} FY2019 {_orly_early[_o19]}; "
+      f"{FIX_AS_OF} FY2020 {_orly_late[_o20]} FY2019 {_orly_late[_o19]}")
+check("P10.9 and that is a trailing P/E of 23.8 against 357 on a 2021 price of ~560 — rule "
+      "40c divides a split-ADJUSTED price by this series to set the bear exit floor",
+      abs(560.0 / _orly_early[_o20] - 23.8) < 0.05
+      and abs(560.0 / _orly_late[_o20] - 357.0) < 0.5,
+      f"{560.0 / _orly_early[_o20]:.1f} vs {560.0 / _orly_late[_o20]:.1f}")
+# A THIRD as-of date, and the strictest one: the trimmed fixture keeps only the latest-filed
+# fact per period, so FY2020's single ORLY row is filed 2023-02-28 and on 2021-06-30 the
+# filer had reported no FY2020 EPS this payload can see. An absent period is the right
+# answer; a period rescaled through a split disclosed four years later is not.
+_orly_2021 = P.per_share_normalized(_orly, as_of="2021-06-30")["annual"]
+check("P10.9 as of 2021-06-30 FY2020 is ABSENT from the ORLY series, not present at 1.5687",
+      _o20 not in _orly_2021 and max(k[1] for k in _orly_2021) < "2021-01-01",
+      f"latest annual period {max(k[1] for k in _orly_2021)}")
+kind, r = _verdict(P.per_share_or_raise, _fast, as_of=None)
+check("P10.9 and rule 40c's denominator refuses a missing as-of with asof.required rather "
+      "than reading the whole payload",
+      kind == "raise" and r.code == "asof.required",
+      (r.code if kind == "raise" else f"{kind}: {r}"))
+
+# ---- P10.12: the modal fiscal-year gap may not be decided by set layout -----------
+# `modal = max(set(gaps), key=gaps.count)` — max() over a SET returns the first element of
+# the set's iteration order at the maximum, so a tie is broken by hash layout. The same
+# max-over-a-set reduction as P10.10 in consensus.py, in the projection step next_fy_end
+# uses for a 52/53-week filer.
+print("\nP10.12  a tied modal fiscal-year gap is a refusal, not a set-layout coin toss")
+# The register's own calendar: three annual ends straddling ONE 53-week year. Three ends is
+# TWO gaps, which is all fiscal_calendar requires, so the tie is GUARANTEED for this shape.
+_5253 = [("2019-12-29", "2020-12-26", 1000.0, "2021-02-10"),
+         ("2020-12-27", "2021-12-25", 1100.0, "2022-02-10"),
+         ("2021-12-26", "2022-12-31", 1200.0, "2023-02-10")]
+p1012 = _facts({"Revenues": {"USD": _5253}})
+_gaps = [364, 371]
+check("P10.12 the fixture's ends really do give the tie [364, 371], and list(set(...)) puts "
+      "371 first — which is how the original picked it",
+      list(set(_gaps)) == [371, 364], str(list(set(_gaps))))
+kind, r = _verdict(P.fiscal_calendar, p1012, "revenue", as_of="2023-06-30")
+check("P10.12 a 52/53-week filer whose window straddles one 53-week year RAISES "
+      "calendar.modal_gap_tied instead of publishing a modal gap of 371",
+      kind == "raise" and r.code == "calendar.modal_gap_tied" and "364" in r.reason
+      and "371" in r.reason,
+      (f"{r.code}: {r.reason[:90]}" if kind == "raise"
+       else f"{kind}: modal_gap {r.get('modal_gap')} weeks_52_53 {r.get('weeks_52_53')}"))
+kind, r = _verdict(P.next_fy_end, p1012, "2023-06-30")
+check("P10.12 and 207b's NTM straddle argument refuses with it — 371 projects 2024-01-06 "
+      "and 364 projects 2023-12-30, seven days apart, decided by nothing in the data",
+      kind == "raise" and r.code == "calendar.modal_gap_tied",
+      (r.code if kind == "raise" else f"{kind}: projected {r}"))
+# NOT ALWAYS FIRING: an untied calendar still resolves, and at two different as-of dates.
+kind, r = _verdict(P.next_fy_end, p54, "2021-03-01")
+check("P10.12 an UNTIED calendar is unaffected — p54 still answers 2021-12-31 on a backtest "
+      "date and the modal gap is a measurement, not a tie-break",
+      kind == "value" and r == "2021-12-31", f"{kind}: {r}")
+check("P10.12 and its modal gap is 365 with no tie to break",
+      P.fiscal_calendar(p54, as_of=SYN_AS_OF)["modal_gap"] == 365,
+      str(P.fiscal_calendar(p54, as_of=SYN_AS_OF)["modal_gap"]))
+
+
 print(f"\n{'='*58}\n  {ok} passed, {fail} failed\n{'='*58}")
 sys.exit(1 if fail else 0)

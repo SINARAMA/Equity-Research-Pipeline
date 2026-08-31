@@ -68,6 +68,76 @@ suite_count() {
 }
 # --- END suite_count ---
 
+# v68 / P10.20: THE BUILD WAS NOT REPRODUCIBLE AND THE PRINTED sha256 WAS A BUILD-TIME STAMP,
+# NOT A CONTENT IDENTITY. `cp -rL` reset every mtime to the build instant and `zip -qr` stored
+# it, so two builds of a BYTE-IDENTICAL TREE produced two different packages. Measured by
+# running the old step 3 verbatim twice, two seconds apart, on the unmodified tree: sha256
+# e1288d912d00cd02ed2bb13bce34cffe against 8a6e79f397d9819cf50cd2cf566aaed2, identical sizes of
+# 991822, identical entry set, identical entry order, ALL FILE CONTENTS IDENTICAL, and 90 of 90
+# entries differing only in their stored mtime. No gate check was fooled — C8 hashes EXTRACTED
+# PER-FILE CONTENTS and manifest.sh normalises — but rule 219 gates the ARTIFACT, and an
+# artifact whose name cannot be re-derived from the tree it was built from cannot be verified
+# by rebuilding it. Four sources of build-instant noise are removed here:
+#   (1) STORED MTIMES, normalised to one epoch derived FROM THE VERSION, never from the clock;
+#   (2) ENTRY ORDER, which was `zip -r`'s readdir order — now an explicit LC_ALL=C sort (P10.19
+#       again: the same ambient-collation hazard, one layer down);
+#   (3) THE EXTENDED-TIMESTAMP EXTRA FIELD, dropped by `zip -X`, which also drops uid/gid, so
+#       the package does not carry the identity of the account that built it;
+#   (4) TZ, because zip converts the mtime to LOCAL time for the DOS timestamp it stores, so a
+#       normalised mtime read in two time zones is still two different packages. Pinned to UTC.
+# The epoch is DERIVED, not chosen at build time: 1980-01-01T00:00:00Z (315532800, the earliest
+# instant a ZIP DOS timestamp can represent) plus one day per tenth of a version. v67 -> 670
+# days. It is a pure function of the version, the version is in the package FILENAME that C7
+# already parses, and it is a multiple of 86400, so DOS's two-second granularity stores it
+# exactly. Anyone holding the tree and the name can rebuild the bytes.
+# --- BEGIN build_package (extracted verbatim by pipeline/test_regression.py) ---
+zip_epoch() {
+  # $1 = vNN or vNN.N -> the single mtime every entry in that release is stored with.
+  # A version this cannot parse is REFUSED, never defaulted to the clock: the whole point of
+  # the epoch is that it is re-derivable, and a fallback would silently restore the defect.
+  local v="${1#v}" major minor days
+  case "$v" in
+    *[!0-9.]*|""|*.*.*) echo "zip_epoch: cannot derive a stored mtime from version '$1' — the build epoch is a function of the version, and guessing one would make the package unreproducible again" >&2; return 1 ;;
+  esac
+  major="${v%%.*}"
+  # No minor component means the version IS the major number; that is the version grammar,
+  # not a missing input, and .0 is the only reading it has.
+  if [ "$v" = "$major" ]; then minor=0; else minor="${v#*.}"; fi
+  [ -n "$major" ] && [ -n "$minor" ] || { echo "zip_epoch: version '$1' has an empty major or minor part" >&2; return 1; }
+  days=$((major * 10 + minor))
+  # The DOS timestamp a .skill stores runs out in 2107. A version that lands outside it would
+  # be stored WRONG rather than refused, which is exactly the class of silence this fixes.
+  [ "$days" -ge 0 ] && [ "$days" -le 40000 ] || { echo "zip_epoch: version '$1' maps outside the 1980-2107 window a ZIP timestamp can hold" >&2; return 1; }
+  printf '%s' "$((315532800 + 86400 * days))"
+}
+build_package() {
+  # $1 = tree  $2 = version  $3 = an empty staging directory (the caller owns its cleanup)
+  # $4 = absolute destination .skill. Returns non-zero WITH A REASON on stderr; the caller
+  # routes that through `fail`, which deletes the run's own staging dir and ships nothing.
+  local tree="$1" ver="$2" stage="$3" dest="$4" epoch d
+  epoch=$(zip_epoch "$ver") || return 1
+  mkdir -p "$stage/stock-analysis" || { echo "build_package: could not create $stage/stock-analysis" >&2; return 1; }
+  for d in SKILL.md CHANGELOG.md references scripts pipeline harvest; do
+    cp -rL "$tree/$d" "$stage/stock-analysis/" 2>/dev/null || { echo "missing $d" >&2; return 1; }
+  done
+  find "$stage" \( -name __pycache__ -o -name '*.pyc' -o -name '.DS_Store' \) -exec rm -rf {} + 2>/dev/null
+  # MODES, before mtimes. `cp` without -p applies the caller's umask, so the same tree built
+  # under umask 002 and umask 022 stored different permission bits in the central directory —
+  # the account's shell configuration leaking into the artifact's identity. The executable
+  # distinction is PRESERVED rather than imposed: what was executable stays executable.
+  find "$stage" -type d -exec chmod 755 {} + || return 1
+  find "$stage" -type f -perm -u+x -exec chmod 755 {} + || return 1
+  find "$stage" -type f ! -perm -u+x -exec chmod 644 {} + || return 1
+  find "$stage" -exec touch -d "@$epoch" {} + || { echo "build_package: could not normalise mtimes to @$epoch" >&2; return 1; }
+  # A stale destination would be ADDED TO by zip rather than replaced, which is a second way to
+  # get two different packages from one tree.
+  rm -f "$dest"
+  ( cd "$stage" && find . -mindepth 1 -print | LC_ALL=C sort | TZ=UTC zip -q -X -@ "$dest" ) \
+    || { echo "build_package: zip failed" >&2; return 1; }
+  [ -s "$dest" ] || { echo "build_package: zip returned 0 but wrote no package at $dest" >&2; return 1; }
+}
+# --- END build_package ---
+
 echo "=============================================================="
 echo "  RELEASE $VER   tree=$TREE"
 echo "=============================================================="
@@ -104,12 +174,12 @@ echo "   PASS  header $HV"
 echo
 echo "-- 3/4  build $PKG"
 STAGE=$(mktemp -d); trap 'rm -rf "$STAGE" "${STAGEDIR:-}"' EXIT
-mkdir -p "$STAGE/stock-analysis"
-for d in SKILL.md CHANGELOG.md references scripts pipeline harvest; do
-  cp -rL "$TREE/$d" "$STAGE/stock-analysis/" 2>/dev/null || fail "missing $d"
-done
-find "$STAGE" \( -name __pycache__ -o -name '*.pyc' -o -name '.DS_Store' \) -exec rm -rf {} + 2>/dev/null
-( cd "$STAGE" && zip -qr "$STAGED" stock-analysis ) || fail "zip failed"
+# v68 / P10.20: the copy, the purge and the zip used to stand open here and stored the build
+# instant. They are one extractable function now, for the reason P8.2 gave suite_count its own
+# markers: nothing in the eleven suites had ever EXECUTED this path, so the suite could not
+# build twice and compare. pipeline/test_regression.py now lifts build_package out of this file
+# and does exactly that.
+build_package "$TREE" "$VER" "$STAGE" "$STAGED" || fail "could not build the package"
 [ -s "$STAGED" ] || fail "zip returned 0 but wrote no package at $STAGED"
 echo "   built  $(du -h "$STAGED" | cut -f1)  $(python3 -c "import zipfile,sys;print(len(zipfile.ZipFile(sys.argv[1]).namelist()),'entries')" "$STAGED")"
 
@@ -124,8 +194,14 @@ echo "   built  $(du -h "$STAGED" | cut -f1)  $(python3 -c "import zipfile,sys;p
 # The canary caught nothing because it plants its losses in a directory laid out the OLD way.
 # PREV is therefore computed HERE, once, and handed to the gate explicitly; step 5 below reuses
 # the same value, so the two release-over-release checks cannot drift onto two histories.
+# v68 / P10.19: the `sort -g` here carried no LC_ALL=C, so which package counts as the
+# PREDECESSOR was decided under the ambient collation — and `sort -g` reads a locale's decimal
+# separator, so a version list containing v63.1 orders differently under a comma-decimal locale.
+# No version list in this tree was found where that changes the answer, so this was recorded as
+# a hazard rather than a defect; it is pinned anyway, because the sort in manifest.sh that DID
+# change its answer (P10.19) was the same construction and all three were touched at once.
 PREV=$(ls -1 "$OUT"/stock-analysis-v*.skill 2>/dev/null | grep -v "$VER" \
-       | sed 's/.*-v\([0-9.]*\)\.skill/\1 &/' | sort -g | tail -1 | cut -d' ' -f2-)
+       | sed 's/.*-v\([0-9.]*\)\.skill/\1 &/' | LC_ALL=C sort -g | tail -1 | cut -d' ' -f2-)
 
 # ---------------------------------------------------------------- 4. THE GATE
 echo
@@ -190,4 +266,9 @@ echo
 # Every check has passed. ONLY NOW does the destination change (v64 / P8.35).
 mv -f "$STAGED" "$PKG" || fail "could not move $STAGED into place at $PKG"
 echo "  RELEASE $VER OK  ->  $PKG"
-echo "  sha256 $(sha256sum "$PKG" | cut -c1-16)"
+# v68 / P10.20: this line used to print a BUILD-TIME STAMP and call it the release's identity.
+# Two builds of the same tree, seconds apart, printed two different hashes, so the number below
+# could not be re-derived from anything and verified nothing. With the stored mtimes, the entry
+# order, the extra fields and TZ all pinned by build_package, it is now a CONTENT IDENTITY:
+# rebuild this tree at this version on any box and the same sixteen characters come back.
+echo "  sha256 $(sha256sum "$PKG" | cut -c1-16)   (reproducible: rebuilding $VER from this tree re-derives it)"

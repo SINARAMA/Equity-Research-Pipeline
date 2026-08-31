@@ -115,5 +115,49 @@ check("the printed line carries no level",
       "9" not in E.format_line(musa).split("—")[0],
       E.format_line(musa)[:70])
 
+# v67 · P10.5. THE INPUT, NOT THE CLOCK. P4.3 stopped this module reading `date.today()` for
+# `tested_at`, and the check above proves it; the CLOSE beside that stamp then arrived from
+# `sources.truncate_series`, whose held-aside tail was bounded below by the cut and above by
+# NOTHING. So on a backtest the number came from today and the stamp came from the caller, and
+# the provenance field asserted a date the number beside it did not come from — P4.3's own
+# failure shape re-entering through the input, in the module that exists because the MUSA pair
+# mis-certified an envelope. The chain is asserted end to end here, because neither half is
+# wrong on its own: envelope.py cannot see where its close came from, and sources.py cannot see
+# what its tail is used for.
+import datetime as _dt105
+_D, _V = [], []
+_d = _dt105.date(2016, 9, 1)
+while _d <= _dt105.date(2026, 8, 31):
+    _D.append(_d.isoformat())
+    _d += _dt105.timedelta(days=1)
+_CUT = _D.index("2024-06-15")
+_V = [60.00] * (_CUT + 1) + [round(60.00 + (40.52 - 60.00) * (j + 1) / (len(_D) - _CUT - 1), 2)
+                             for j in range(len(_D) - _CUT - 1)]
+_SHARES = 200_000_000                       # 200m x $60.00 = $12.0bn: INSIDE the envelope
+_head, _hv, _held = S.truncate_series(_D, _V, at="2024-06-15")
+_close = _held[-1][1]
+_verdict = E.envelope_test(_SHARES, _close, as_of="2024-06-15")
+check("P10.5: the Phase-0 close is the AS-OF bar, so an in-envelope name is certified — "
+      "`envelope_close` is pinned to the tail `truncate_series` holds aside, and that tail ran "
+      "to the end of the FETCHED series, so the close was TODAY'S",
+      _held[-1][0] == "2024-06-15" and _close == 60.00
+      and _verdict["verdict"] == "PASS" and _verdict["certifiable"] is True
+      and _verdict["ladder_eligible"] is True and _verdict["tested_at"] == "2024-06-15",
+      f"{_held[-1]} -> {_verdict['verdict']} / {_verdict['tested_at']}")
+_today = E.envelope_test(_SHARES, _V[-1], as_of="2024-06-15")
+check("P10.5: and the number it used to be handed — the fetch's own last bar, $40.52 on "
+      "2026-08-31 — returns FAIL, certifiable False, ladder_eligible False, STAMPED 2024-06-15: "
+      "an in-envelope name de-certified and dropped out of the acceptance ladder by a close "
+      "from two years after its own verdict",
+      _today["verdict"] == "FAIL" and _today["certifiable"] is False
+      and _today["ladder_eligible"] is False and _today["tested_at"] == "2024-06-15",
+      f"{_V[-1]} -> {_today['verdict']} / {_today['tested_at']}")
+check("P10.5: same shares, same as-of date, opposite verdict — the whole difference is WHICH "
+      "BAR the pinned close is, and only the chain can see it",
+      _verdict["verdict"] != _today["verdict"]
+      and _verdict["tested_at"] == _today["tested_at"])
+check("P10.5: and nothing in the certified result leaks the level it was decided on",
+      E.assert_no_level(_verdict) and "60.0" not in E.format_line(_verdict))
+
 print(f"\n{'='*58}\n  {ok} passed, {fail} failed\n{'='*58}")
 sys.exit(1 if fail else 0)

@@ -48,8 +48,12 @@ PY
 # test. Without one here the limb SKIPS — loudly, but a skip proves nothing about whether it
 # bites — so the tree's newest release is copied in. No package in the tree is a HARD STOP, not
 # a fallback: a canary that quietly tests one fewer check than it claims is the defect itself.
+# v68 / P10.19: `sort -g` ran under the ambient collation here too, and this is the copy that
+# decides which release the canary's C14 limb compares against. Same construction as the
+# manifest sort that was measured reporting 14 changed lines on an UNCHANGED package; pinned to
+# byte order so the predecessor cannot depend on the box the canary runs on.
 PREV_SRC=$(ls -1 "$TREE"/stock-analysis-v*.skill 2>/dev/null \
-           | sed 's/.*-v\([0-9.]*\)\.skill/\1 &/' | sort -g | tail -1 | cut -d' ' -f2-)
+           | sed 's/.*-v\([0-9.]*\)\.skill/\1 &/' | LC_ALL=C sort -g | tail -1 | cut -d' ' -f2-)
 if [ -z "$PREV_SRC" ] || [ ! -f "$PREV_SRC" ]; then
   echo "  NEGATIVE CONTROL CANNOT RUN — no stock-analysis-v*.skill in $TREE to serve as the"
   echo "  predecessor, so C14's prior-register comparison would SKIP and this canary would be"

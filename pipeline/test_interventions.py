@@ -265,6 +265,112 @@ ok(_good46["code"] == "sources.no_tag" and _good46["klass"] == "STRUCTURAL"
    "raise on three names with one resolution and a clean replay still promotes",
    f"{_good46['code']} {_good46['klass']} {_good46['blocked_by']}")
 
+print("\n-- v67 / P10.7: the last two wall-clock reads in pipeline/ outside consensus.py")
+# `ts=_dt.datetime.now(timezone.utc)` on every logged intervention and `promoted_at=...` on
+# every promotion, neither function taking nor being passed the analysis date. P4.3's ten-site
+# enumeration missed both. Nothing reads either field back — grep over pipeline/*.py finds no
+# consumer — so no published number moves; `pipeline/state/interventions.json` and
+# `promoted.json` SHIP INSIDE THE PACKAGE and are byte-compared by C8, so what moved is
+# reproducibility: two runs of one backtest differed in the artefact by construction.
+_lg107 = _log("p107.json")
+_row107 = _lg107.add(ticker="AAA", code="sources.no_tag", klass="STRUCTURAL", concept="capex",
+                     reason="no capex tag", resolution="use us-gaap:PaymentsToAcquirePP&E",
+                     resolver="llm", as_of="2024-06-15")
+ok(_row107["ts"] == "2024-06-15",
+   "P10.7  the logged row is stamped with the ANALYSIS DATE — it carried the wall clock, so a "
+   "2024 backtest wrote 2026 into a file that ships and is byte-compared by C8",
+   repr(_row107["ts"]))
+raises(lambda: _lg107.add(ticker="AAA", code="c", klass="STRUCTURAL", concept="c", reason="r",
+                          resolution="x", resolver="llm"),
+       I.Raise,
+       "P10.7  and NO as-of is a coded refusal, not a silent read of the clock — "
+       "`interventions.as_of_required`, on primitives.require_as_of's shape")
+ok(getattr(_raised(lambda: _lg107.add(ticker="A", code="c", klass="STRUCTURAL", concept="c",
+                                      reason="r", resolution="x", resolver="llm")),
+           "code", None) == "interventions.as_of_required",
+   "P10.7  and the refusal CARRIES A CODE — this is the module that routes on `.code`, so it "
+   "is the last one in the package allowed to raise without one")
+ok(getattr(_raised(lambda: _lg107.add(ticker="A", code="c", klass="STRUCTURAL", concept="c",
+                                      reason="r", resolution="x", resolver="llm",
+                                      as_of="15/06/2024")),
+           "code", None) == "interventions.as_of_unparseable",
+   "P10.7  and an unparseable one is its own code, not the same refusal wearing two meanings")
+_rules107 = _rules("p107.rules.json")
+_rules107.promote("sources.no_tag", "use us-gaap:PaymentsToAcquirePP&E", "3 names, clean replay",
+                  as_of="2024-06-15")
+ok(_rules107.rules["sources.no_tag"]["promoted_at"] == "2024-06-15",
+   "P10.7  a PROMOTION is stamped with the analysis date too — promoted.json ships, and a "
+   "promotion replayed from the same inputs produced a different file every time it ran",
+   repr(_rules107.rules["sources.no_tag"]["promoted_at"]))
+raises(lambda: _rules107.promote("x.y", "res", "ev"), I.Raise,
+       "P10.7  and an undated promotion is refused — the most consequential row this package "
+       "writes must say when the RUN was, not when the file was written")
+_h107 = I.Handler(log=_log("p107h.json"), promoted=_rules("p107h.rules.json"),
+                  resolver=Answers())
+_res107, _r107 = _h107.handle(Boom(), ticker="AAA", check="capex", as_of="2024-06-15")
+ok(_r107["ts"] == "2024-06-15",
+   "P10.7  and the handler threads the date through to the row it writes", repr(_r107["ts"]))
+raises(lambda: _h107.handle(Boom(), ticker="AAA", check="capex"), I.Raise,
+       "P10.7  refusing BEFORE the resolver is called: a run with no analysis date must not "
+       "spend an LLM escalation and then discover it has nowhere to record the answer")
+_twice = [I.InterventionLog(path=os.path.join(TMP, f"det{i}.json")).add(
+              ticker="AAA", code="sources.no_tag", klass="STRUCTURAL", concept="capex",
+              reason="r", resolution="x", resolver="llm", as_of="2024-06-15")
+          for i in (1, 2)]
+ok(_twice[0] == _twice[1],
+   "P10.7  SO TWO RUNS OF ONE BACKTEST WRITE THE SAME ROW. That is the whole defect: the files "
+   "are byte-compared by C8 and the artefact was not reproducible from its own inputs",
+   str(_twice[0] == _twice[1]))
+
+print("\n-- v67 / P10.7: the P4.3 wall-clock guard, generalised across pipeline/")
+# THE STRUCTURAL HALF OF THIS FIX, and worth more than the two timestamps. The only wall-clock
+# guard in the eleven suites was test_envelope.py's, which reads `E.__file__` and is scoped to
+# ONE MODULE — which is exactly how two clock reads survived P4.3's ten-site enumeration in the
+# module next door. It runs over EVERY non-test module in pipeline/ now.
+#
+# COMMENTS AND STRINGS ARE STRIPPED BY `tokenize`, not by splitting on '#': every comment in
+# this package quotes the code it replaced, so a checker that greps the source matches the
+# DESCRIPTION of a defect and reports the defect. That is C13's own v60 mistake and
+# test_envelope.py:95 records it. A future reader must be able to tell an instruction from a
+# description of one, and a checker must read only the instruction.
+import glob as _glob, tokenize as _tok, io as _io, re as _re107
+_CLOCK = _re107.compile(r"datetime\.now|date\.today|datetime\.today|utcnow|time\.time"
+                        r"|time\.localtime|monotonic|perf_counter")
+# THE ONE WRITTEN EXEMPTION, in the shape `sources.UNMASKED_HOSTS` uses: anything absent from
+# this list is refused, and adding to it is a decision rather than a convenience. P10.7 scoped
+# itself to "outside consensus.py" because that read timestamps a FETCH — when the vendor was
+# called — which is not a statement about the analysis date.
+_CLOCK_EXEMPT = {("consensus.py", "fetched_at"): "the CACHE FETCH timestamp: it records when "
+                 "the vendor was called, which is a fact about the call and not about the "
+                 "analysis date. It is not read back into any published number."}
+_clock_hits, _scanned = [], 0
+for _f in sorted(_glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "*.py"))):
+    if os.path.basename(_f).startswith("test_"):
+        continue
+    _scanned += 1
+    _lines = {}
+    with open(_f, encoding="utf-8") as _fh:
+        for _t in _tok.generate_tokens(_fh.readline):
+            if _t.type in (_tok.COMMENT, _tok.STRING):
+                continue                       # a comment describing the defect is not the defect
+            _lines.setdefault(_t.start[0], []).append(_t.string)
+    for _ln, _toks in _lines.items():
+        if _CLOCK.search("".join(_toks)):
+            _base = os.path.basename(_f)
+            _exempt = [k for k in _CLOCK_EXEMPT if k[0] == _base and k[1] in "".join(_toks)]
+            if not _exempt:
+                _clock_hits.append(f"{_base}:{_ln}  {' '.join(_toks)[:70]}")
+ok(_scanned >= 10, f"P10.7  the guard scanned {_scanned} pipeline modules — a check that "
+   f"examined nothing reports PASS, which is this package's oldest lesson", str(_scanned))
+ok(_clock_hits == [],
+   "P10.7  NO MODULE IN pipeline/ READS THE WALL CLOCK, on any unexempted line. The only guard "
+   "of this kind read `envelope.__file__` and was scoped to envelope.py alone, so `ts=` and "
+   "`promoted_at=` in interventions.py sat one module away from it for six releases",
+   str(_clock_hits))
+ok(any(k[0] == "consensus.py" for k in _CLOCK_EXEMPT),
+   "P10.7  and the ONE exemption is WRITTEN DOWN with its reason, in the shape "
+   "`sources.UNMASKED_HOSTS` uses: anything absent from the list is refused")
+
 shutil.rmtree(TMP, ignore_errors=True)
 ok(not os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                    "state", "p58.json")),

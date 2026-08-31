@@ -720,6 +720,10 @@ _EPS_ON_DISK = sorted({os.path.basename(_f).split(".")[1]
                        if not os.path.basename(_f).startswith("__ZZ")})
 _WANT_BY_EP = {"EARNINGS": "consensus.earnings_payload_unreadable",
                "EARNINGS_ESTIMATES": "consensus.estimates_payload_unreadable"}
+# Reading the loop's subjects off disk means an empty cache dir would run it ZERO times and
+# still print "0 failed", so the subjects are counted before they are used.
+check("P10.13 both endpoints are present on disk for the loop below to bind on",
+      sorted(_EPS_ON_DISK) == sorted(_WANT_BY_EP), str(_EPS_ON_DISK))
 for _ep in _EPS_ON_DISK:
     _want = _WANT_BY_EP[_ep]
     _p = C.cache_path(_ZZ, _ep)
