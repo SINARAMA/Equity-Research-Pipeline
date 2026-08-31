@@ -623,6 +623,11 @@ _present("SKILL.md", "# The Two-Factor Investment Opportunity Score", "P11.38",
          "the heading a reader takes the factor count from now agrees with the weight table under it")
 _present("SKILL.md", "the scenario growth paths (rule 206, where Factor M's trend read went)",
          "P11.38", "the maintenance basis keeps TWO live consumers, which is what the rule intends")
+ok("Score both scored factors" in _SK and "# The Two-Factor" in _SK,
+   "P11.38 the Execution Order's step 25 is executable as written and the score section's "
+   "heading agrees with the weight table two lines beneath it — six live sites still instructed "
+   "against a four-factor score that v33 dissolved, and one of them was a step of the "
+   "non-negotiable Execution Order", "STILL FOUR-FACTOR")
 
 # ---- P11.39 · the band convention's scope, and the two tables it did not name ---------------
 _conv = [l for l in _SC.split("\n") if "BAND CONVENTION, STATED ONCE" in l]
