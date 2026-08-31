@@ -47,7 +47,7 @@ from constants import (W_E, W_Q, E_HOLD, E_INT, E_ASYM, E_HOLD_NM, E_INT_NM,
                        PRIOR, PROB_STEP, GROUP_W_START, GROUP_W_STEP, GROUP_W_CAP,
                        BEAR_FLOOR_MULT, E_CAP, C_DEFAULT)
 from valuation_model import (_interp, T_HOLD, T_INT, T_ASYM, bear_exit_multiple, dcf,
-                             _assert_decimal_rate)
+                             _assert_decimal_rate, _assert_unit_fraction)
 
 SCEN = ("bear", "base", "bull")
 
@@ -86,6 +86,13 @@ def rates(rf, beta, erp, crp=0.0, size=0.0, illiq=0.0,
     _assert_decimal_rate("rates(): size", size, allow_zero=True)
     _assert_decimal_rate("rates(): illiq", illiq, allow_zero=True)
     _assert_decimal_rate("rates(): kd_pretax", kd_pretax, allow_zero=True)
+    # v64 / P8.6. P4.15 guarded every RATE on this line and neither of the two FRACTIONS,
+    # which sit on the same percent/decimal boundary and are printed as percents everywhere
+    # a reader meets them. `tax = 21` made the tax shield `(1 - 21) = -20` and `kd * -20 *
+    # w_debt` a large NEGATIVE term in the WACC; `w_debt = 30` weighted ke at -29. Both
+    # returned a finite WACC and neither said anything.
+    _assert_unit_fraction("rates(): tax", tax)
+    _assert_unit_fraction("rates(): w_debt", w_debt, allow_one=True)
     ke = rf + beta * erp + crp + size + illiq
     wacc = ke * (1 - w_debt) + kd_pretax * (1 - tax) * w_debt
     return dict(ke=ke, wacc=wacc)
@@ -178,8 +185,26 @@ def probabilities(moves):
     "evidence","source"}]; each move must carry evidence + a dated source."""
     p = dict(PRIOR)
     for m in moves:
-        if abs(abs(m["pp"]) - PROB_STEP) > 1e-9:
-            raise ValueError("rule 208: moves happen in 5pp increments")
+        # v64 / P8.8. THE GUARD VALIDATED THE SIGN AND THEN THREW IT AWAY. It read
+        # `abs(abs(m["pp"]) - PROB_STEP)`, whose inner abs() deliberately ADMITS pp = -0.05,
+        # while the body below applies +PROB_STEP unconditionally — so pp = +0.05 and
+        # pp = -0.05 returned the IDENTICAL distribution and a ledger row that encoded its
+        # direction in the sign had that direction silently discarded. Structurally the same
+        # defect as P4.18, where group_lock's unvalidated "against" moved the weight the other
+        # way; the project rated that one SERIOUS. `from`/`to` are the only direction this
+        # function honours, so a signed pp is a mis-specification, not a second notation, and
+        # it is now refused rather than absorbed. (The message names rule 208 the way every
+        # other raise in this module names its rule — plain ValueError is this module's
+        # convention; `primitives.SourcingRaise` and its `.code` live in the pipeline package
+        # and scripts/ does not import it.)
+        if abs(m["pp"] - PROB_STEP) > 1e-9:
+            raise ValueError(
+                f"rule 208: moves happen in 5pp increments and the increment is UNSIGNED — "
+                f"this row states pp = {m['pp']!r}. Direction is carried by 'from' and 'to', "
+                f"which is where this move takes its {PROB_STEP:+.2f} from. Until v64 the "
+                f"guard read abs(abs(pp) - 0.05), so a negative pp passed and was then applied "
+                f"as a POSITIVE step: pp = -0.05 and pp = +0.05 produced the same "
+                f"distribution. State pp = {PROB_STEP} and swap 'from' and 'to' to reverse it.")
         if not (m.get("evidence") and m.get("source")):
             raise ValueError("rule 208: every move cites dated evidence")
         p[m["from"]] -= PROB_STEP

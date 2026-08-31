@@ -128,8 +128,14 @@ def conformance_report():
         hp = {"bear": 95.0,  "base": 150.0, "bull": 190.0}
         pr = dict(PRIOR)
         p_out = 95.0                                   # price BELOW bear -> asymmetry n/m
-        got = vm.f1_at_price(p_out, v, hp, pr)
-        h = vm._interp(sum(pr[k]*(hp[k]-p_out)/p_out for k in pr), vm.T_HOLD)
+        # v64 / P8.5: this gate used to call f1_at_price with NO dividend and recompute its
+        # own expectation with no dividend, so it was self-consistent at zero and could not
+        # see the term at all -- which is how `divs=0.0` survived as a silent default. The
+        # dividend is non-zero here now, and it is in BOTH the call and the expectation, so
+        # dropping the term from either side fails this row.
+        divs_out = 2.50
+        got = vm.f1_at_price(p_out, v, hp, pr, divs_out, False)
+        h = vm._interp(sum(pr[k]*(hp[k]+divs_out-p_out)/p_out for k in pr), vm.T_HOLD)
         i = vm._interp(sum(pr[k]*v[k] for k in pr)/p_out - 1, vm.T_INT)
         want_redis, want_zero = E_HOLD_NM*h + E_INT_NM*i, E_HOLD*h + E_INT*i
         chk("f1_at_price redistributes when n/m", abs(got - want_redis) < 1e-6,
@@ -141,7 +147,13 @@ def conformance_report():
             f"wE={sig.parameters['wE'].default} wQ={sig.parameters['wQ'].default}")
         raised = False
         try:
-            vm.exit_targets(v, hp, pr, 5.0, others_contrib=0.8)
+            # v64 / P8.28: exit_targets' signature became (run_inputs, q_score, cap_bound),
+            # and this call still passed the v33-era quadruple -- so it raised TypeError on
+            # ARITY and the row went on printing PASS while testing nothing. The guard is the
+            # first statement in the body, so correct arity with placeholders reaches it and
+            # a TypeError can only mean the guard fired. This is the C0 vacuity class inside
+            # a conformance receipt: a check that passes for the wrong reason is not a check.
+            vm.exit_targets({}, 5.0, False, others_contrib=0.8)
         except TypeError:
             raised = True
         chk("exit_targets rejects others_contrib", raised, "removed v33; must raise, not absorb")
