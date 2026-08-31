@@ -50,12 +50,46 @@ _RULE_QTY = re.compile(r"^[\.\s]*(?:\d|of\b|pp\b|%|files\b|chars\b|characters\b|
                        r"quarters\b|guides\b|hits\b|seconds\b|bp\b|basis\b|per\b|out\b)", re.I)
 
 
+# v64 / P8.55. P7.7's discriminator was NEGATIVE — a bolded number counted as a rule unless a
+# hand-maintained list of unit words followed it — and that list is a list, so it goes stale the
+# first time a release narrates a quantity in a word nobody enumerated. It did: the v63 header
+# wrote "**98 tracked · 90 FIXED ... · 8 OPEN**", `tracked` was not among the units, and C11
+# blocked the v64 build reporting that RULE 98 had vanished. There is no rule 98. That is P7.7's
+# own failure mode a second time, and adding `tracked` to the list would only defer it a third.
+#
+# The discriminator is POSITIVE now: a token is a rule if the corpus cites it AT LEAST ONCE the
+# way the corpus cites rules — `rule 202d`, `rules 209 and 210`, `§5.1`, or a `**202d**` heading
+# whose bold contains nothing but the number. A register count is never written that way, and a
+# real rule always is, somewhere. The unit list is kept as a SECOND filter rather than deleted,
+# because two independent reasons to drop a token are strictly safer than one, and because
+# deleting it would be exactly the silent loss this module exists to catch.
+#
+# The citation forms are taken from the corpus, not invented: `rule 202d` / `rules 209 and 210` /
+# `per 217b` / `§5.1`, and the rule-DEFINITION heading, which is a bolded number followed by a
+# period or an opening paren — `**15. Sum-of-the-parts.**`, `**222 (v56). THE FLOOR PATHOLOGY`,
+# `**218z (v40, THE PINNING PASS)`. A first draft of this fix required a `**NNN**` heading with
+# nothing else inside the bold and DROPPED 222, 200c, 203a, 206b, 217c and 218z — real rules,
+# which C11 would then have let vanish in silence. That is a worse failure than the one being
+# fixed, and it is why the two forms below are both here.
+#
+# Over-inclusiveness in this set is SAFE: it only ever readmits a token that the unit filter has
+# already had its own chance to drop. Under-inclusiveness is not safe at all.
+_RULE_CITED = re.compile(r"(?:\brules?\s+|\bper\s+|§)(\d{2,3}[a-z]?)\b", re.I)
+_RULE_HEADING = re.compile(r"\*\*(\d{2,3}[a-z]?)(?:\*\*|\s*[\.\(])")
+
+
 def _rule_tokens(text):
-    """Bolded numbers that are RULE CITATIONS, not quantities. See P7.7 at the PATTERNS site."""
+    """Bolded numbers that are RULE CITATIONS, not quantities. See P7.7 and P8.55 at the
+    PATTERNS site. A token survives only if the corpus cites it somewhere AS a rule."""
+    cited = set(_RULE_CITED.findall(text)) | set(_RULE_HEADING.findall(text))
     keep = set()
     for m in _RULE_BASE.finditer(text):
-        if not _RULE_QTY.match(m.group(2)):
-            keep.add(m.group(1))
+        tok = m.group(1)
+        if _RULE_QTY.match(m.group(2)):
+            continue                     # a unit follows it — a quantity (P7.7)
+        if tok not in cited:
+            continue                     # never cited AS a rule anywhere — a count (P8.55)
+        keep.add(tok)
     return keep
 
 

@@ -1,6 +1,142 @@
 # v17 — 2026-08-25 — The owner-delivery build (ADBE session; owner-set preferences)
 
 
+## v64 — 2026-08-31 · The arithmetic pass: 33 confirmed defects under one lens, 41 closed
+
+Pass 5 of the audit loop. Lens **L1 — arithmetic and units**: every formula recomputed by hand
+against its own docstring and against the rule that mandates it. Five readers over disjoint file
+groups, in parallel, none of them re-reading with the lens that found the last release's defects.
+Negative control run first, before anything was audited: the gate still bit.
+
+**The instrument was the worst of it, again.** Five of the six failed acceptance pairs failed on the
+instrument rather than the analysis, and this pass says why that keeps happening.
+
+**P8.3 — BLOCKING.** C14's promise, written in `defects.py`'s own docstring and in `CLAUDE.md`, is
+that *a defect marked OPEN must still be listed; deleting an inconvenient row fails the build.*
+It was enforced by a **floor on a total count** — 85 against a register of 98. Thirteen rows of
+slack when only eight OPEN rows existed, so the guard could never bind. Deleting all eight, both
+BLOCKING ones included, left 90 rows and the gate returned **PASS**. C14 now compares the previous
+release's register **id set**, whatever the status: a row may become FIXED or SUPERSEDED, it may not
+disappear (P8.48 extended that to every row, not only the OPEN ones).
+
+**P8.5 — BLOCKING.** C11's token-loss limb ran over `_all_text()`, which has no CHANGELOG exclusion,
+while the shrink limb beside it ran over `_docs()`, which does. Two halves of one check on two
+different corpora — so a rule deleted from the LIVE rulebook was invisible whenever that release's
+own changelog line still named it, which is what every real deletion does. The v60 move to
+`_all_text` (to make C11 see `sources.py`, P1.2) silently pulled the 310kB changelog back in.
+
+**P8.7 / P8.49 — the price-blind wall had two resolutions.** C12's header limb accepted a
+one-decimal currency amount; C12b's 555,505-character **runtime** limb hard-required cents, so
+`USD 1,306.3` failed the small check and passed the one that matters. `sources.QUOTE_STRICT` had the
+identical hole, so `assert_clean` passed `$180.5` through the wall at run time. One shared amount
+pattern now, byte-identical across both halves, and the equality is asserted. Measured rather than
+argued: zero additional matches over the real package's runtime corpus.
+
+**P8.47 — the canary had one eye.** `negative_control.sh` tested C10 while the gate has fifteen
+checks. It now plants two independent losses — Kenneth French *and* a deleted OPEN row, with the id
+read out of the predecessor's own register so it cannot go stale — and requires both limbs to fire
+by name.
+
+### The engine and the model
+
+**P8.34 (BLOCKING).** `solve_reverse_rate` bisected a **single DCF cell** where rule 209 says in
+terms *"The rule: solve on the blend."* — 245.7bp on the rate on a measured fixture. Worse, no
+function in the package computed the mandated construction, so a leg had to hand-derive it, which
+217(ii)/(iii) forbid. It now bisects the blend, returns `r_star`, `r_star_single_dcf` and `delta_r`,
+and **raises** when the blend is absent: the fallback was the defect.
+
+**P8.35 (BLOCKING).** `exit_targets` solved against an F1 with no rule-206 cap, so on a capped run it
+published a buy price at which the run's own chain scores 1.20 below the target. It bites exactly on
+the HOLD/SELL memos. The structural check — `f1_at_price == f1_block['f1']` over an 800-point sweep,
+both cap states — closes P3.2 at the same time.
+
+**P8.36 (BLOCKING).** The decimal-rate guard was fitted to three entry points **by a hand-written
+list** and missed four, `epv_floor` among them — the constructor rule 211 names as owning the bridge,
+returning a floor 100x too small on a percent. The replacement test enumerates 28 (function,
+parameter) pairs by signature: a rate-taking callable with no coverage entry now fails the check.
+
+**P8.37, P8.38, P8.39, P8.40, P8.41, P8.42, P8.43** — an EPV capitalising an enterprise stream at the
+cost of equity, 39.6% from its own sibling constructor; rule 209's both-rails branch applying the cap
+and never the rebuild while stamping `rebuilt: True` over it, 0.2 of F1 downward on the 60%-weight
+leg; a `Scenario` without `term_opm` returning a terminal value of exactly zero, silently, +234.8%;
+a 366-day straddle refused where the answer is degenerate and defined; a beta band rounded inside a
+named estimate it was required to span; a lattice that could not state `p(m | not c)` and fixed it by
+fiat; and a missing 75th-percentile turning a legitimate bull choice into a false raise.
+**P7.6 closed on the same line as P8.40** — that raise now carries a `.code`.
+
+### The data layer
+
+**P8.25 (BLOCKING).** `episodes()` closed an episode when the price matched the **rolling** two-year
+high rather than the episode's **own** peak, so a drawdown that merely stopped falling for two years
+was stamped COMPLETED with a recovery time — handing rule 210's analogue precisely the open,
+circular object the rule exists to exclude. The analogue moves 36.75 to 57.33 on the fixture.
+
+**P8.27.** The treasury monthly file grows through the month and the cache was reused regardless, so
+`treasury_10y` returned a print 24 days before its own as-of date — up to 78bp of risk-free rate
+into Ke and every DCF. It raises now rather than serving a stale rate.
+
+Plus P8.26 (a depth not measured from its own printed peak), P8.28 (an unmeasurable σ scored as the
+most lenient bar — the P4.17 class one line above the P4.17 fix), P8.29, P8.30 (`peer_betas` still
+shipping as the third industry-beta source four prose sites had struck), P8.31, P8.32, P8.33.
+
+### The specification
+
+**P8.16 (BLOCKING).** Rule 209's Backstop still named the **deepest** reference below price, which
+209a(ii) supersedes eighteen lines down with the **shallowest** — and the engine has always
+implemented the shallowest. Read literally the rule is worth 25.0% of the bear intrinsic rail and
+0.32 of the Investment Opportunity Score. **The v34 change never wrote the C1 regression entry the
+extension protocol mandates**, which is why it survived four releases; this release writes eight.
+
+Plus P8.18 (a bear-exit term with no lower clamp, permitting a multiple above its own stated
+ceiling), P8.19 (a delivered percentage whose denominator is ≤ 0 across a whole branch and zero at
+its boundary), P8.20 (the price-history table still on the basis rule 203 measured and rejected),
+and P8.21–P8.24, four stated numbers that do not reproduce.
+
+### P8.11, and a correction of our own
+
+**P8.14 was registered on the claim that JBHT flips between the two rounding models.** It does not.
+That flip was **P8.11's own bug** — `min(ticks)` reading JBHT's `'1.9'` print as one decimal. At the
+corrected granularity JBHT is assertable under either model, so the owner's call stands on the rule
+conflict alone and no name in the shipped cache is currently known to turn on it. The row now says
+so, in place. A register that carries a dead number is the thing this project audits itself to stop.
+
+### Left OPEN, and named
+
+P8.17 (218(ii)'s giveback corridor can put the base terminal margin **below** the bear — the owner's
+call, and P8.19 was fixed narrowly so as not to pre-empt it), P8.14, P8.44 and P8.45 (reproduced as
+behaviour, not confirmed as rule breaches, with what would settle each written into the row), P8.15
+and P8.46 (unresolvable without SEC access this environment does not have), and P7.10's architecture
+question, untouched.
+
+**Weights unchanged: 0.70E + 0.30Q. `HEADLINE_TOL` still 0.5, `RAW_LEG_TOL` still 0.05** — P8.4 moved
+the *comparison*, which adjudicated an unrounded binary float against the value it printed, not the
+threshold.
+
+### P8.55 — and C11 cried wolf on this very build
+
+The v64 release aborted at C11 with `LOST: numbered rule '98' vanished with no deletion marker`.
+**There is no rule 98.** It was the v63 header's own register count — `**98 tracked · 90 FIXED
+... · 8 OPEN**`. P7.7 had taught this extractor that a bolded number followed by a unit is a
+quantity, but the discriminator was **negative** — a hand-maintained list of unit words — and a
+list goes stale the first time a release narrates a quantity in a word nobody enumerated. It did,
+one release later. Adding `tracked` to the list would only have deferred it a third time.
+
+The discriminator is positive now: a token survives only if the corpus cites it somewhere the way
+the corpus cites rules — `rule 202d`, `per 217b`, `§5.1`, or a rule-definition heading. A first
+draft required a bare `**NNN**` heading and **dropped 222, 200c, 203a, 206b, 217c and 218z** —
+real rules, which C11 would then have let vanish in silence. That is a worse defect than the one
+being fixed, and both heading forms are in the pattern because of it.
+
+The limit is stated rather than hidden: `**25** (max)` in a table cell and `HTTP **429**` are
+still kept, because they wear the same bare form a rule heading wears. Over-watching costs one
+false alarm; under-watching costs a silent loss, which is the whole reason the module exists.
+
+P7.7's own fixture was widened from a sentence to a two-line corpus, declared at the site: the
+discriminator is corpus-scoped now, so its fixture has to be a corpus.
+
+**153 tracked · 134 FIXED, each naming a test that carries its probe · 19 OPEN (2 BLOCKING).**
+
+
 ## v63 — 2026-08-31 · Three defects found while measuring an architecture question
 
 The owner asked whether starting a new skill from scratch would beat continuing to edit this one,

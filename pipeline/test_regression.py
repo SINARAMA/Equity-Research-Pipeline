@@ -103,7 +103,14 @@ ok(any(k.startswith("PROVIDERS.") for k in _keys) and
 
 print("\n-- v61 / P7.7: a bolded QUANTITY is not a rule citation")
 _q = "the gate compared **38 of 67 files** and the legs were **52.8pp** apart"
-_r = "see **213 defect row 4** and **rule 211b's** basis, struck by **40c (v39)**"
+# v64 / P8.55 CHANGED THIS FIXTURE, and it is worth saying why. It was one sentence, and
+# `**213 defect row 4**` cites 213 only as a possessive with no rule form anywhere. That was
+# enough while the discriminator was per-occurrence; P8.55 made it CORPUS-SCOPED — a token
+# survives if the corpus cites it as a rule SOMEWHERE — so the fixture has to be a corpus
+# rather than a sentence. The second line is the citation the real rulebook carries for 213
+# in a dozen places. P7.7's own assertions below are unchanged and still test what they tested.
+_r = ("see **213 defect row 4** and **rule 211b's** basis, struck by **40c (v39)**\n"
+      "**213 (v37). GROUP WEIGHTING.** one defect, one increment, capped at 60/40\n")
 ok(R._rule_tokens(_q) == set(),
    "P7.7  a bolded QUANTITY is not a rule citation — '**38 of 67 files**' and '**52.8pp**' "
    "were reported as LOST RULES and blocked the v61 build", str(R._rule_tokens(_q)))
@@ -539,6 +546,50 @@ ok("NEGATIVE CONTROL CANNOT RUN" in _ncsrc and "PREV_SRC" in _ncsrc,
    "P8.47  and a missing predecessor is a HARD STOP, not a silent one-limb run — a canary that "
    "quietly tests less than it claims is the defect it exists to catch",
    _ncsrc[:200])
+
+print("\n-- v64 / P8.55: a register COUNT is not a rule citation")
+# P7.7 taught this extractor that a bolded number followed by a unit is a quantity. The
+# discriminator was NEGATIVE, though — a hand-maintained list of unit words — and a list goes
+# stale. It did: the v63 header wrote "**98 tracked · 90 FIXED ... · 8 OPEN**", `tracked` was in
+# nobody's list, and C11 blocked the v64 build reporting that RULE 98 had vanished. There is no
+# rule 98. The discriminator is positive now, and the two directions below are the whole point:
+# the count must be DROPPED and every real rule must SURVIVE.
+_p855 = ("**98 tracked · 90 FIXED each naming a test · 8 OPEN**\n"
+         "**16 of 16 quarterly metric-hits**\n**45 days** from the analysis date\n"
+         "**21 credits against a 3-4 budget**\nHTTP **429** from the container\n"
+         "the **563,596 characters of the whole runtime corpus**\n"
+         "| Quarters | **25** (max) | 8 for the guidance record\n")
+_p855rules = ("**15. Sum-of-the-parts.** Tier 1 only if\n"
+              "**222 (v56). THE FLOOR PATHOLOGY** — the score\n"
+              "**203a. Episodes in route (c)** are a certification\n"
+              "**218z (v40, THE PINNING PASS).** every remaining\n"
+              "**200c (v39, MUSA pair).** rule 208's probability\n"
+              "**217c (v44)** closed all three inputs\n"
+              "and **rule 202d** governs the dropout, per **rule 211b's** own basis\n")
+_got = R._rule_tokens(_p855 + _p855rules)
+ok("98" not in _got,
+   "P8.55  a register count is not a rule citation — '**98 tracked' blocked the v64 build "
+   "reporting rule 98 lost, and there is no rule 98",
+   str(sorted(_got)))
+ok(not ({"16", "45", "21", "563"} & _got),
+   "P8.55  nor is a day count, a credit count, a character count or an of-N tally",
+   str(sorted({"16", "45", "21", "563"} & _got)))
+# STATED RATHER THAN HIDDEN: `**25** (max)` in a table cell and `HTTP **429**` ARE readmitted,
+# because they wear the bare `**NNN**` form a rule heading also wears and nothing in the text
+# tells them apart. That is the safe direction — C11 watching a token that is not a rule costs
+# one false alarm the day it disappears; C11 NOT watching a real rule costs a silent loss, which
+# is the whole reason this module exists. Both were kept by the pre-P8.55 extractor too, so this
+# is not a regression; it is the limit of the discriminator, written down.
+ok({"25", "429"} <= _got,
+   "P8.55  and the limit is DECLARED: a bare **NNN** table cell or HTTP status is still kept, because it is indistinguishable from a rule heading and over-watching is the safe error")
+ok({"15", "222", "203a", "218z", "200c", "217c", "202d", "211b"} <= _got,
+   "P8.55  and EVERY REAL RULE SURVIVES — a first draft of this fix required a bare **NNN** "
+   "heading and dropped 222, 200c, 203a, 206b, 217c and 218z, which C11 would then have let "
+   "vanish in silence: a worse defect than the one being fixed",
+   str(sorted({"15", "222", "203a", "218z", "200c", "217c", "202d", "211b"} - _got)))
+ok(R._RULE_QTY.match(".8pp**") is not None and "52" not in R._rule_tokens("**52.8pp** moved"),
+   "P8.55  P7.7's own case still holds: the unit filter runs FIRST, so a generous citation set "
+   "can only readmit a token the unit filter has already had its chance to drop")
 
 print(f"\n  test_regression: {P}/{P+F}")
 sys.exit(1 if F else 0)
