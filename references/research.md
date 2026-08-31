@@ -28,7 +28,7 @@ Contents: verification discipline · base rates · the filing stream · insiders
 
 This section overrides convenience everywhere else. Most errors in this memo type are not analytical — they are unverified numbers copied from a convenient source, or references never chased to their origin.
 
-**Derive what disclosure permits; never write `n/m` out of convenience.** **(217b, v42: that subtraction is performed by `primitives.quarterly()`; the sentence describes what the module does and is NOT an instruction to do it by hand.)** Where interim filings disclose cash flow year-to-date, standalone quarters follow by subtraction. Marking a required row `n/m` where the primitives exist is a research failure that hides the very trend the table was built to expose. Mark derived cells and reconcile to the annual total.
+**Derive what disclosure permits; never write `n/m` out of convenience.** **(217b, v42: that subtraction is performed by `primitives.quarterly(facts, concept, latest_period, as_of=…)`; the sentence describes what the module does and is NOT an instruction to do it by hand.)** Where interim filings disclose cash flow year-to-date, standalone quarters follow by subtraction. Marking a required row `n/m` where the primitives exist is a research failure that hides the very trend the table was built to expose. Mark derived cells and reconcile to the annual total.
 
 **Compute derived figures; never quote them.** Market cap, enterprise value, net cash, per-share values, margins, growth rates, multiples, run rates and drawdowns are all DERIVED. Calculate each from its primitives and check the arithmetic. Market cap is price × diluted shares, not whatever an aggregator prints.
 

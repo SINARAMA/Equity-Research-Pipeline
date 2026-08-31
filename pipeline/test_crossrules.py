@@ -159,5 +159,251 @@ ok(X.check(verbose=False) == [],
    "P9.43 while the live spec still PASSES C13: every key the mandated plan emits is mapped, "
    "every mapped key is emitted, and every mapped field is pinned", str(X.check(verbose=False)))
 
+print("\n-- v67 / L3: THE AS-OF CLAUSE C13 NEVER HAD (P10.21, P10.23, P10.24, P10.25, P10.26)")
+# C13's whole job is rule-vs-rule contradiction and it carried ZERO as-of clauses, so no gate
+# limb ever asked whether a route named in `backtesting.md` exists in the code, or whether a
+# mandate row names the argument that carries the analysis date. Four of the five prose defects
+# this pass fixed are ONE defect wearing four faces: THE RULEBOOK NAMED A CALL THE CODE DOES NOT
+# OFFER. That is checkable in milliseconds, against the live signature, and it is checked here
+# rather than in `crossrules.py` because this pass did not own that module.
+import inspect as _insp, re as _re3
+_ROOT = os.path.dirname(HERE)
+_REFS = os.path.join(_ROOT, "references")
+
+# The parameter names that carry a DATE BOUND. `latest_period` and `current` are in the set on
+# purpose: they are not the as-of date, but each one is the bound a reader applies AT the as-of
+# date, and P10.21 and P10.25 are exactly the defects of naming one and not the other.
+_ASOF_PARAMS = ("as_of", "asof", "as_of_date", "at", "end", "latest_period", "current")
+_PKG_MODULES = ("primitives", "consensus", "envelope", "receptivity", "sources", "macro",
+                "public_px", "crossrules", "regression", "acceptance", "interventions",
+                "valuation_model", "f1_engine", "xbrl", "drawdowns", "edgar", "constants")
+# A call form inside backticks. `~~struck~~` spans and the rows that QUOTE a defect's old
+# wording are stripped before the scan: a checker that cannot tell an instruction from a
+# description of one is C13's own v60 mistake, and it is the reason this corpus writes a
+# superseded call in words rather than in backticks.
+_CALLFORM = _re3.compile(r"`([a-z_]+)\.([a-z_0-9]+)\(([^`]*?)\)`")
+
+
+def _corpus_docs():
+    out = {"SKILL.md": open(os.path.join(_ROOT, "SKILL.md"), encoding="utf-8").read()}
+    for f in sorted(os.listdir(_REFS)):
+        if f.endswith(".md"):
+            out["references/" + f] = open(os.path.join(_REFS, f), encoding="utf-8").read()
+    return out
+
+
+def _split_args(s):
+    """Top-level comma split that survives nested calls, lists and quoted strings."""
+    out, depth, cur, q = [], 0, "", None
+    for ch in s:
+        if q:
+            cur += ch
+            if ch == q:
+                q = None
+            continue
+        if ch in "\"'":
+            q = ch; cur += ch; continue
+        if ch in "([{":
+            depth += 1
+        if ch in ")]}":
+            depth -= 1
+        if ch == "," and depth == 0:
+            out.append(cur.strip()); cur = ""
+        else:
+            cur += ch
+    if cur.strip():
+        out.append(cur.strip())
+    return out
+
+
+_SIGCACHE = {}
+def _live_sig(mod, fn):
+    """The signature THE CODE ACTUALLY OFFERS, or None where the module/function is absent."""
+    if mod not in _SIGCACHE:
+        try:
+            _SIGCACHE[mod] = __import__(mod)
+        except Exception as e:
+            _SIGCACHE[mod] = e
+    m = _SIGCACHE[mod]
+    if isinstance(m, Exception):
+        return ("import", str(m))
+    f = getattr(m, fn, None)
+    if f is None or not callable(f):
+        return ("absent", f"{mod}.{fn} is not a callable in the package")
+    try:
+        return ("sig", _insp.signature(f))
+    except (TypeError, ValueError) as e:      # never a bare except: an unclassifiable
+        return ("unsignable", str(e))         # signature is a REPORTED result, not a skip
+
+
+def scan_asof(docs, bind=False):
+    """Every call form the corpus writes, checked against the live signature.
+
+    Returns (problems, n_forms, n_asof_bearing). THE CLAUSE: where the function carries a
+    parameter that bounds a date, the prose that names the call names that parameter too.
+    `bind=True` additionally requires the written argument list to BE ACCEPTED by the code."""
+    problems, n_forms, n_asof = [], 0, 0
+    for path, text in docs.items():
+        for line_no, raw in enumerate(text.split("\n"), 1):
+            line = _re3.sub(r"~~.*?~~", "", raw)
+            for m in _CALLFORM.finditer(line):
+                mod, fn, args = m.group(1), m.group(2), m.group(3)
+                if mod not in _PKG_MODULES:
+                    continue
+                n_forms += 1
+                kind, sig = _live_sig(mod, fn)
+                if kind != "sig":
+                    problems.append(f"{path}:{line_no}: `{mod}.{fn}(...)` — {kind}: {sig}")
+                    continue
+                toks = _split_args(args)
+                ell = any(t in ("...", "…") for t in toks)
+                pos = [t for t in toks if "=" not in t.split("(")[0] and t not in ("...", "…")]
+                kw = [t.split("=")[0].strip() for t in toks if "=" in t.split("(")[0]]
+                names = list(sig.parameters)
+                if bind and not ell:
+                    try:
+                        sig.bind(*[object()] * len(pos), **{k: object() for k in kw})
+                    except TypeError as e:
+                        problems.append(
+                            f"{path}:{line_no}: MANDATE ROW `{mod}.{fn}({args})` is not a call "
+                            f"the code accepts — {sig} — {e}. A mandated call the code does "
+                            f"not offer is a route no leg can take.")
+                        continue
+                bearing = [n for n in names if n in _ASOF_PARAMS]
+                if not bearing:
+                    continue
+                n_asof += 1
+                covered = set(names[:len(pos)]) | set(kw)
+                missing = [n for n in bearing if n not in covered]
+                if missing:
+                    problems.append(
+                        f"{path}:{line_no}: `{mod}.{fn}({args})` does not name {missing}, and "
+                        f"the code offers {sig}. THE RULEBOOK NAMES A CALL AND OMITS THE "
+                        f"ARGUMENT THAT CARRIES THE ANALYSIS DATE — a leg following this row "
+                        f"literally cannot anchor it. If the signature moved under this row, "
+                        f"the row moves with it: name the argument the code now accepts.")
+    return problems, n_forms, n_asof
+
+
+_docs = _corpus_docs()
+_prob, _nforms, _nasof = scan_asof(_docs)
+ok(_prob == [],
+   f"P10.21/23/24/25 EVERY call form the corpus writes names the argument that carries the "
+   f"analysis date — {_nforms} form(s) checked, {_nasof} of them date-bearing",
+   " || ".join(_prob[:4]))
+# C0's contract, applied to this limb: a check that examined nothing may not print PASS. The
+# floor is on the DATE-BEARING forms, which is the quantity the verdict depends on.
+ok(_nforms >= 40 and _nasof >= 12,
+   f"P10.21 …and the clause declares its denominator: {_nforms} call forms, {_nasof} date-bearing",
+   f"{_nforms}/{_nasof}")
+
+# IT MUST FIRE. Each mutation below is the corpus AS IT SHIPPED IN v66, one row at a time.
+for _lbl, _old, _new, _id in [
+        ("the FF industry-beta leg", "macro.ff_industry_beta(name, years, as_of)",
+         "macro.ff_industry_beta(name, years)", "P10.23"),
+        ("217b's stitched-series row", "primitives.stitched_or_raise(facts, concept, latest_period, as_of=…)",
+         "primitives.stitched_or_raise(facts, concept, latest)", "P10.21"),
+        ("217b's envelope row", "sources.truncate_series(dates, values, at=…)",
+         "sources.truncate_series", "P10.24"),
+        ("rule 200's `c` row", "receptivity.read_revisions(estimates_payload, as_of)",
+         "receptivity.read_revisions", "P10.25")]:
+    _mut = {p: t.replace(_old, _new) for p, t in _docs.items()}
+    _hit = any(t != _docs[p] for p, t in _mut.items())
+    _mp, _, _ = scan_asof(_mut)
+    ok(_hit and len(_mp) > len(_prob),
+       f"{_id} the clause FIRES on {_lbl} as v66 shipped it — the prose named the call "
+       f"and not its as-of argument, and no gate limb asked",
+       f"mutated={_hit} problems={len(_mp)}")
+
+print("\n-- v67 / L3: 217b's MANDATE TABLE, row by row, against the live signatures")
+# C5 checks that every mandated function is IMPORTABLE. It has never checked that the arguments
+# the mandate row writes are arguments the function accepts — which is how `plan(ticker, phase)`
+# survived v59's route-conditioning (P4.x) and how four rows survived this pass's as-of work.
+_skill = _docs["SKILL.md"]
+_tbl = _skill.split("| quantity | the call | never |", 1)
+ok(len(_tbl) == 2, "P10.21 217b's mandate table is locatable in SKILL.md")
+_rows = []
+if len(_tbl) == 2:
+    for _line in _tbl[1].split("\n"):
+        if not _line.lstrip("> ").startswith("|"):
+            if _rows:
+                break
+            continue
+        _cells = _line.lstrip("> ").split("|")
+        if len(_cells) < 3 or set(_cells[1].strip()) <= set("-: "):
+            continue
+        _rows.append((_cells[1].strip(), _cells[2]))
+_rowdocs = {f"SKILL.md 217b row · {q[:38]}": cell for q, cell in _rows}
+_rp, _rn, _ra = scan_asof(_rowdocs, bind=True)
+ok(_rp == [] and len(_rows) >= 10,
+   f"P10.21 every one of 217b's {len(_rows)} mandate rows names a call the code ACCEPTS, with "
+   f"every date-bearing argument written out ({_ra} of {_rn} call forms in the table are "
+   f"date-bearing)", " || ".join(_rp[:3]))
+_bad_row = {"SKILL.md 217b row · MUTANT":
+            "`consensus.year1_anchor(estimates, earnings)` — the as-of dropped"}
+_bp, _, _ = scan_asof(_bad_row, bind=True)
+ok(any("cannot anchor it" in p or "does not offer" in p for p in _bp),
+   "P10.21 and a mandate row that drops a required as-of is CAUGHT — this is the exact shape "
+   "v59 shipped when it route-conditioned a function and left the row naming two arguments",
+   str(_bp)[:200])
+
+print("\n-- v67 / L3: backtesting.md §1 re-anchors nothing it cannot route (P10.21, P10.23, P10.24, P10.25)")
+_bt = _docs["references/backtesting.md"]
+for _id, _needle, _why in [
+        ("P10.21", "primitives.latest_reported_period(facts, as_of)",
+         "the FILED-DATE rule had no implementing route in the whole corpus, and the helper "
+         "that computes it was named nowhere in SKILL.md or references/"),
+        ("P10.21", "cut the walk on `filed`",
+         "the mandated route's only as-of control was a PERIOD-END bound — the basis this row "
+         "forbids"),
+        ("P10.23", "macro.ff_industry_beta(name, years, as_of)",
+         "the discount-rate row re-anchored the Damodaran TABLE by vintage and never the "
+         "French REGRESSION, which has no vintage and takes its bound as an argument"),
+        ("P10.24", "envelope.envelope_test(shares, close, as_of)",
+         "§1 had no row for the Phase-0 envelope test, so the gate that decides whether a name "
+         "is in the certified universe at T0 was unanchored"),
+        ("P10.24", "dei:EntityCommonStockSharesOutstanding",
+         "nor for the share count the verdict is computed from"),
+        ("P10.25", "receptivity.read_multiple_percentile(payload, current, as_of)",
+         "F6's row named a construction and no call, while 217b made the only admissible route "
+         "a reader with no as-of at all"),
+        ("P10.25", "receptivity.thin_series",
+         "a window bounded at T0 is SHORTER than the fetched one, and the short window is "
+         "reported rather than quietly extended past T0")]:
+    ok(_needle in _bt, f"{_id} backtesting.md §1 routes it: `{_needle}` — {_why}", "ABSENT")
+_btp, _btn, _bta = scan_asof({"references/backtesting.md": _bt}, bind=True)
+ok(_btp == [] and _btn >= 6,
+   f"P10.22's own finding, answered for this file: all {_btn} call forms in backtesting.md are "
+   f"calls the code accepts ({_bta} date-bearing) — C13 has never asked whether a route named "
+   f"in the backtest rules exists at all", " || ".join(_btp[:3]))
+
+print("\n-- v67 / P10.21 secondary: the quiz that exists to find rule ambiguity had never posed a backtest")
+_tt = _docs["references/tabletop.md"]
+_qs = [l for l in _tt.split("\n") if _re3.match(r"^\d+\.\s", l)]
+_asof_qs = [l for l in _qs if _re3.search(r"as-of|as of|T₀|backtest", l, _re3.I)]
+ok(len(_qs) >= 52 and len(_asof_qs) >= 6,
+   f"P10.21 tabletop.md poses {len(_asof_qs)} as-of questions of {len(_qs)} — a case-insensitive "
+   f"grep for as-of, T0 and backtest across 46 questions returned ZERO for six releases, on a "
+   f"skill whose stated feature is as-of analysis", f"{len(_asof_qs)}/{len(_qs)}")
+ok(all(_re3.search(r"P10\.2[1345]", q) for q in _asof_qs[-6:]) if len(_asof_qs) >= 6 else False,
+   "P10.21 …and each new question tags the defect it would have caught, the way every other "
+   "block in this quiz tags its pair finding")
+
+print("\n-- v67 / P10.26: a backtest run-log entry is distinguishable from a live one ON SIGHT")
+_rl = _docs["references/runlog-template.md"]
+_hdr = [l for l in _rl.split("\n") if l.startswith("## Entry #N")]
+ok(len(_hdr) == 1 and "as-of T₀" in _hdr[0] and "run date" in _hdr[0],
+   "P10.26 the entry header stamps the RUN DATE and T₀ as two fields — it stamped route, scope, "
+   "machine and browser and one undefined `YYYY-MM-DD`, so between delivery and grading a "
+   "backtest entry read exactly like a live one", str(_hdr)[:160])
+ok("T₀ IN THE HEADER" in _rl and "pattern-log line" in _rl,
+   "P10.26 …and the header says why, at the site: T₀ appeared only in the pattern-log line "
+   "inside the grading block, which is appended a later session")
+_memo = _docs["references/memo.md"]
+_rlrow = [l for l in _memo.split("\n") if l.startswith("- [ ] Run-log entry appended")]
+ok(len(_rlrow) == 1 and "as-of T₀" in _rlrow[0],
+   "P10.26 and the pre-delivery checklist VERIFIES the field — that row checked the entry's "
+   "location and its commit batch and nothing whatever about its fields", str(_rlrow)[:160])
+
 print(f"\n  test_crossrules: {P}/{P+F}")
 sys.exit(1 if F else 0)

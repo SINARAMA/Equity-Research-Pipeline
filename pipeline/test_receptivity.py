@@ -120,9 +120,10 @@ ok((r["percentile"], r["n"], r["current"]) == (99.6, 261, 300.2),
 _rev = R.read_multiple_percentile({"data": {"results": {"graph": list(reversed(graph))}}},
                                   as_of=ASOF106)
 ok((_rev["percentile"], _rev["n"], _rev["current"]) == (r["percentile"], r["n"], r["current"]),
-   "P10.6  AND PAYLOAD ORDER CANNOT MOVE THE ANSWER: the same observations newest-first gave "
-   "0.0 where ascending gave 99.6, so two legs of one acceptance pair could disagree on "
-   "nothing but the order the vendor replied in", f"{_rev['percentile']} vs {r['percentile']}")
+   "P10.6  AND PAYLOAD ORDER CANNOT MOVE THE ANSWER: `px[-1]` read the last row the vendor "
+   "sent, so these same observations gave 0.0 ascending and 0.5 newest-first — two wrong "
+   "answers that differ from EACH OTHER, and two legs of one acceptance pair could disagree on "
+   "nothing but the order the feed replied in", f"{_rev['percentile']} vs {r['percentile']}")
 raises(lambda: R.read_multiple_percentile(payload), "receptivity.as_of_required",
        "P10.6  no as-of is a REFUSAL, on read_revisions' own precedent — it took (payload, "
        "current=None) and read today's level as the end of the list")
