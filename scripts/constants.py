@@ -62,7 +62,20 @@ PRIOR = {"bear": 0.25, "base": 0.50, "bull": 0.25}
 PROB_STEP = 0.05            # ledger moves in 5pp increments
 
 # ---- Convergence fraction c (SKILL.md rule 205) ----
-C_LADDER = (0.0, 1/6, 1/3, 0.5)
+# v70 / P11.5. C_LADDER USED TO READ (0.0, 1/6, 1/3, 0.5) — a FOUR-rung tuple with 0.0 as an
+# unconditional first rung — while SKILL.md:922 makes exactly three rungs mandatory ("print the
+# score at c = 1/6, 1/3 and 1/2 every time") and the fourth CONDITIONAL ("and at c = 0 wherever
+# the recognition diagnostic exceeds two-thirds"). Nothing imported the tuple, so no number
+# moved; what it did was leave the one importable statement of the ladder disagreeing with the
+# rule, and f1_engine.sensitivities() restated the three unconditional rungs as the literal
+# [1/6, 1/3, 1/2] rather than import a tuple it could not use — the exact drift this file
+# exists to stop (lines 27-30). The shape now matches the rule: the mandatory rungs are the
+# tuple, and the conditional rung and its trigger are declared beside it under their own names,
+# because f1_engine restated those two digits (`0.0`, `2/3`) as well.
+C_LADDER = (1/6, 1/3, 0.5)          # SKILL.md:922 — printed on EVERY run, in this order
+C_ZERO_RUNG = 0.0                   # SKILL.md:922 — the conditional fourth rung
+C_ZERO_RECOGNITION_MIN = 2/3        # SKILL.md:922 — "wherever the recognition diagnostic
+                                    # exceeds two-thirds"; strictly greater
 C_DEFAULT = 1/3
 C_RECEPTIVITY_MAX_RUNGS = 1  # receptivity axis moves at most one rung
 
