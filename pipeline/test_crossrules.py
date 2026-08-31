@@ -287,6 +287,23 @@ def scan_asof(docs, bind=False):
                         f"ARGUMENT THAT CARRIES THE ANALYSIS DATE — a leg following this row "
                         f"literally cannot anchor it. If the signature moved under this row, "
                         f"the row moves with it: name the argument the code now accepts.")
+            for m in _BARENAME.finditer(line):
+                mod, fn = m.group(1), m.group(2)
+                if mod not in _PKG_MODULES:
+                    continue
+                kind, sig = _live_sig(mod, fn)
+                if kind != "sig":
+                    continue          # a bare `module.name` is not a claim that it is callable
+                bearing = [n for n in sig.parameters if n in _ASOF_PARAMS]
+                if not bearing:
+                    continue
+                n_forms += 1
+                n_asof += 1
+                problems.append(
+                    f"{path}:{line_no}: `{mod}.{fn}` is named with NO ARGUMENT LIST AT ALL, and "
+                    f"the code offers {sig}, whose {bearing} carries the date bound. A "
+                    f"date-bearing call named without its date is the same defect a bracket "
+                    f"further on — write the call out.")
     return problems, n_forms, n_asof
 
 
@@ -308,9 +325,9 @@ for _lbl, _old, _new, _id in [
          "macro.ff_industry_beta(name, years)", "P10.23"),
         ("217b's stitched-series row", "primitives.stitched_or_raise(facts, concept, latest_period, as_of=…)",
          "primitives.stitched_or_raise(facts, concept, latest)", "P10.21"),
-        ("217b's envelope row", "sources.truncate_series(dates, values, at=…)",
-         "sources.truncate_series", "P10.24"),
-        ("rule 200's `c` row", "receptivity.read_revisions(estimates_payload, as_of)",
+        ("217b's envelope row, which named the call with no bracket at all",
+         "sources.truncate_series(dates, values, at=…)", "sources.truncate_series", "P10.24"),
+        ("rule 200's `c` row, same shape", "receptivity.read_revisions(estimates_payload, as_of)",
          "receptivity.read_revisions", "P10.25")]:
     _mut = {p: t.replace(_old, _new) for p, t in _docs.items()}
     _hit = any(t != _docs[p] for p, t in _mut.items())
