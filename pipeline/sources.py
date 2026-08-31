@@ -533,9 +533,10 @@ _PRICE_AMOUNT = r"\d[\d,]*\.\d{1,2}\b"
 # and test_sources.py went on asserting against it while the live detector regressed.
 # A dead detector that still has a passing test is worse than no test.
 # v64 · P8.49: the STRIP half moves with the DETECT half. It required an EXACTLY-TWO-DIGIT
-# decimal, so a banner reading `(GWW-US) $ 1,306.3` was left standing by the stripper — and once the detector below
-# was widened, that line would have been detected and then unstrippable, which fails closed but
-# leaves a run with no way through. Strip and detect share the amount pattern now.
+# decimal, so a banner reading `(GWW-US) $ 1,306.3` was left standing by the stripper — and
+# once the detector below was widened, that line would have been detected and then
+# unstrippable, which fails closed but leaves a run with no way through. Strip and detect
+# share the amount pattern now.
 BANNER_RE = _re.compile(
     r"[^\n]*\(\s*[A-Z.\-]{1,8}\s*\)\s*\$\s*" + _PRICE_AMOUNT + r"[^\n]*", _re.M)
 # Post-lock-only fields that ride in the same shell and must go with the banner.

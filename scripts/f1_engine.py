@@ -515,26 +515,53 @@ def run(i):
     # untouched, silently scoring one rail rebuilt and one not — and the holding-period
     # leg the horizon rail feeds is 60% of E, the LARGER channel. BOTH legs of the MUSA
     # acceptance pair found this independently and neither could act on it.
+    #
+    # v64 / P8.38. THE VALUE-OBJECT BRANCH APPLIED THE CAP AND SKIPPED THE REBUILD, AND
+    # rails STAMPED `rebuilt: True` OVER IT. The rule has two clauses and this branch
+    # implemented only the second: "the scenario is rebuilt at whatever produced the binding
+    # reference and BOTH the bear intrinsic value and the bear horizon price fall out of that
+    # rebuild" — THEN, "where the binding reference is a value ... the bear horizon price is
+    # ADDITIONALLY capped at the drawdown analogue." ADDITIONALLY. The old code read
+    # `elif replaced_with in ("floor", "mib"): hp["bear"] = min(hp["bear"], analogue)`, so on
+    # a floor-bound run whose analogue sits above the unrebuilt horizon rail the min() is a
+    # NO-OP and the horizon rail simply never moved while the intrinsic rail did. Measured on
+    # the engine's own $100 fixture with references floor 85 / analogue 90 / mib 95: intrinsic
+    # 78.00 -> 85.00, bear horizon 51.4688 -> 51.4688 (min(51.4688, 90.0)), rails
+    # `rebuilt: True`, pw6 0.07826 and F1 6.3 — against the rebuild's 51.4688 x 85/78 = 56.0684,
+    # pw6 0.08980 and F1 6.5. 0.2 of F1, systematically DOWNWARD, on the leg that is 60% of E,
+    # and the flag said the rebuild had happened. The else branch below already refused to
+    # score a price-object replacement without the rebuild; there is no reading of the rule on
+    # which a VALUE object needs less. Both branches now demand it, and a rebuild that was not
+    # supplied RAISES rather than being silently skipped under a flag claiming otherwise.
     rails = {"rebuilt": False, "note": "bear stands; no rebuild required"}
     if adq["outcome"] != "stands":          # v61/P4.6: `and adq["bear"] is not None` removed
         supplied = i.get("bear_horizon_override")
-        if supplied is not None:
-            hp["bear"] = float(supplied)
-            rails = {"rebuilt": True, "note": f"caller supplied a rebuilt bear horizon rail {supplied:.4f}"}
-        elif adq.get("replaced_with") in ("floor", "mib"):
+        value_object = adq.get("replaced_with") in ("floor", "mib")
+        if supplied is None:
+            raise ValueError(
+                f"rule 209 BOTH RAILS: adequacy replaced the bear intrinsic rail with the "
+                f"{adq.get('replaced_with')} "
+                f"(a {'VALUE' if value_object else 'PRICE'} object), so the scenario is rebuilt "
+                f"at whatever produced that reference and the bear HORIZON price falls out of "
+                f"the same rebuild. It was not supplied, and the engine will not score one rail "
+                f"rebuilt and one not — the horizon rail feeds 60% of E (70.6% under 209a(iii)). "
+                f"Until v64 the floor/mib branch skipped the rebuild, applied only the "
+                f"drawdown-analogue cap — a no-op wherever the analogue sits above the unrebuilt "
+                f"rail — and stamped rails.rebuilt=True over it, worth 0.2 of F1 downward. "
+                f"Supply `bear_horizon_override` = the bear horizon price from the rebuilt "
+                f"scenario, or state why the rebuild leaves it unchanged and pass it explicitly.")
+        hp["bear"] = float(supplied)
+        rails = {"rebuilt": True, "replaced_with": adq.get("replaced_with"),
+                 "note": f"caller supplied a rebuilt bear horizon rail {float(supplied):.4f}"}
+        if value_object:
+            # The ADDITIONAL cap, applied ON TOP OF the rebuild and never instead of it.
             cap = i["references"]["analogue"]
             before = hp["bear"]
             hp["bear"] = min(hp["bear"], cap)
-            rails = {"rebuilt": True, "capped_at_analogue": cap, "before": before,
-                     "note": f"binding reference {adq['replaced_with']} is a VALUE object — "
-                             f"bear horizon capped at the drawdown analogue {cap:.4f}"}
-        else:
-            raise ValueError(
-                f"rule 209 BOTH RAILS: adequacy replaced the bear intrinsic rail with the "
-                f"{adq.get('replaced_with')} (a PRICE object), so the bear horizon rail must be "
-                f"rebuilt at that reference too. It was not, and the engine will not score one "
-                f"rail rebuilt and one not — the horizon rail feeds 60% of E. Supply "
-                f"`bear_horizon_override`, or state why the rebuild leaves it unchanged.")
+            rails.update(capped_at_analogue=cap, before_cap=before,
+                         note=f"binding reference {adq['replaced_with']} is a VALUE object — "
+                              f"bear horizon REBUILT at {before:.4f} and then additionally "
+                              f"capped at the drawdown analogue {cap:.4f} -> {hp['bear']:.4f}")
     # ------------------------------------------------------------------------------
     # v61 / P4.1. This read `i.get("divs_window", 0.0)`. `divs_window` is a REQUIRED input in
     # this module's own schema (line 33), and the leg it feeds is the holding-period return --

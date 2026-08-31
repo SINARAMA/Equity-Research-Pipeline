@@ -633,9 +633,14 @@ def normalize_estimate_history(rows, split_effectives, date_key="fiscalDateEndin
         # the lattice cut is on the publication date, which is REQUIRED — never defaulted
         # back to the period end, which is how GOOGL 2022-06-30 got halved twenty times.
         pub = r.get(published_key)
-        if pub in (None, ""):
+        try:
+            pub_d = _d(str(pub))
+        except (TypeError, ValueError):          # absent, empty, or not a date at all
+            pub_d = None
+        if pub_d is None:
             raise SourcingRaise(
-                f"a per-share history row (period {d!r}) carries no '{published_key}', so "
+                f"a per-share history row (period {d!r}) carries no readable "
+                f"'{published_key}' (got {pub!r}), so "
                 f"it cannot be placed on the filed-date lattice against split ex-date(s) "
                 f"{[e for e, _ in ev]} — and its fiscal period end is NOT a substitute: the "
                 f"one quarter per split that ends before the ex-date and is published after "
@@ -646,7 +651,7 @@ def normalize_estimate_history(rows, split_effectives, date_key="fiscalDateEndin
                 "STRUCTURAL", "consensus", code="consensus.publication_row_undated")
         factor = 1.0
         for eff, f in ev:
-            if str(pub)[:10] < eff:
+            if pub_d < _d(eff):
                 factor *= f
         if factor != 1.0:
             for k in value_keys:
