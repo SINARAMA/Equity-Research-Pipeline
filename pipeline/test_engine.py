@@ -87,6 +87,17 @@ BAND = {"lo_0.95": dict(g1=dict(bear=85.0, base=133.0, bull=181.0),
         "hi_1.25": dict(g1=dict(bear=75.0, base=118.0, bull=160.0),
                         g2=dict(bear=72.0, base=109.0, bull=142.0))}
 
+# v70 / P11.32. The method cells RE-LOCKED on the bear and the bull acceleration path — the
+# third of the three sensitivity prints SKILL.md:1001 and memo.md:178 make mandatory on every
+# run, and the one the engine did not emit at all. Same shape as BAND, because the row is built
+# the same way: re-lock, re-run. Every locked bear here stays inside the fixture's rule-209
+# references (floor 70, mib 88), so the rows exercise the growth path and not the BOTH-RAILS
+# raise, which is P4.6's control and a different guarantee.
+GROWTH = {"bear_path": dict(g1=dict(bear=74.0, base=112.0, bull=150.0),
+                            g2=dict(bear=70.0, base=104.0, bull=133.0)),
+          "bull_path": dict(g1=dict(bear=86.0, base=138.0, bull=190.0),
+                            g2=dict(bear=82.0, base=127.0, bull=167.0))}
+
 # The valuation fixture. Rates are DECIMALS; the build-up is stated in full so the
 # beta-band centre can be asserted against it (P4.9) and so P4.15's percent/decimal pair
 # is measured on one scenario: ps = 2.4300 at r = 0.097, ps = 0.0187 at r = 9.7.
@@ -116,11 +127,16 @@ raises(lambda: E.run(_no_divs),
        want="divs_window")
 
 print("\n-- P4.4 · the rule-213 cap row is AT the cap, on a run with no weight steps")
-_nosteps = lambda: E.sensitivities(INPUTS(with_sensitivities=True, band_locked_cells=BAND))
+# v70 / P11.32: both calls now also carry growth_path_locked_cells, which sensitivities()
+# requires since the third mandatory print landed. The FIXTURE gained an input; the P4.4
+# expectations below — 60/40, 40/60, and a cap row that is not a copy of the 50/50 row — are
+# unchanged, and so are their numbers.
+_nosteps = lambda: E.sensitivities(INPUTS(with_sensitivities=True, band_locked_cells=BAND,
+                                          growth_path_locked_cells=GROWTH))
 def _p4_4():
     caps = _nosteps()
     atcap = E.sensitivities(INPUTS(
-        with_sensitivities=True, band_locked_cells=BAND,
+        with_sensitivities=True, band_locked_cells=BAND, growth_path_locked_cells=GROWTH,
         weight_steps=[dict(against="G2", defect="a"), dict(against="G2", defect="b")]))
     return (caps["weights_cap_against_G2"]["weights"] == (0.60, 0.40)
             and caps["weights_cap_against_G1"]["weights"] == (0.40, 0.60)
@@ -522,7 +538,13 @@ _P836_SCEN = VM.Scenario(rev0=1000.0, growth=[0.05]*5, opm=[0.12]*5, capex=[0.05
                          da=[0.04]*5, capex_pct=True, da_pct=True, term_opm=0.12)
 _merge = lambda base, kw: dict(base, **kw)
 _P836_CALLS = {
-    "Inputs":          lambda **kw: VM.Inputs(**_merge(dict(r=0.10, g=0.02, shares=1000.0), kw)),
+    # v70 / P11.2 (Fixer B): `tax` is stated here. This entry used to build Inputs with no tax
+    # at all, and once P11.2 made tax REQUIRED the call raised for the MISSING KEYWORD rather
+    # than for the percent the check injects — `raised(..., ValueError)` cannot tell the two
+    # apart, so the row would have gone on printing PASS while testing a different guard. That
+    # is the P9.10 / P9.64 / P9.75 shape: a check that passes for the wrong reason.
+    "Inputs":          lambda **kw: VM.Inputs(**_merge(dict(r=0.10, g=0.02, shares=1000.0,
+                                                            tax=0.25), kw)),
     "dcf":             lambda **kw: VM.dcf(_P836_INP, _P836_SCEN, **kw),
     "residual_income": lambda **kw: VM.residual_income(_P836_INP, [0.15]*5, [5.0]*5, 0.60, **kw),
     "epv":             lambda **kw: VM.epv(_P836_INP, {"normalized EBIT": 4000.0}, **kw),
@@ -566,6 +588,13 @@ def _p8_36():
     return (raised(lambda: VM.epv_floor(8000.0, 0.25, 7.5, 0.0, 1000.0), ValueError)
             and raised(lambda: VM.residual_income(_P836_INP, [0.15]*5, [5.0]*5, 0.60, r=7.5),
                        ValueError)
+            # This one deliberately omits `tax`, and the ORDER INSIDE Inputs.__post_init__ is
+            # load-bearing for it: P8.6's percent-unit guards run BEFORE P11.2's required-tax
+            # sentinel, so r = 7.5 raises on the UNIT, which is the register's measured 100x
+            # reading (ps 0.0133 against 1.6964) and the only thing this line asserts. Move the
+            # tax sentinel ahead of the unit guards and this check silently starts testing the
+            # missing keyword instead — the same wrong-reason pass the "Inputs" entry above was
+            # rescued from. Do not reorder them.
             and raised(lambda: VM.ddm(VM.Inputs(r=7.5, g=0.02, shares=100.0), [100.]*5, 0.02),
                        ValueError))
 ok(holds(_p8_36),
@@ -1129,6 +1158,208 @@ ok(holds(_p10_4),
    "CAN get both ends with two calls at different band values",
    str(attempt(lambda: VM.beta_band(INP, SBASE, RF, ERP, BETA, band=0.004,
                                     size=SIZE, illiq=ILLIQ))[1])[:150])
+
+# ---------------------------------------------------------------------------
+# v70, audit pass 8, lens L4 (cross-rule contradiction). Register rows P11.1, P11.5,
+# P11.7 and P11.32 — the engine against valuation.md:345, constants.py's own rule-214
+# header contract, SKILL.md:771 and SKILL.md:1001/memo.md:178.
+# ---------------------------------------------------------------------------
+
+print("\n-- P11.1 · two industry sources more than 0.3 apart are a RANGE, not an average")
+# valuation.md:343's OWN pair: US pharma 2026-08-27, value-weighted 0.528 against
+# equal-weighted 1.129. own_5y_daily 1.092 is the figure that reproduces the register's
+# measured trio — mean composite -> beta 0.96, the VW leg -> 0.81, the EW leg -> 1.11.
+_PHARMA_OWN, _PHARMA_VW, _PHARMA_EW = 1.092, 0.528, 1.129
+def _p11_1():
+    silent = attempt(lambda: E.beta_blend(_PHARMA_OWN, [_PHARMA_VW, _PHARMA_EW],
+                                          override_fired=False))
+    if silent[0]:                      # the ORIGINAL path: a scalar, no flag, no legs
+        return False
+    err = silent[1]
+    ack = E.beta_blend(_PHARMA_OWN, [_PHARMA_VW, _PHARMA_EW], override_fired=False,
+                       source_range_is_the_judgment=True)
+    near = E.beta_blend(1.20, [1.10, 1.30], override_fired=False)
+    return (# the clause fires, with a code interventions.Handler can route
+            isinstance(err, ValueError) and getattr(err, "code", "unclassified")
+            == "F1-202C-INDUSTRY-SOURCE-SPREAD"
+            and "valuation.md:345" in str(err)
+            # and the message hands the reader BOTH legs with their betas, which is what
+            # the rule asks the memo to print
+            and "0.5280" in str(err) and "1.1290" in str(err)
+            and "0.8100" in str(err) and "1.1105" in str(err)
+            # acknowledged, the composite comes back WITH the range beside it
+            and abs(ack["industry_composite"] - 0.8285) < 1e-9
+            and ack["beta"] == 0.96 and ack["industry_spread"] == 0.601
+            and ack["spread_exceeds_rule"] is True
+            and ack["beta_range"] == (0.81, 1.1105)
+            and [l["beta"] for l in ack["industry_legs"]] == [0.81, 1.1105]
+            and "never as the answer" in ack["disclosure"]
+            # BELOW the threshold nothing changes: the mean is still the composite, and
+            # the legs and the spread are returned anyway so the caller can SEE that the
+            # clause does not apply rather than having to assume it
+            and near["beta"] == 1.20 and near["industry_composite"] == 1.20
+            and near["industry_spread"] == 0.20
+            and near["spread_exceeds_rule"] is False
+            and near["spread_threshold"] == 0.30
+            and "beta_range" not in near
+            # and the docstring no longer pins the opposite of the rule it cites. Whitespace
+            # is normalised because the corrected sentence wraps; the OLD docstring pinned
+            # "the composite is their MEAN, never a lean" flat, with no condition on it.
+            and "the composite is their MEAN **only where the two sources agree within "
+                "BETA_SOURCE_SPREAD_MAX**" in " ".join(E.beta_blend.__doc__.split())
+            and "valuation.md:345 governs" in " ".join(E.beta_blend.__doc__.split()))
+ok(holds(_p11_1),
+   "P11.1  two industry sources 0.601 apart REFUSE to become a silent average — beta_blend ran "
+   "`industry = sum(industry_sources)/len(industry_sources)` unconditionally under a docstring "
+   "reading 'the composite is their MEAN, never a lean', where valuation.md:345 says 'where the "
+   "two sources disagree by more than ~0.3, the memo prints BOTH with their construction and "
+   "treats the range as the discount-rate judgment — never a silent average'. There was no 0.3 "
+   "anywhere in f1_engine.py and the return carried one industry_composite scalar with neither "
+   "leg nor spread, so a leg obeying 217b could not see the clause applied. On the rule's own "
+   "US pharma pair (VW 0.528 / EW 1.129) it returned beta 0.96 with no flag against the rule's "
+   "0.81 to 1.11 — ke 7.895% vs 9.245%, 135bp, larger than the 107bp WDC split that already "
+   "broke a pair. The legs and the spread now come back on EVERY call; past the threshold the "
+   "composite is unavailable until the caller states it has printed both",
+   str(attempt(lambda: E.beta_blend(_PHARMA_OWN, [_PHARMA_VW, _PHARMA_EW],
+                                    override_fired=False))[1])[:170])
+
+print("\n-- P11.5 · constants.py's own rule-214 contract, at the four sites that broke it")
+def _p11_5():
+    # Source with comments AND docstrings stripped, so a comment quoting the old literal
+    # cannot satisfy a check about the literal (crossrules.py's convention, P9.5's site).
+    def code_only(obj):
+        src = "\n".join(l.split("#")[0] for l in _inspect.getsource(obj).splitlines())
+        out, i = [], 0
+        while i < len(src):                      # drop triple-quoted blocks
+            j = min([p for p in (src.find('"""', i), src.find("'''", i)) if p != -1],
+                    default=-1)
+            if j == -1:
+                out.append(src[i:]); break
+            out.append(src[i:j])
+            k = src.find(src[j:j + 3], j + 3)
+            i = len(src) if k == -1 else k + 3
+        return "".join(out)
+    eng, cons = code_only(E), code_only(CONST)
+    sens = code_only(E.sensitivities)
+    rows = E.sensitivities(INPUTS(with_sensitivities=True, band_locked_cells=BAND,
+                                  growth_path_locked_cells=GROWTH, recognition_share=0.95))
+    return (# (c) the +/-0.15 beta band is DECLARED, under the exact name valuation_model
+            # imports, and the engine takes its default from the name
+            CONST.BETA_BAND_HALF == 0.15
+            and (_inspect.signature(E.beta_blend).parameters["band_half"].default
+                 is CONST.BETA_BAND_HALF)
+            and "band_half=0.15" not in eng
+            # (b) + the SHAPE limb: C_LADDER is the three UNCONDITIONAL rungs SKILL.md:922
+            # prints every time, and the conditional c = 0 rung and its two-thirds trigger
+            # are named beside it; sensitivities() imports all three instead of restating
+            and CONST.C_LADDER == (1/6, 1/3, 0.5)
+            and CONST.C_ZERO_RUNG == 0.0 and CONST.C_ZERO_RECOGNITION_MIN == 2/3
+            and "C_LADDER" in sens and "[1/6, 1/3, 1/2]" not in sens
+            and "C_ZERO_RUNG" in sens and "C_ZERO_RECOGNITION_MIN" in sens
+            # and NO NUMBER MOVED: the ladder still prints the same four rows in the same
+            # order on a run whose recognition share clears two-thirds
+            and [k for k in rows if k.startswith("c=")] == ["c=0.167", "c=0.333",
+                                                            "c=0.500", "c=0.000"]
+            # (d) the three imported-and-never-referenced names are gone from the engine
+            and not hasattr(E, "W_E") and not hasattr(E, "W_Q")
+            and not hasattr(E, "BEAR_FLOOR_MULT")
+            # ...and are still exported by constants, where valuation_model reads them
+            and CONST.W_E == 0.70 and CONST.W_Q == 0.30 and CONST.BEAR_FLOOR_MULT == 0.75
+            # (e) FIRECRAWL_MONTHLY is assigned ONCE
+            and sum(1 for l in cons.splitlines()
+                    if l.startswith("FIRECRAWL_MONTHLY")) == 1
+            and CONST.FIRECRAWL_MONTHLY == 1000
+            # and the conformance gate is unmoved by all of it
+            and CONST.conformance_report()[1] is True)
+ok(holds(_p11_5),
+   "P11.5  the rule-214 contract holds at its four broken sites — BETA_BAND_HALF is declared "
+   "once and imported (the +/-0.15 band was a digit in f1_engine's band_half=0.15 and "
+   "valuation_model's band=0.15 and three prose sites, and in constants.py NOT AT ALL); "
+   "C_LADDER is imported by sensitivities() instead of being restated as [1/6, 1/3, 1/2], "
+   "which is why nothing had ever noticed its SHAPE was wrong — it carried 0.0 as an "
+   "unconditional fourth rung where SKILL.md:922 makes c = 0 conditional on recognition > 2/3; "
+   "W_E, W_Q and BEAR_FLOOR_MULT are no longer imported-and-unused (the state P8.9 was found "
+   "in); and FIRECRAWL_MONTHLY is assigned once, not twice on consecutive lines. No number "
+   "moves — the c ladder prints the same four rows in the same order",
+   str(attempt(lambda: (CONST.BETA_BAND_HALF, CONST.C_LADDER))[1])[:170])
+
+print("\n-- P11.7 · the count of unguided quarters is a per-name fact, not a default of 3")
+def _p11_7():
+    return (# the omission is now visible: it is an arity error, not three numbers
+            raised(lambda: E.glide_quarters(0.45, 0.28), TypeError)
+            # a Q2 guider has TWO quarters left and gets two of them
+            and [round(x, 4) for x in E.glide_quarters(0.45, 0.28, 2)] == [0.3933, 0.3367]
+            and [round(x, 4) for x in E.glide_quarters(0.45, 0.28, 1)] == [0.365]
+            # the Q1 case is unchanged, which is what the selftest control certifies
+            and [round(x, 4) for x in E.glide_quarters(0.45, 0.28, 3)] == [0.4075, 0.3650,
+                                                                          0.3225]
+            # and a count that is not a positive integer is refused rather than returning
+            # an EMPTY glide (n_remaining = 0 used to return [] with no error at all)
+            and raised(lambda: E.glide_quarters(0.45, 0.28, 0), ValueError, "n_remaining")
+            and raised(lambda: E.glide_quarters(0.45, 0.28, 2.5), ValueError, "n_remaining")
+            and raised(lambda: E.glide_quarters(0.45, 0.28, True), ValueError, "n_remaining")
+            # the divisor is UNTOUCHED: n_remaining + 1, so the last unguided quarter still
+            # lands short of next_fy_yoy. P11.7's first limb is a prose question and is not
+            # decided here; this check pins the construction so a silent change to it fails
+            and abs(E.glide_quarters(0.45, 0.28, 3)[-1]
+                    - (0.45 + (0.28 - 0.45) / 4 * 3)) < 1e-12)
+ok(holds(_p11_7),
+   "P11.7  glide_quarters requires n_remaining — it DEFAULTED to 3, i.e. it assumed every "
+   "issuer guides Q1, so an issuer guiding Q2 (two quarters remaining) silently received a "
+   "three-quarter glide and the caller's omission was invisible in the output: three numbers "
+   "came back either way. A per-name fact has no default (P4.19 recognition_share, P8.43 "
+   "pct75). n_remaining = 0 also used to return an EMPTY glide with no error. The n_remaining "
+   "+ 1 divisor is deliberately UNCHANGED and pinned here — which reading of SKILL.md:771 "
+   "governs is P11.7's first limb and a prose question",
+   str(attempt(lambda: E.glide_quarters(0.45, 0.28))[1])[:170])
+
+print("\n-- P11.32 · the third mandatory sensitivity print exists, and cannot be skipped")
+def _p11_32():
+    rows = E.sensitivities(INPUTS(with_sensitivities=True, band_locked_cells=BAND,
+                                  growth_path_locked_cells=GROWTH))
+    base = E.run(INPUTS())["core"]["f1"]
+    bear_row, bull_row = rows["growth_bear_path"], rows["growth_bull_path"]
+    return (# all THREE prints SKILL.md:1001 makes mandatory are emitted by the engine
+            any(k.startswith("beta_") for k in rows)
+            and any(k.startswith("c=") for k in rows)
+            and any(k.startswith("growth_") for k in rows)
+            and rows["market_implied_bear"]["bear_used"] == 88.0
+            # each growth row is a full re-run, in the same shape every other row prints in
+            and set(bear_row) == {"f1", "pw6", "pwiv_ret"}
+            and set(bull_row) == {"f1", "pw6", "pwiv_ret"}
+            # and it is a real re-lock, not the base row printed a third time
+            and bear_row["f1"] < base < bull_row["f1"]
+            and bear_row["pw6"] < bull_row["pw6"]
+            # absent, it RAISES — the C20 standard, applied to the print that had no row
+            and raised(lambda: E.sensitivities(INPUTS(with_sensitivities=True,
+                                                      band_locked_cells=BAND)),
+                       ValueError, "growth_path_locked_cells")
+            # ...and so does a re-lock that names no cells, which is a lost key and not an
+            # unchanged path
+            and raised(lambda: E.sensitivities(
+                           INPUTS(with_sensitivities=True, band_locked_cells=BAND,
+                                  growth_path_locked_cells={"bear_path": {"g1": GROWTH[
+                                      "bear_path"]["g1"]}})),
+                       ValueError, "growth_path_locked_cells['bear_path']")
+            # run() carries them through, so nothing downstream has to re-derive them
+            and set(E.run(INPUTS(with_sensitivities=True, band_locked_cells=BAND,
+                                 growth_path_locked_cells=GROWTH))["sensitivities"])
+                >= {"growth_bear_path", "growth_bull_path"}
+            # the token that did not occur in the engine at all
+            and "growth" in _inspect.getsource(E.sensitivities))
+ok(holds(_p11_32),
+   "P11.32  sensitivities() emits the growth-path rows and RAISES when the acceleration-path "
+   "re-locks are absent — SKILL.md:1001 and memo.md:178 make three prints mandatory on every "
+   "run ('the beta band, the c sensitivity at 1/6, 1/3, 1/2, and a growth-path sensitivity: "
+   "the score at the bear and bull acceleration paths'), SKILL.md:99 (217(ii)/(iii)) makes the "
+   "entire suite engine-owned and hand-deriving it a defect of the same class as restating a "
+   "constant, and the engine emitted the c ladder, the MIB row, three weight rows and two band "
+   "rows and stopped — the token `growth` did not occur in f1_engine.py at all. A leg had two "
+   "options and both were defects. It bites where F7 says it matters: at cap_bound=True four "
+   "of the ten emitted rows collapse onto the cap, and the one row memo.md:178 names as the "
+   "escape — the bear growth path — was the row that did not exist",
+   str(attempt(lambda: E.sensitivities(INPUTS(with_sensitivities=True,
+                                              band_locked_cells=BAND)))[1])[:170])
 
 print(f"\n  test_engine: {P}/{P+F}")
 sys.exit(1 if F else 0)

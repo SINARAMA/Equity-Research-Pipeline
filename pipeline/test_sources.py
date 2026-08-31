@@ -759,5 +759,180 @@ raises(lambda: S.truncate_series(["2026-06-28", "2026-06-29", "2026-07-31"], [1,
        "empty tail — the tail IS `envelope_close`, so `held[-1]` would be an IndexError with no "
        "code on it and `close=None` would be the alternative")
 
+print("\n-- v69 · P11.26: a MANDATORY printed row of the Ke build-up with no pin on any route")
+# `valuation.md`'s cost-of-equity table prints "+ Country risk premium" in every memo carrying a
+# forecast; `data-sources.md` row 11 names the page; `backtesting.md` requires the figure at the
+# provider's vintage nearest before T0. The registry had `erp` and `beta_industry` on that
+# provider AND NO COUNTRY PREMIUM, so both `failed('crp')` and `failed('country_risk_premium')`
+# came back `unpinned_field`: a discount-rate addend with no provider, no phase, no failure
+# disposition and nothing for C9 to look at.
+
+
+def value_or_code(fn):
+    """The value, or the raise code that stood in for it. `raises()` above measures a refusal
+    that is WANTED; this measures one that is not, without aborting the file — the original
+    raised where these rows now answer, and a traceback measures one defect and hides the rest."""
+    try:
+        return fn()
+    except Exception as e:                       # noqa: BLE001 — what escapes IS the measurement
+        return f"RAISED {getattr(e, 'code', type(e).__name__)}"
+
+
+_crp = value_or_code(lambda: S.pin("country_risk_premium"))
+ok(isinstance(_crp, dict) and _crp["provider"] == "damodaran",
+   "P11.26  the country risk premium is PINNED, to the provider the corpus already names — it "
+   "had no registry row at all and `pin()` refused the field outright", str(_crp)[:90])
+ok(isinstance(_crp, dict) and "ctryprem.html" in _crp["endpoint"],
+   "P11.26  and to the exact page data-sources.md row 11 names, cited with its vintage line",
+   str(_crp)[:90])
+ok(isinstance(_crp, dict) and _crp["phase"] == "pre_lock"
+   and _crp["phase"] == S.REGISTRY["erp"][2] == S.REGISTRY["beta_industry"][2],
+   "P11.26  with the phase its two siblings on that provider carry — the discount rate is built "
+   "at Phase 1 and a country premium is no more price-derived than an ERP is",
+   str(_crp)[:90])
+ok(isinstance(_crp, dict) and "segment_history" in _crp["endpoint"]
+   and "segment_history" in S.REGISTRY,
+   "P11.26  and the REVENUE WEIGHT is named, and named as a pinned field rather than as prose — "
+   "a revenue-weighted premium whose weights come from nowhere is the same hole one level down",
+   str(_crp)[:120])
+ok(value_or_code(lambda: S.failed("country_risk_premium")) == "RAISED sources.provider_failed",
+   "P11.26  so a failed fetch now tells the operator THE PROVIDER FAILED. It said "
+   "`unpinned_field` — the field does not exist — which is a different instruction to a "
+   "different person", value_or_code(lambda: S.failed("country_risk_premium")))
+_kepre = value_or_code(lambda: S.plan(["erp", "beta_industry", "country_risk_premium"],
+                                      phase="pre_lock"))
+ok(isinstance(_kepre, dict) and _kepre["alpha_vantage_calls"] == 0,
+   "P11.26  and the three provider-sourced addends of one build-up plan together PRE-LOCK, at "
+   "no Alpha Vantage cost", str(_kepre)[:90])
+
+# C9 COVERAGE, and it is the point of the row rather than a side effect of it: the audit's
+# denominator now comes from the rulebook's table, so a Ke row whose field is unpinned FAILS.
+_kerows = value_or_code(lambda: S.ke_inputs())
+ok(isinstance(_kerows, list) and len(_kerows) >= 5,
+   "P11.26  the Ke build-up's own rows are declared, so the check has a denominator drawn from "
+   "the RULEBOOK and not from the pins that happen to exist (C0's argument, at C9's seam)",
+   str(_kerows)[:90])
+ok(isinstance(_kerows, list)
+   and any(r["row"].endswith("Country risk premium") and r["pinned"] for r in _kerows),
+   "P11.26  the country row is one of them and reports itself pinned", str(_kerows)[:120])
+_saved_crp = S.REGISTRY.pop("country_risk_premium", None)
+_audit_without = S.audit()
+if _saved_crp is not None:
+    S.REGISTRY["country_risk_premium"] = _saved_crp
+ok(any("country_risk_premium" in p and "Ke row" in p for p in _audit_without),
+   "P11.26  and DELETING the pin makes C9 FAIL — the audit iterated the registry only, so a "
+   "field the registry never had could not be missing from it and audit() returned PASS while a "
+   "discount-rate addend had no provider", str(_audit_without))
+ok(S.audit() == [], "P11.26  …and the registry is restored clean after the mutation",
+   str(S.audit()))
+_unp = [r for r in (_kerows if isinstance(_kerows, list) else []) if not r["pinned"]]
+ok(all(r.get("reason") and len(r["reason"]) > 40 for r in _unp) and len(_unp) == 1,
+   "P11.26  the ONE Ke row this corpus cannot pin today — the illiquidity trigger's volume and "
+   "float inputs — is DECLARED with its reason rather than left out of the table, because "
+   "omitting it is the exact concealment this row exists to end", str(_unp)[:120])
+_whymap = value_or_code(lambda: S.KE_UNPINNED_WHY)
+_savedwhy = _whymap.pop("+ Illiquidity premium") if isinstance(_whymap, dict) else None
+ok(value_or_code(lambda: S.ke_inputs()) == "RAISED sources.ke_row_unexplained",
+   "P11.26  and an unpinned marker with NO reason beside it RAISES with a code — a marker "
+   "nobody has to justify is how a gap stops being a finding",
+   value_or_code(lambda: S.ke_inputs()))
+if isinstance(_whymap, dict):
+    _whymap["+ Illiquidity premium"] = _savedwhy
+
+print("\n-- v69 · P11.25: the D/E field had no pin, and the catalogue rerouted it at runtime")
+# `data-sources.md` still instructs a mid-run switch to a second terminal where the first
+# returns nothing — the act P9.55 corrected in `memo.md` in v67, standing at its source. The
+# instrument's half of that: `failed('capital_structure')` said `unpinned_field`, so the
+# operator was told the field does not exist rather than that its provider had failed.
+_cs = value_or_code(lambda: S.pin("capital_structure"))
+ok(isinstance(_cs, dict) and _cs["provider"] == "edgar" and _cs["phase"] == "pre_lock",
+   "P11.25  capital_structure is PINNED on route (c) to the as-filed source the prose names, "
+   "pre-lock, because rule 202b relevers the industry beta at its D/E while the rate is built",
+   str(_cs)[:90])
+ok(isinstance(_cs, dict) and _cs["alpha_vantage_cost"] == 0,
+   "P11.25  at no cost against the one binding quota", str(_cs)[:90])
+_csfail = value_or_code(lambda: S.failed("capital_structure"))
+ok(_csfail == "RAISED sources.provider_failed",
+   "P11.25  and `sources.failed('capital_structure')` — the call the catalogue's disposition "
+   "cell now makes — resolves to a REAL PIN WITH A REAL RAISE CODE, routable by "
+   "interventions.Handler. It raised `unpinned_field`", _csfail)
+_csa = value_or_code(lambda: S.pin_for_route("capital_structure", "a"))
+_csc = value_or_code(lambda: S.pin_for_route("capital_structure", "c"))
+ok(isinstance(_csa, dict) and _csa["provider"] == "factset_pw" and _csa["overrides"] == "edgar",
+   "P11.25  the terminal route is DECLARED BEFORE THE RUN as a route override, which is the "
+   "only shape rule 220 admits — the catalogue expressed it as a switch made after a failure",
+   str(_csa)[:110])
+ok(isinstance(_csc, dict) and _csc["provider"] == "edgar",
+   "P11.25  and route (c), which cannot reach a terminal at all, keeps the as-filed pin",
+   str(_csc)[:90])
+ok(isinstance(_csa, dict) and _csa["provider"] == S.pin_for_route("capital_structure", "a")["provider"],
+   "P11.25  two runs of the same name on the same route agree on the provider — the test that "
+   "separates a route override from a failover")
+ok(S.audit() == [], "P11.25  and the new route row passes C9's override limb (endpoint stored "
+   "as its own element, rationale present)", str(S.audit()))
+
+print("\n-- v69 · P11.24: the Alpha Vantage budget table could not be derived, only restated")
+# The prose table charged a call to the subject's own company beta (pinned to a zero-cost
+# provider since v45) and named an endpoint absent from REGISTRY, while two of the three real
+# spenders appeared in no prose budget anywhere. `route_c_budget()` published a TOTAL and
+# nothing a table could be built from, so the table was maintained by hand and drifted.
+_b24 = S.route_c_budget()
+_items = value_or_code(lambda: _b24["alpha_vantage_line_items"])
+ok(isinstance(_items, (list, tuple)) and len(_items) == 3,
+   "P11.24  the budget publishes PER-FIELD LINE ITEMS, not only a total", str(_items)[:120])
+ok(isinstance(_items, (list, tuple))
+   and {i["field"] for i in _items} == {"consensus_estimates", "earnings_surprise", "splits"},
+   "P11.24  and they are the three fields that ACTUALLY charge — the prose named one of them "
+   "and charged a fourth that spends nothing", str(_items)[:160])
+ok(isinstance(_items, (list, tuple))
+   and all(i["endpoint"] == S.REGISTRY[i["field"]][1]
+           and i["alpha_vantage_cost"] == S.REGISTRY[i["field"]][3] for i in _items),
+   "P11.24  each line item carries the field, the endpoint and the cost STRAIGHT FROM THE PIN, "
+   "so a generated table cannot disagree with the registry it is generated from",
+   str(_items)[:160])
+ok(isinstance(_items, (list, tuple))
+   and sum(i["alpha_vantage_cost"] for i in _items) == _b24["alpha_vantage_calls"] == 3,
+   "P11.24  the line items total the published total — one number twice, tied together here "
+   "rather than by whoever reads them", str(_b24)[:120])
+ok("beta_own" not in {i["field"] for i in (_items if isinstance(_items, (list, tuple)) else [])}
+   and S.REGISTRY["beta_own"][3] == 0 and S.REGISTRY["beta_own"][0] != "alpha_vantage",
+   "P11.24  the subject's own beta is NOT a line item: it moved off this provider in v45 and "
+   "the prose table has charged a call for it ever since")
+ok(not any("COMPANY_OVERVIEW" in str(v[1]) for v in S.REGISTRY.values()),
+   "P11.24  and the endpoint the prose budget names is in REGISTRY not at all, which is why a "
+   "table restating digits could name it for four releases")
+_free = value_or_code(lambda: _b24["alpha_vantage_free_riders"])
+ok(isinstance(_free, (list, tuple))
+   and {f["field"] for f in _free} == {"estimate_revisions", "report_calendar"}
+   and all(f["alpha_vantage_cost"] == 0 for f in _free),
+   "P11.24  the ZERO-MARGINAL-COST rows are published beside them, so the generated table can "
+   "show why two more fields on this provider spend nothing", str(_free)[:140])
+ok(_b24["run_ceiling"] == S.ALPHA_VANTAGE_RUN_CEILING == 5
+   and _b24["alpha_vantage_calls"] == 3 and _b24["names_per_day"] == 8,
+   "P11.24  and NO cost value and NO ceiling moves — P7.4 is the open row on 5 against the "
+   "measured 3 and is untouched here", str(_b24)[:120])
+# DERIVED, NOT LISTED: add a charging field and the line items must follow it. A hand-kept list
+# would pass every assertion above and still be the defect.
+S.REGISTRY["_p1124_probe"] = ("alpha_vantage", "PROBE_ENDPOINT", "pre_lock", 1,
+                              "a temporary fixture row, removed on the next line")
+_b24b = value_or_code(S.route_c_budget)
+del S.REGISTRY["_p1124_probe"]
+ok(isinstance(_b24b, dict) and _b24b["alpha_vantage_calls"] == 4
+   and "alpha_vantage_line_items" in _b24b
+   and any(i["field"] == "_p1124_probe" and i["endpoint"] == "PROBE_ENDPOINT"
+           for i in _b24b["alpha_vantage_line_items"]),
+   "P11.24  the items are DERIVED from the pins: a new charging field appears in them without "
+   "anyone editing a table", str(_b24b)[:160])
+ok(S.route_c_budget()["alpha_vantage_calls"] == 3,
+   "P11.24  …and the fixture row is gone again", str(S.route_c_budget())[:80])
+_realplan = S.plan
+S.plan = lambda fields, phase="post_lock": dict(_realplan(fields, phase),
+                                                alpha_vantage_calls=99)
+_disagree = value_or_code(S.route_c_budget)
+S.plan = _realplan
+ok(_disagree == "RAISED sources.budget_line_items_disagree",
+   "P11.24  and a total that does not reconcile with its own line items REFUSES with a code — "
+   "a receipt nobody can reconcile is the defect, published twice over", _disagree)
+
 print(f"\n  test_sources: {P}/{P+F}")
 sys.exit(1 if F else 0)

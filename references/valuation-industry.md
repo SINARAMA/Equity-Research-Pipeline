@@ -31,6 +31,10 @@ All rules in `valuation.md` — the price-blind wall, independence test, discoun
 | Distressed / near covenant breach | Liquidation value | Real options on equity |
 | Cash-rich shell / post-asset-sale | NAV | Liquidation value |
 
+**The two columns are the two GROUPS, not the method count.** `valuation.md` §4's minimum — **four central methods in two independent groups of two** — applies unchanged: the *Preferred primary* seeds group 1 and the *Independent cross-check* seeds group 2, and each group's second method is a rearrangement of the same variables drawn from `valuation.md` §3's arsenal (owner-earnings DCF + FCFF DCF is the model of a pair). The two columns are chosen to be independent of each other on the §4 test, which is the property the spread gate runs on — between the two group averages, never within a group. **Where disclosure supports fewer than four admissible central methods, §4's shortfall clause governs: run every admissible one, group what can be grouped, and state the shortfall in the evidence disclosure.**
+
+*(P11.40, v69 — this map delivers exactly TWO methods per profile while this file's opening says every rule in `valuation.md` applies unchanged here, and `valuation.md` §4 requires four in two groups of two. A leg reading the map as the method COUNT locked a base off two methods, one per group; measured on one constructed set that is a **30.0% spread against 17.6%, gate row 2 against gate row 1, and a locked base 3.60% apart** from the four-method reading of the same evidence. The map was never a count — it names the two independent lenses for a profile, which is the hard judgment; the count comes from §4 and is stated here so the two files cannot be read apart.)*
+
 ---
 
 ## Specialist methods

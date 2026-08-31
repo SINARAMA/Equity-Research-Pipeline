@@ -275,12 +275,128 @@ REGISTRY = {
   "risk_free": ("treasury", "daily yield curve feed", "pre_lock", 0,
       "the official daily curve, dated to the analysis date; FRED DGS10 is the same "
       "series one publication step later and is not used, to keep one basis."),
+
+  # v69 · P11.26. A MANDATORY PRINTED ROW OF THE COST-OF-EQUITY BUILD-UP HAD NO REGISTRY ROW ON
+  # ANY ROUTE. `valuation.md`'s Ke table makes "+ Country risk premium" a line every memo
+  # carrying a forecast must print; `data-sources.md` row 11 already names the page it is read
+  # from and says each Damodaran input is cited with the vintage line printed on it; and
+  # `backtesting.md` already requires the CRP at the provider's vintage nearest before T0. The
+  # registry carried `erp` and `beta_industry` on that provider AND NO COUNTRY PREMIUM AT ALL:
+  # both `failed('crp')` and `failed('country_risk_premium')` raised `unpinned_field`, so a
+  # DISCOUNT-RATE ADDEND had no provider, no phase, no failure disposition and nothing for C9 to
+  # look at. On a name with non-developed-market revenue one leg built a revenue-weighted
+  # premium and one printed 0, and nothing raised on either. This is not a choice between two
+  # defensible publishers -- it is the pin the corpus already states, written where rule 220
+  # says a pin is written.
+  #
+  # PHASE: pre_lock, the phase both its siblings on this provider carry. The discount rate is
+  # built at Phase 1 to discount the DCF that produces the lock, and a country premium is no
+  # more price-derived than an ERP is -- v59's own distinction, and the one whose conflation
+  # blocked the whole discount-rate stack.
+  #
+  # THE VINTAGE QUESTION IS NOT ANSWERED HERE, and this row must not be read as answering it:
+  # P10.22 is open on WHICH vintage a backtest reads for every Damodaran field. This row says
+  # who serves the field and nothing whatever about when.
+  "country_risk_premium": ("damodaran", "datafile/ctryprem.html — the country risk premium "
+      "table, cited with the vintage line printed on the page. REVENUE-WEIGHTED per the Ke "
+      "table, and the weights are the geographic revenue split carried by the pinned field "
+      "`segment_history` (product AND geographic, as reported) — never the domicile. Zero is "
+      "admissible ONLY for pure developed-market revenue, and it is then a COMPUTED zero with "
+      "its weights shown, which is a different object from the absent one this field used to be.",
+      "pre_lock", 0,
+      "the page the catalogue already names for the country leg, and the same publisher as "
+      "`erp` and `beta_industry`, so the three addends of one build-up share one basis — a "
+      "country premium from a second publisher would move the discount rate against an ERP it "
+      "was never estimated beside."),
+
+  # v69 · P11.25. THE FIELD THAT SETS THE D/E HAD NO PIN, AND THE CATALOGUE INSTRUCTED A RUNTIME
+  # REROUTE FOR IT. `failed('capital_structure')` raised `unpinned_field`, so an operator whose
+  # provider had returned nothing was told THE FIELD DOES NOT EXIST rather than that its
+  # provider had failed -- and the catalogue's own disposition for that case was to switch
+  # provider mid-run without retrying, which is the act rule 220 forbids and the act P9.55
+  # corrected in `memo.md` in v67 while leaving the source sentence standing. The field sets the
+  # D/E that relevers the industry beta under rule 202b, and `valuation.md` records that 211b
+  # exists because unpinned rate inputs left two floors more than eight points apart: two legs
+  # relevering at different D/E lock different discount rates with nothing in the memo to show
+  # that a provider changed. It is pinned now, on both routes, so the disposition is a coded
+  # raise the operator reports.
+  "capital_structure": ("edgar", "companyfacts — the as-filed debt and equity lines, with the "
+      "debt note of the latest 10-K/10-Q behind them for the maturity ladder", "pre_lock", 0,
+      "route (c) cannot reach a terminal at all, and the D/E rule 202b relevers at is an "
+      "as-filed quantity: a vendor ladder is a standardisation of exactly these lines. Route "
+      "(a)/(b) take the terminal's own module, declared in ROUTE_A_OVERRIDES before the run "
+      "rather than reached for after a failure."),
 }
 
 # Fields that ONLY a terminal can serve. Naming them is how route (c) knows what it lacks.
 # v46: six of the original seven moved to `bigdata` above. What remains here is what STILL
 # has no public route -- and it is now one field, not seven.
 TERMINAL_ONLY = {"surprise_history_vendor"}
+
+
+# ---------------------------------------------------------------- C9 · the Ke build-up's own
+# denominator (v69 · P11.26)
+#
+# `audit()` CHECKED THAT EVERY PIN WAS WELL-FORMED AND NEVER THAT THE RULEBOOK'S OWN INPUTS WERE
+# PINNED AT ALL. That is the same blindness C10 records one section down, at a different seam:
+# a check whose denominator comes from the registry cannot see a field the registry never had.
+# The country risk premium is a MANDATORY PRINTED ROW of `valuation.md`'s cost-of-equity table
+# and it had no row here for four releases, and no limb of any gate could have said so, because
+# every limb counted the pins that existed.
+#
+# So the denominator is taken FROM THE RULEBOOK: the Ke table's rows, in the table's own order,
+# each naming the field(s) that serve it. Composite rows are expanded through `composite_legs`,
+# so the beta row is checked as the legs `valuation.md` composes it from rather than as one
+# name. A row added to the Ke table with no pin now fails C9 at the release that adds it.
+KE_UNPINNED = "UNPINNED — DECLARED HERE, NOT DEFAULTED AWAY"
+
+KE_BUILD_UP = {
+    "Risk-free rate": ("risk_free",),
+    "× Beta": ("beta_own", "beta_industry"),
+    "× Equity risk premium": ("erp",),
+    "+ Country risk premium": ("country_risk_premium",),
+    # The size bucket is assessed from market capitalisation at Phase 0, and both of its inputs
+    # are pinned fields rather than a vendor's own market-cap figure.
+    "+ Size premium": ("shares_outstanding", "envelope_close"),
+    # NOT PINNED, AND NAMED RATHER THAN OMITTED. The illiquidity row's two triggers are a
+    # trailing-three-month median daily dollar volume and a free-float percentage, and NO
+    # REGISTRY ROW SERVES EITHER: the pinned ten-year series carries closes and no volume, and
+    # float appears only inside a route-(a) short-interest reading. Choosing a volume feed and a
+    # float provider is a PIN DECISION, which rule 220 makes a release with a CHANGELOG line and
+    # a C1 entry -- never a side effect of a neighbouring fix -- so it is declared open here and
+    # reported, not guessed at. Leaving the row out of this table entirely would have hidden it
+    # in exactly the way P11.26 records.
+    "+ Illiquidity premium": KE_UNPINNED,
+}
+
+KE_UNPINNED_WHY = {
+    "+ Illiquidity premium":
+        "trailing-3-month median daily dollar volume and free float are served by no pinned "
+        "field; the ten-year price series carries closes and no volume. A run that must print "
+        "this row states which reading it applied and that neither input is pinned. Pinning "
+        "them is a release, not a runtime decision.",
+}
+
+
+def ke_inputs():
+    """Every input the Ke table's printed rows are built from, with its pin or its absence.
+
+    The rulebook's view of the cost-of-equity build-up, not the registry's. `pin()` answers
+    'who serves this field'; this answers 'what does the printed table actually need'."""
+    out = []
+    for row, fields in KE_BUILD_UP.items():
+        if fields == KE_UNPINNED:
+            if row not in KE_UNPINNED_WHY:
+                raise Raise("ke_row_unexplained",
+                            f"Ke row {row!r} is declared unpinned with no reason beside it. An "
+                            f"unpinned row of a MANDATORY printed table is a finding to report, "
+                            f"and a marker with no reason is how it stops being one.")
+            out.append(dict(row=row, pinned=False, fields=(), reason=KE_UNPINNED_WHY[row]))
+            continue
+        legs = [l for f in fields for l in composite_legs(f)]
+        out.append(dict(row=row, pinned=True, fields=tuple(legs),
+                        providers=tuple(REGISTRY[l][0] for l in legs if l in REGISTRY)))
+    return out
 
 
 def pin(field):
@@ -375,6 +491,22 @@ def audit():
         if f not in REGISTRY and f not in TERMINAL_ONLY:
             problems.append(f"route override {f}: overrides a field that is neither pinned "
                             f"nor terminal-only")
+    # v69 · P11.26. THE LIMB WHOSE DENOMINATOR IS THE RULEBOOK'S AND NOT THIS FILE'S. Everything
+    # above iterates things the registry already holds, so the country risk premium -- a
+    # mandatory printed row of the Ke table with no pin on any route -- was invisible to all of
+    # it: `audit()` returned PASS while a discount-rate addend had no provider at all. It walks
+    # `valuation.md`'s own table now, and a Ke row whose field is unpinned is a C9 failure.
+    for row in ke_inputs():
+        if not row["pinned"]:
+            continue
+        for f in row["fields"]:
+            if f in REGISTRY:
+                continue
+            problems.append(
+                f"Ke row {row['row']!r} names {f!r} and the REGISTRY DOES NOT PIN IT — "
+                f"valuation.md's cost-of-equity table PRINTS that row in every memo carrying a "
+                f"forecast, so an unpinned input is a number two legs build differently with "
+                f"nothing raising")
     return problems
 
 
@@ -383,11 +515,46 @@ def route_c_budget():
     fields = [f for f, v in REGISTRY.items() if v[2] == "pre_lock"] + \
              ["current_close", "short_interest", "multiple_percentile", "price_history_10y"]
     p = plan(sorted(set(fields)), phase="post_lock")
+    # v69 · P11.24. THIS FUNCTION RETURNED A TOTAL AND NOTHING A TABLE COULD BE BUILT FROM, so
+    # `data-sources.md`'s Alpha Vantage budget table RESTATED THE DIGITS BY HAND and drifted off
+    # them: it charged a call to the subject's own company beta, which moved off this provider
+    # in v45 and is pinned to a zero-cost one, and it named an endpoint that is in REGISTRY not
+    # at all, while the two fields that DO spend beside the estimates call appeared in no prose
+    # budget anywhere. A leg budgeting from the table expected one call and could not account
+    # for three. The line items are published now -- field, provider, endpoint, cost -- so the
+    # table is GENERATED from the pins rather than maintained beside them, which is the only
+    # form of agreement that cannot drift. NO COST VALUE AND NO CEILING MOVES HERE: P7.4 is open
+    # on the ceiling against the measured total and is not touched.
+    #
+    # The free riders are published beside them because the registry's own claim about them --
+    # "ZERO MARGINAL COST", the same endpoint already paid for -- is exactly what a reader of a
+    # generated table would otherwise have to take on faith.
+    charged = sorted((r for rows in p["by_provider"].values() for r in rows
+                      if r["alpha_vantage_cost"]), key=lambda r: r["field"])
+    free = sorted((r for rows in p["by_provider"].values() for r in rows
+                   if r["provider"] == "alpha_vantage" and not r["alpha_vantage_cost"]),
+                  key=lambda r: r["field"])
+    line_items = tuple(dict(field=r["field"], provider=r["provider"], endpoint=r["endpoint"],
+                            alpha_vantage_cost=r["alpha_vantage_cost"]) for r in charged)
+    # The total and its own line items are ONE number twice. Publishing both without tying them
+    # together is how the prose table drifted in the first place, so the tie is asserted here
+    # rather than assumed by whoever reads them.
+    if sum(i["alpha_vantage_cost"] for i in line_items) != p["alpha_vantage_calls"]:
+        raise Raise("budget_line_items_disagree",
+                    f"the per-field line items total "
+                    f"{sum(i['alpha_vantage_cost'] for i in line_items)} against a plan total of "
+                    f"{p['alpha_vantage_calls']}. A table generated from these rows would print "
+                    f"a receipt the run cannot reconcile — which is the defect the line items "
+                    f"exist to end, not one they may reintroduce.")
     # v64 · P8.61. `names_per_day` is the ONE place the per-DAY cap belongs — a daily quota
     # divided by a per-run cost gives runs per day. The per-RUN question ("is this one run
     # inside the hard ceiling?") is a different comparison and is now published beside it under
     # its own name, because collapsing the two into one `within_budget` is what P8.61 records.
     return dict(alpha_vantage_calls=p["alpha_vantage_calls"],
+                alpha_vantage_line_items=line_items,
+                alpha_vantage_free_riders=tuple(
+                    dict(field=r["field"], endpoint=r["endpoint"],
+                         alpha_vantage_cost=r["alpha_vantage_cost"]) for r in free),
                 names_per_day=(PROVIDERS["alpha_vantage"]["cap"] // p["alpha_vantage_calls"]
                                if p["alpha_vantage_calls"] else None),
                 run_ceiling=ALPHA_VANTAGE_RUN_CEILING,
@@ -496,6 +663,21 @@ ROUTE_A_OVERRIDES = {
     "splits": ("edgar", "corporate actions as filed",
         "corporate actions as filed. `primitives.per_share_identity` is and remains the "
         "load-bearing split test, and it needs no vendor at all."),
+    # v69 · P11.25. THE TERMINAL ROUTE FOR THIS FIELD EXISTED ONLY AS A SENTENCE IN THE
+    # CATALOGUE, AND THAT SENTENCE WAS A RUNTIME REROUTE: read one terminal's Capital Structure
+    # module, and where it comes back empty switch to the other terminal's summary without
+    # retrying. A switch decided while the run is running is a failover however it is phrased,
+    # and the field is the D/E rule 202b relevers at. The route is DECLARED here instead, before
+    # the run, the same for every run on the route -- and an empty module is now
+    # `failed('capital_structure')`, a coded raise the operator reports, not a second provider.
+    # The slug is NOT in CERTIFIED_SLUGS: it has not been read through the Playwright route on a
+    # live name, so `assert_right_report` is what a caller checks the loaded page against, and
+    # certifying it is a separate release with its own measurement.
+    "capital_structure": ("factset_pw", "capital-structure",
+        "capital-structure — the debt and equity ladder by class, Phase 1, which is where the "
+        "conditional catalogue already puts it. UNCERTIFIED SLUG: verify the page title with "
+        "`assert_right_report` before reading it, because a bad slug on this workstation "
+        "redirects silently to `snapshot` and renders in full."),
     "short_interest": ("factset_pw", "ownership-summary",
         "ownership-summary — `Short Interest  3.0 Days/2.13% of Float`. THE LAST METERED FIELD "
         "ON ROUTE (a), and it CROSS-CHECKS: FactSet's 3.0 days against Polygon's 3.03 "

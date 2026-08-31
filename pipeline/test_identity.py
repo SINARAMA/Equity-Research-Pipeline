@@ -901,5 +901,230 @@ check("P10.12 and its modal gap is 365 with no tie to break",
       str(P.fiscal_calendar(p54, as_of=SYN_AS_OF)["modal_gap"]))
 
 
+# ---- P11.2 / P11.4 / P11.6: scripts/valuation_model.py, pass 8 lens L4 ------------
+# Three rows of a different kind from the six verdicts at the top of this file: they are
+# identities between what `valuation_model.py` CLAIMS about itself -- its own docstring, its
+# own rule citations -- and what it does. They live here because pass 8 gave this suite to
+# the fixer who owns that module, and because C14 fails the build on a row marked FIXED whose
+# named test does not exist. Each block states which check is the DISCRIMINATOR (it fails
+# against the pre-fix module) and which are CONTROLS (they hold on both sides and are here to
+# price the defect or to keep the fix from moving a number it must not move).
+import io, re, tokenize, inspect
+import valuation_model as VM
+
+_VM_SRC = inspect.getsource(VM)
+
+
+def _code_only(src):
+    """`src` with every COMMENT and STRING token removed.
+
+    A checker that greps raw source cannot tell an instruction from a description of a defect:
+    the comments this fix landed quote the defect verbatim, so a raw `"x * 0.55" not in src`
+    would match the sentence explaining that the literal is gone and report the defect as live.
+    `pipeline/consistency.py:165` records the same mistake being made on C13's own comment.
+    Tokenising and dropping COMMENT/STRING is the check reading CODE, which is the claim.
+    """
+    return " ".join(tok.string for tok in tokenize.generate_tokens(io.StringIO(src).readline)
+                    if tok.type not in (tokenize.COMMENT, tokenize.STRING))
+
+
+_VM_CODE = _code_only(_VM_SRC)
+
+
+def _valueerror(fn):
+    """Return the ValueError `fn` raised, or None. Nothing else is caught: a TypeError or an
+    AttributeError here would mean the call did not reach the guard being measured, and
+    absorbing it would turn a broken fixture into a passing check."""
+    try:
+        fn()
+    except ValueError as e:
+        return e
+    return None
+
+
+print("\nP11.2  Inputs.tax is a per-name derivation and no longer defaults to 0.21")
+# 218z row 6 (SKILL.md:367) pins the marginal rate to "the issuer's guided ETR midpoint where
+# guided, else statutory federal + weighted state; never the realised cash rate", and
+# valuation_model.py:10 certifies the module carries "NO ticker-specific constants anywhere".
+# `tax: float = 0.21` was both: a jurisdiction constant, and only the federal HALF of the
+# stated construction. epv_floor() -- the other certified constructor of the same object --
+# has always required `tax` positionally, which is the asymmetry that named this row.
+_p112 = _valueerror(lambda: VM.Inputs(r=0.09, g=0.02, shares=100.0))
+check("P11.2 Inputs() built with no `tax` RAISES and names the missing keyword — it used to "
+      "build clean at the US federal statutory rate (THE DISCRIMINATOR)",
+      _p112 is not None and "tax" in str(_p112) and "0.21" in str(_p112),
+      (str(_p112)[:80] if _p112 else "no raise: built at the default"))
+check("P11.2 and the dataclass default is the None sentinel, the same shape Scenario.term_opm "
+      "took at v64/P8.39 one dataclass down",
+      VM.Inputs.__dataclass_fields__["tax"].default is None,
+      repr(VM.Inputs.__dataclass_fields__["tax"].default))
+# CONTROL, and the price of the row. Both cells state `tax`, so both are legal on either side
+# of the fix; what they measure is what the silent default was worth. 0.255 is 218z row 6's
+# own construction on a mid-tax state (federal 21.0 + a 4.5pp weighted state leg); 0.21 is the
+# federal leg alone, which is what the constructor used to supply when the caller said nothing.
+_SC112 = VM.Scenario(rev0=1000.0, growth=[0.05] * 5, opm=[0.12] * 5, capex=[0.05] * 5,
+                     da=[0.04] * 5, capex_pct=True, da_pct=True, term_opm=0.12)
+_FED = VM.Inputs(r=0.09, g=0.02, shares=100.0, tax=0.21)
+_FULL = VM.Inputs(r=0.09, g=0.02, shares=100.0, tax=0.255)
+# The EPV pair is the register's own fixture and it carries the register's own share count
+# (1000 against the DCF fixture's 100), so the two published numbers reproduce as published.
+_epv_fed = VM.epv(VM.Inputs(r=0.09, g=0.02, shares=1000.0, tax=0.21),
+                  {"normalized EBIT": 4000.0}, wacc=0.075)["ps"]
+_epv_full = VM.epv(VM.Inputs(r=0.09, g=0.02, shares=1000.0, tax=0.255),
+                   {"normalized EBIT": 4000.0}, wacc=0.075)["ps"]
+check("P11.2 control · EPV per-share 42.1333 at the old default against 39.7333 at 218z row "
+      "6's construction — 6.04%, on rule 209's structural-floor reference (the register's own "
+      "measured pair, reproduced here)",
+      abs(_epv_fed - 42.1333) < 5e-4 and abs(_epv_full - 39.7333) < 5e-4
+      and abs(_epv_fed / _epv_full - 1 - 0.0604) < 5e-4,
+      f"{_epv_fed:.4f} -> {_epv_full:.4f}, {_epv_fed / _epv_full - 1:+.2%}")
+_dcf_fed = VM.dcf(_FED, _SC112)["ps"]
+_dcf_full = VM.dcf(_FULL, _SC112)["ps"]
+check("P11.2 control · and DCF per-share 12.7075 against 11.9582 on the same two rates, 6.27% "
+      "of value decided by a keyword the caller never had to type (the register's DCF pair, "
+      "13.3441 -> 12.5585, is the same 6.26% on a fixture it does not print)",
+      abs(_dcf_fed - 12.7075) < 5e-4 and abs(_dcf_full - 11.9582) < 5e-4,
+      f"{_dcf_fed:.4f} -> {_dcf_full:.4f}, {_dcf_fed / _dcf_full - 1:+.2%}")
+# NOT ALWAYS FIRING: a genuinely untaxed name STATES 0.0 and is built, and a percent is still
+# refused by the P8.6 unit guard rather than by the new sentinel.
+check("P11.2 a zero-tax name states 0.0 and builds — the sentinel refuses SILENCE, not a rate",
+      VM.Inputs(r=0.09, g=0.02, shares=100.0, tax=0.0).tax == 0.0, "tax=0.0 accepted")
+check("P11.2 and a PERCENT tax still raises on the unit, not on the sentinel (P8.6's guard is "
+      "unmoved, and the two messages are distinguishable)",
+      "DECIMAL" in str(_valueerror(lambda: VM.Inputs(r=0.09, g=0.02, shares=100.0, tax=25.5))),
+      str(_valueerror(lambda: VM.Inputs(r=0.09, g=0.02, shares=100.0, tax=25.5)))[:60])
+
+print("\nP11.4  rule 212's draw scale is DECLARED — the value is unchanged at 0.55")
+# valuation.md:146 constrains the CLIP ("drawn continuously between the locked bear and bull
+# rails (clipped -- tails beyond the rails are not modeled)") and says nothing anywhere in the
+# corpus about the SCALE. The scale was the bare literal `x * 0.55` inside mc()'s draws(),
+# which fixes the rails at +/-1.82 sigma and sets the whole dispersion of a MANDATORY table.
+# The value is the owner's; the defect was that it was undeclared, so that is all that moved.
+check("P11.4 valuation_model declares MC_DRAW_SCALE at module level (THE DISCRIMINATOR — "
+      "there was no such name, the number lived in a lambda body)",
+      getattr(VM, "MC_DRAW_SCALE", None) is not None, repr(getattr(VM, "MC_DRAW_SCALE", None)))
+# getattr with a default is a PRESENCE PROBE here, not a fallback: the check below asserts the
+# name exists and equals 0.55, so an absent name FAILS it. It is written this way so the
+# pre-fix module, which has no such name, produces a countable FAIL instead of an
+# AttributeError that would end this file before the P11.5 and P11.6 blocks ran.
+_scale = getattr(VM, "MC_DRAW_SCALE", None)
+check("P11.4 and it is UNCHANGED at 0.55, which puts the rails at 1/0.55 = 1.82 sigma — "
+      "declaring the number is the fix; changing it is reserved to the owner",
+      _scale == 0.55 and abs(1.0 / _scale - 1.818) < 5e-4,
+      f"{_scale} -> +/-{1.0 / _scale:.3f} sigma" if _scale else "no MC_DRAW_SCALE")
+check("P11.4 the draw body reads the NAME and no longer carries the literal (checked against "
+      "the source with comments and strings stripped, so the comment that quotes the old line "
+      "cannot satisfy it)",
+      "x * MC_DRAW_SCALE" in _VM_CODE and "x * 0.55" not in _VM_CODE,
+      "code-only source")
+_MKS = lambda g, m: VM.Scenario(rev0=1000.0, growth=[g] * 5, opm=[m] * 5, capex=[0.05] * 5,
+                                da=[0.04] * 5, capex_pct=True, da_pct=True, term_opm=m)
+_SCEN114 = {"base": _MKS(0.05, 0.12), "bear": _MKS(0.01, 0.09), "bull": _MKS(0.09, 0.15)}
+
+
+def _q114(scale):
+    """mc() at a stated draw scale.
+
+    The constant is restored in a finally: a test that leaves a module-level dispersion
+    parameter monkeypatched hands every later check a different distribution, which is the
+    kind of cross-check contamination this suite exists to catch. The absent-attribute branch
+    is not a fallback -- it is what makes the PRE-FIX module measurable, where the name did
+    not exist at all and a bare `VM.MC_DRAW_SCALE` would raise AttributeError at import-time
+    module scope and take the rest of this file's checks with it. On that side the assignment
+    changes nothing, the quantiles come back identical at all three scales, and the
+    load-bearing check below FAILS, which is the reading that is wanted.
+    """
+    _had = hasattr(VM, "MC_DRAW_SCALE")
+    _keep = VM.MC_DRAW_SCALE if _had else None
+    try:
+        VM.MC_DRAW_SCALE = scale
+        o = VM.mc(_FED, _SCEN114, n=4000, seed=7, locked_base=12.7075,
+                  single_method_reason="P11.4 fixture: DCF cell only, by construction")
+    finally:
+        if _had:
+            VM.MC_DRAW_SCALE = _keep
+        else:
+            del VM.MC_DRAW_SCALE
+    return o
+
+
+_q55, _q40, _q100 = _q114(0.55), _q114(0.40), _q114(1.00)
+check("P11.4 the name is LOAD-BEARING, not decorative: at 0.40 p5 9.5784 -> 10.2673 (+7.2%) "
+      "and p95 16.2517 -> 15.3362 (-5.6%); at 1.00 p5 -> 8.4509 (-11.8%) and p95 -> 18.0604 "
+      "(+11.1%) — the tails are the only thing rule 212's table exists to say",
+      abs(_q55["p5"] - 9.5784) < 5e-4 and abs(_q40["p5"] - 10.2673) < 5e-4
+      and abs(_q100["p5"] - 8.4509) < 5e-4 and abs(_q55["p95"] - 16.2517) < 5e-4
+      and abs(_q40["p95"] - 15.3362) < 5e-4 and abs(_q100["p95"] - 18.0604) < 5e-4,
+      f"p5 {_q40['p5']:.4f}/{_q55['p5']:.4f}/{_q100['p5']:.4f}")
+check("P11.4 and the MEDIAN is stable across all three (12.73 within 0.02), which is why the "
+      "mandatory mismatch_line does not move and why this row was a declaration defect and "
+      "not a wrong number",
+      max(abs(q["p50"] - 12.7283) for q in (_q55, _q40, _q100)) < 0.02
+      and "BASIS MISMATCH (rule 212)" in _q55["mismatch_line"],
+      f"p50 {_q40['p50']:.4f}/{_q55['p50']:.4f}/{_q100['p50']:.4f}")
+
+print("\nP11.5  the rule-128 band half-width is imported, not restated as a digit")
+# One site of a wider row, and the only one inside this module: constants.py's own header
+# ("a numeric constant that appears in BOTH a prose rule and a script is declared HERE, once
+# ... Neither restates the digits") was broken by `band=0.15` in this signature. The name is
+# declared by the leg that owns constants.py; this checks that valuation_model IMPORTS it and
+# that the imported value is the same object the rulebook's other consumers read.
+import constants as _K
+check("P11.5 beta_band's default is the imported BETA_BAND_HALF and not the digit — checked "
+      "on the code-only source, so the comment recording the old line cannot satisfy it",
+      "band = BETA_BAND_HALF" in _VM_CODE and "band = 0.15" not in _VM_CODE,
+      "code-only source")
+check("P11.5 and the VALUE is unchanged at 0.15, one object shared with constants.py — the "
+      "row is about five restatements of one number, not about the number",
+      getattr(VM, "BETA_BAND_HALF", None) == _K.BETA_BAND_HALF == 0.15
+      and inspect.signature(VM.beta_band).parameters["band"].default == 0.15,
+      f"{getattr(VM, 'BETA_BAND_HALF', None)} vs constants {_K.BETA_BAND_HALF}")
+
+print("\nP11.6  the exit plan cites the rule that governs it, not the rule of the same number")
+# The only 223 in the shipped rulebook is the price-blind wall. 223 was a DESIGN-PROPOSAL
+# number for the exit plan (CHANGELOG.md:1357, rule 83, "[223 design A]") and v60 then minted
+# rule 223 for the wall, so a leg checking this machinery against its stated rule landed on an
+# unrelated rule. Both citations are checked at their own site: the section header is a
+# comment (read from the raw source) and the authority line is a docstring (read from
+# __doc__), so neither can be satisfied by the other's text.
+_ANCHOR = "Exit plan — printed on every BUY."
+_hdr = re.search(r"^#\s*-+\s*exit plan \((?P<cite>[^)]*)\)\s*$", _VM_SRC, re.M)
+check("P11.6 the exit-plan section header cites SKILL.md:1088 and no longer cites 'rule 223' "
+      "(THE DISCRIMINATOR, site one — it read 'exit plan (rule 223, design A)')",
+      _hdr is not None and _hdr.group("cite").startswith("SKILL.md:1088")
+      and _ANCHOR in _hdr.group("cite") and "223" not in _hdr.group("cite"),
+      (_hdr.group("cite") if _hdr else "no exit-plan section header found"))
+_doc0 = (VM.exit_targets.__doc__ or "").splitlines()[0]
+check("P11.6 and exit_targets()'s authority line cites it too, with no rule number on it "
+      "(THE DISCRIMINATOR, site two — it read 'Rule 223 (design A), re-weighted v33')",
+      "SKILL.md:1088" in _doc0 and _ANCHOR in _doc0 and "223" not in _doc0, _doc0[:80])
+check("P11.6 the provenance is KEPT, and as what it is: a proposal number, named with the "
+      "CHANGELOG entry that carries it",
+      "proposal 223" in (VM.exit_targets.__doc__ or "")
+      and "CHANGELOG rule 83" in (VM.exit_targets.__doc__ or ""), "provenance retained")
+_SKILL_LINES = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                 "SKILL.md"), encoding="utf-8").read().splitlines()
+_223 = [(n + 1, ln) for n, ln in enumerate(_SKILL_LINES) if re.search(r"\*\*223[ .(]", ln)]
+check("P11.6 control · the shipped rulebook's ONLY numbered 223 is the price-blind wall, which "
+      "is what made the old citation point at an unrelated rule",
+      len(_223) == 1 and "PRICE-BLIND WALL" in _223[0][1].upper(),
+      f"SKILL.md:{_223[0][0]}" if _223 else "no numbered 223 in SKILL.md")
+# The exit plan's live text is asserted to EXIST exactly once; its line number is PRINTED and
+# not asserted, and the reason is stated so nobody strengthens this by accident. Nothing else
+# in scripts/ or pipeline/ verifies a SKILL.md line citation -- there are thirty-odd of them --
+# and an equality here would turn any unrelated markdown edit anywhere above line 1088 into a
+# red suite, i.e. a tripwire on the corpus rather than a check on this module. 1088 was
+# verified by grep against the shipped SKILL.md when the citation was written; the detail
+# below prints the number found now, so a drift is VISIBLE in the run log even though it does
+# not fail the build.
+_exit_ln = [n + 1 for n, ln in enumerate(_SKILL_LINES) if ln.startswith("**" + _ANCHOR + "**")]
+check("P11.6 the paragraph both citations name by its OPENING WORDS is present in SKILL.md "
+      "exactly once — the line number is a snapshot (this paragraph moved two lines during "
+      "the pass that wrote the citation), the words are what resolves it",
+      len(_exit_ln) == 1,
+      f"cited :1088, currently SKILL.md:{_exit_ln[0]}" if _exit_ln
+      else "exit-plan paragraph not found")
+
+
 print(f"\n{'='*58}\n  {ok} passed, {fail} failed\n{'='*58}")
 sys.exit(1 if fail else 0)

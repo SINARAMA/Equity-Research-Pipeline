@@ -62,9 +62,39 @@ PRIOR = {"bear": 0.25, "base": 0.50, "bull": 0.25}
 PROB_STEP = 0.05            # ledger moves in 5pp increments
 
 # ---- Convergence fraction c (SKILL.md rule 205) ----
-C_LADDER = (0.0, 1/6, 1/3, 0.5)
+# v70 / P11.5. C_LADDER USED TO READ (0.0, 1/6, 1/3, 0.5) — a FOUR-rung tuple with 0.0 as an
+# unconditional first rung — while SKILL.md:922 makes exactly three rungs mandatory ("print the
+# score at c = 1/6, 1/3 and 1/2 every time") and the fourth CONDITIONAL ("and at c = 0 wherever
+# the recognition diagnostic exceeds two-thirds"). Nothing imported the tuple, so no number
+# moved; what it did was leave the one importable statement of the ladder disagreeing with the
+# rule, and f1_engine.sensitivities() restated the three unconditional rungs as the literal
+# [1/6, 1/3, 1/2] rather than import a tuple it could not use — the exact drift this file
+# exists to stop (lines 27-30). The shape now matches the rule: the mandatory rungs are the
+# tuple, and the conditional rung and its trigger are declared beside it under their own names,
+# because f1_engine restated those two digits (`0.0`, `2/3`) as well.
+C_LADDER = (1/6, 1/3, 0.5)          # SKILL.md:922 — printed on EVERY run, in this order
+C_ZERO_RUNG = 0.0                   # SKILL.md:922 — the conditional fourth rung
+C_ZERO_RECOGNITION_MIN = 2/3        # SKILL.md:922 — "wherever the recognition diagnostic
+                                    # exceeds two-thirds"; strictly greater
 C_DEFAULT = 1/3
 C_RECEPTIVITY_MAX_RUNGS = 1  # receptivity axis moves at most one rung
+
+# ---- Beta: the 202c band and the two-source disagreement clause ----
+# v70 / P11.5. THE +/-0.15 BAND WAS A DIGIT IN TWO SCRIPTS AND THREE PROSE SITES AND WAS NOT
+# DECLARED HERE AT ALL — f1_engine.beta_blend(band_half=0.15) and valuation_model.beta_band(
+# band=0.15), against valuation.md:376, SKILL.md and backtesting.md:88, which names it in one
+# breath with the 0.75x trough floor that IS declared here as BEAR_FLOOR_MULT. Five restatements
+# of one rule number, all currently agreeing, is precisely the state the four defects at the top
+# of this file were in the day before they drifted. Both scripts now import this name; neither
+# restates the digits.
+BETA_BAND_HALF = 0.15       # valuation.md:376 — the rule-128 / 202c band half-width
+# v70 / P11.1. valuation.md:345: "where the two sources disagree by more than ~0.3, the memo
+# prints BOTH with their construction and treats the range as the discount-rate judgment --
+# never a silent average." The threshold was a digit in NO script — beta_blend averaged the two
+# industry legs unconditionally and there was no 0.3 anywhere in f1_engine.py — so the clause
+# could not fire and the caller could not see that it applied. It is the rule's number and it is
+# declared here rather than typed into the engine.
+BETA_SOURCE_SPREAD_MAX = 0.30   # valuation.md:345 — past this the RANGE is the judgment
 
 # ---- Method-group weighting (valuation.md rule 213) ----
 GROUP_W_START = (0.50, 0.50)
@@ -102,7 +132,10 @@ AV_CALLS_PER_RUN_CEILING = 5    # data-sources.md:291 — "Hard ceiling, any sin
 # route-(c) F1 run: register row P7.4 is OPEN and records that tie, and breaking it is that
 # row's job, not this one's. Fixing only the units and the name leaves whoever closes P7.4 one
 # number to change, in one place.
-FIRECRAWL_MONTHLY    = 1000
+# v70 / P11.5: this assignment appeared TWICE on consecutive lines, identical. Harmless while
+# the two agreed, and unreadable the moment one of them was edited — a reader correcting the
+# monthly allowance has no way to see that the line below silently overwrites the line above.
+# The duplicate is deleted; the name is assigned once, which is this file's whole contract.
 FIRECRAWL_MONTHLY    = 1000
 FIRECRAWL_CONCURRENCY = 2
 

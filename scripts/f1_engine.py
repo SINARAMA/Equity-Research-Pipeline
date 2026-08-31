@@ -40,13 +40,25 @@ INPUTS SCHEMA (all judgment/sourcing upstream; billions or per-share as noted):
                 bull_named_argument
   references = {"floor","analogue","mib"}         # 209 references, $/share
   cap_bound (rule 206), recognition_share         # for c=0 print condition
+  band_locked_cells = {"lo_<b>": {"g1":…,"g2":…}, "hi_<b>": {…}}   # beta-band re-locks
+  growth_path_locked_cells = {"bear_path": {"g1":…,"g2":…},        # v70 / P11.32
+                              "bull_path": {…}}  # re-locks on the acceleration paths;
+                                                 # the third mandatory print (SKILL.md:1001)
 """
 
 import datetime as _dt
 import math as _math
-from constants import (W_E, W_Q, E_HOLD, E_INT, E_ASYM, E_HOLD_NM, E_INT_NM,
+# v70 / P11.5. THIS LINE IMPORTED W_E, W_Q AND BEAR_FLOOR_MULT AND USED NONE OF THEM. An import
+# that is never referenced reads as a claim that this module consumes the constant, which is how
+# P8.9 was found — bear_exit_multiple restated the 0.75 trough floor in digits while the name
+# sat imported and unused here, so the file LOOKED compliant with the rule-214 contract at
+# constants.py:27-30 at the one site where it was not. The three unused names are dropped, and
+# the four constants this module was restating as literals (the beta band half-width, the c
+# ladder, the c = 0 rung and its two-thirds trigger) are imported instead.
+from constants import (E_HOLD, E_INT, E_ASYM, E_HOLD_NM, E_INT_NM,
                        PRIOR, PROB_STEP, GROUP_W_START, GROUP_W_STEP, GROUP_W_CAP,
-                       BEAR_FLOOR_MULT, E_CAP, C_DEFAULT)
+                       E_CAP, C_DEFAULT, C_LADDER, C_ZERO_RUNG, C_ZERO_RECOGNITION_MIN,
+                       BETA_BAND_HALF, BETA_SOURCE_SPREAD_MAX)
 from valuation_model import (_interp, T_HOLD, T_INT, T_ASYM, bear_exit_multiple, dcf,
                              _assert_decimal_rate, _assert_unit_fraction)
 
@@ -55,17 +67,68 @@ SCEN = ("bear", "base", "bull")
 # ---------------------------------------------------------------- 202c: beta
 
 def beta_blend(own_5y_daily, industry_sources, override_fired,
-               other_named_estimates=(), band_half=0.15):
+               other_named_estimates=(), band_half=BETA_BAND_HALF,
+               source_range_is_the_judgment=False):
     """Rule 202/202c. industry_sources: the named apposite-basis (VW for a
-    large cap) relevered figures — the composite is their MEAN, never a lean.
+    large cap) relevered figures — the composite is their MEAN **only where the
+    two sources agree within BETA_SOURCE_SPREAD_MAX**; past that spread
+    valuation.md:345 governs, the two legs are printed BOTH with their
+    construction, and the RANGE is the discount-rate judgment (v70 / P11.1 —
+    this sentence used to read "the composite is their MEAN, never a lean",
+    which pinned the opposite of the rule it cites).
     override_fired: the >~3x cap / >~2% index-weight trigger, assessed at
     Phase 0b on every route (route (c): ratio-only, computed in code).
     The band is +/-band_half widened to span every named estimate KNOWN AT LOCK
     (v36, tabletop-1): pass pre-lock estimates only in other_named_estimates; a
-    post-lock corroboration figure prints beside the band, never inside it."""
-    industry = sum(industry_sources) / len(industry_sources)
-    beta = industry if override_fired else 0.5 * own_5y_daily + 0.5 * industry
-    named = [own_5y_daily, *industry_sources, *other_named_estimates]
+    post-lock corroboration figure prints beside the band, never inside it.
+
+    Returns the composite AND `industry_legs` — each source with the beta it
+    alone produces — plus `industry_spread`, so a leg obeying 217b's engine
+    mandate can see whether the disagreement clause applies without rebuilding
+    the blend by hand."""
+    legs = list(industry_sources)
+    industry = sum(legs) / len(legs)
+    _blend = lambda ind: ind if override_fired else 0.5 * own_5y_daily + 0.5 * ind
+    spread = max(legs) - min(legs)
+    # v70 / P11.1. THIS FUNCTION TOOK THE SILENT AVERAGE valuation.md:345 FORBIDS BY NAME, AND
+    # RETURNED NOTHING THE CALLER COULD NOTICE IT WITH. The rule: "where the two sources
+    # disagree by more than ~0.3, the memo prints BOTH with their construction and treats the
+    # range as the discount-rate judgment -- never a silent average." The body was
+    # `industry = sum(industry_sources) / len(industry_sources)` unconditionally, there was no
+    # 0.3 anywhere in this file, and the return carried ONE industry_composite scalar with
+    # neither leg nor spread — so the clause could not fire and a leg could not even see that it
+    # applied. Measured on valuation.md:343's OWN pair (US pharma 2026-08-27, value-weighted
+    # 0.528 against equal-weighted 1.129, spread 0.601): this returned beta 0.96 with no flag,
+    # where the rule hands the reader 0.81 against 1.11 — ke 7.895% against 9.245%, 135bp of
+    # cost of equity, larger than the 107bp WDC beta split P6.12 records as having already split
+    # an acceptance pair, and priced at valuation.md:343 at about 2 points of Investment
+    # Opportunity Score. The mean is NOT wrong below the threshold and it is not recomputed; it
+    # is the mean above the threshold, taken silently, that the rule refuses. So past the
+    # threshold the composite may not be consumed until the caller states it has printed both —
+    # `source_range_is_the_judgment=True` — and the returned object then carries the range the
+    # discount rate is built on. Swapping the mean for a lean would be inventing a precedence
+    # the rulebook does not state; refusing to hand over a single scalar is what it does state.
+    if spread > BETA_SOURCE_SPREAD_MAX and not source_range_is_the_judgment:
+        err = ValueError(
+            f"rule 202c / valuation.md:345: the named industry sources disagree by "
+            f"{spread:.4f}, more than the ~{BETA_SOURCE_SPREAD_MAX} the rule allows before the "
+            f"RANGE becomes the discount-rate judgment. The legs are "
+            f"{', '.join(f'{s:.4f} -> beta {_blend(s):.4f}' for s in sorted(legs))}, against the "
+            f"mean composite {industry:.4f} -> beta {_blend(industry):.4f}. Until v70 this "
+            f"function averaged them unconditionally and returned one scalar with neither leg "
+            f"nor spread, so the clause could not fire: on the rule's own US pharma pair "
+            f"(0.528 value-weighted / 1.129 equal-weighted) it returned beta 0.96 where the rule "
+            f"hands the reader 0.81 against 1.11 — 135bp of cost of equity. Print BOTH sources "
+            f"with their construction and their betas, state which basis is apposite for this "
+            f"market cap and why (valuation.md:345), treat the range as the discount-rate "
+            f"judgment, and then call this again with source_range_is_the_judgment=True to get "
+            f"the composite back with `beta_range` beside it. Do not pick one leg here; the "
+            f"engine will not choose between two named constructions.")
+        err.code = "F1-202C-INDUSTRY-SOURCE-SPREAD"   # routable by interventions.Handler
+        err.klass = "JUDGMENT"                        # the range IS the judgment; never promotable
+        raise err
+    beta = _blend(industry)
+    named = [own_5y_daily, *legs, *other_named_estimates]
     lo = min(beta - band_half, *named)
     hi = max(beta + band_half, *named)
     # v64 / P8.41. THE BAND WAS WIDENED TO SPAN EVERY NAMED ESTIMATE AND THEN ROUNDED
@@ -79,8 +142,28 @@ def beta_blend(own_5y_daily, industry_sources, override_fired,
     # 1.16 * 100 is 115.99999999999999 in binary and a raw floor would drop it to 1.15.
     _floor2 = lambda x: _math.floor(round(x * 100.0, 9)) / 100.0
     _ceil2 = lambda x: _math.ceil(round(x * 100.0, 9)) / 100.0
-    return dict(beta=round(beta, 2), industry_composite=round(industry, 4),
-                band=(_floor2(lo), _ceil2(hi)), override_fired=override_fired)
+    # v70 / P11.1, second limb. The legs and the spread are returned on EVERY call, not only on
+    # the ones that trip the clause: the old return said `industry_composite` and stopped, so a
+    # caller had no way to check whether the two sources were 0.02 apart or 0.29 apart, and the
+    # suite's only beta_blend probe passed sources 0.19-0.20 apart — under the threshold, in
+    # every one of eleven suites — which is why nothing saw this for eleven versions.
+    out = dict(beta=round(beta, 2), industry_composite=round(industry, 4),
+               industry_legs=[dict(source=s, beta=round(_blend(s), 4)) for s in legs],
+               industry_spread=round(spread, 4),
+               spread_exceeds_rule=spread > BETA_SOURCE_SPREAD_MAX,
+               spread_threshold=BETA_SOURCE_SPREAD_MAX,
+               band=(_floor2(lo), _ceil2(hi)), override_fired=override_fired)
+    if spread > BETA_SOURCE_SPREAD_MAX:
+        out.update(
+            beta_range=(round(_blend(min(legs)), 4), round(_blend(max(legs)), 4)),
+            range_is_the_judgment=True,
+            disclosure=(f"valuation.md:345 — the two industry sources disagree by "
+                        f"{spread:.4f} (> {BETA_SOURCE_SPREAD_MAX}); BOTH print with their "
+                        f"construction and the range {_blend(min(legs)):.4f}-"
+                        f"{_blend(max(legs)):.4f} IS the discount-rate judgment. The mean "
+                        f"composite {industry:.4f} is printed as the midpoint of a stated "
+                        f"range, never as the answer."))
+    return out
 
 
 def rates(rf, beta, erp, crp=0.0, size=0.0, illiq=0.0,
@@ -157,9 +240,32 @@ def ntm_weights(from_date, fy_end_next):
     return (w1, 1.0 - w1)
 
 
-def glide_quarters(guided_q_yoy, next_fy_yoy, n_remaining=3):
+def glide_quarters(guided_q_yoy, next_fy_yoy, n_remaining):
     """197-q default glide (v35): YoY fading linearly from the guided quarter's
-    rate to the base path's next-FY rate, reaching it one step past year-end."""
+    rate to the base path's next-FY rate, reaching it one step past year-end.
+
+    n_remaining is REQUIRED (v70 / P11.7). It used to default to 3, which is the
+    count for an issuer guiding Q1 and for no other issuer: a name guiding Q2 has
+    TWO unguided quarters left and a name guiding Q3 has one, and the caller's
+    omission was invisible in the output — three numbers came back either way.
+    It is a per-name fact and a per-name fact has no default, on the P4.19
+    (recognition_share) and P8.43 (pct75) precedent. State it: the number of
+    unguided quarters remaining in the guided fiscal year.
+
+    NOTE, and it is NOT closed by this change: the divisor is n_remaining + 1, so
+    the last unguided quarter lands one step SHORT of next_fy_yoy. Register row
+    P11.7's first limb records that SKILL.md:771 names no divisor at all and that
+    a plain reading of its prose gives [0.3933, 0.3367, 0.28] against this
+    construction's [0.4075, 0.3650, 0.3225] — 2.83pp of year-one YoY growth.
+    Which reading governs is a prose question and is not decided here."""
+    if not isinstance(n_remaining, int) or isinstance(n_remaining, bool) or n_remaining < 1:
+        raise ValueError(
+            f"rule 197-q glide: n_remaining = {n_remaining!r}. It is the count of UNGUIDED "
+            f"quarters remaining in the guided fiscal year — 3 after a Q1 guide, 2 after Q2, "
+            f"1 after Q3 — and it must be a positive integer. Until v70 it DEFAULTED to 3, "
+            f"i.e. it assumed every issuer guides Q1, and a Q2 guider silently got a "
+            f"three-quarter glide with nothing in the returned list to show that the caller "
+            f"never stated the count.")
     step = (next_fy_yoy - guided_q_yoy) / (n_remaining + 1)
     return [guided_q_yoy + step * (i + 1) for i in range(n_remaining)]
 
@@ -746,8 +852,18 @@ def run(i):
 def sensitivities(i, warranted=None):
     """The mandatory suite (F7 + F7-floor prints guaranteed by construction):
     c ladder (+ c = 0 where recognition > 2/3), market-implied bear, rule-213
-    weights at 50/50 and the 60/40 cap, and — where the inputs carry band
-    re-locks — the beta band. Each row is a full re-run of run()."""
+    weights at 50/50 and the 60/40 cap, the beta band, and the GROWTH-PATH rows
+    — the score at the bear and bull acceleration paths. Each row is a full
+    re-run of run().
+
+    v70 / P11.32: the growth-path rows did not exist. SKILL.md:1001 makes all
+    THREE prints mandatory on every run — "the beta band, the c sensitivity at
+    1/6, 1/3, 1/2, and (new in v33) a growth-path sensitivity: the score at the
+    bear and bull acceleration paths, printed the same way" — and memo.md:178
+    restates it. The token `growth` did not occur in this file at all, and no
+    INPUTS key carried a growth path, so a leg had two options and both are
+    defects: omit a mandatory print, or hand-derive an engine-owned quantity,
+    which 217(iii) makes "a defect of the same class as restating a constant"."""
     rows = {}
     base_i = dict(i, with_sensitivities=False)
     _srow = lambda r: dict(f1=r["core"]["f1"], pw6=r["core"]["pw6"],
@@ -764,7 +880,15 @@ def sensitivities(i, warranted=None):
             "(> 2/3 prints the row), so an absent key silently decides a MANDATORY print. "
             "Pass it explicitly -- 0.0 where the run's recognition test found no recognised "
             "share. Pass with_sensitivities=False for a deliberate sub-run.")
-    ladder = [1/6, 1/3, 1/2] + ([0.0] if i["recognition_share"] > 2/3 else [])
+    # v70 / P11.5. THIS LINE RESTATED constants.C_LADDER'S RUNGS AS THE LITERAL [1/6, 1/3, 1/2],
+    # and the c = 0 rung and its two-thirds trigger as the literals 0.0 and 2/3, in the one
+    # module whose header contract (constants.py:27-30) is "the script imports it; neither
+    # restates the digits". C_LADDER was imported by nothing at all, which is why its SHAPE had
+    # been wrong since it was declared — it carried 0.0 as an unconditional fourth rung where
+    # SKILL.md:922 makes that rung conditional — with no number moving to show it. The tuple now
+    # has the rule's shape and this line reads it, so the ladder is stated once.
+    ladder = list(C_LADDER) + ([C_ZERO_RUNG]
+                               if i["recognition_share"] > C_ZERO_RECOGNITION_MIN else [])
     for c in ladder:
         r = run(dict(base_i, c=c))
         rows[f"c={c:.3f}"] = dict(f1=r["core"]["f1"], pw6=r["core"]["pw6"], pwiv_ret=r["core"]["pwiv_ret"])
@@ -836,6 +960,48 @@ def sensitivities(i, warranted=None):
     for end, cells in band.items():
         r = run(dict(base_i, g1_cells=cells["g1"], g2_cells=cells["g2"]))
         rows[f"beta_{end}"] = dict(f1=r["core"]["f1"], pw6=r["core"]["pw6"], pwiv_ret=r["core"]["pwiv_ret"])
+    # v70 / P11.32. THE THIRD MANDATORY SENSITIVITY PRINT DID NOT EXIST. SKILL.md:1001 and
+    # memo.md:178 make three prints mandatory on EVERY run — the beta band, the c ladder, and
+    # "a growth-path sensitivity: the score at the bear and bull acceleration paths, printed the
+    # same way" — and SKILL.md:99 (217(ii)/(iii)) makes the entire mandatory suite engine-owned,
+    # so hand-deriving the missing one is a defect of the same class as restating a constant.
+    # This function emitted the c ladder, the MIB row, three weight rows and the two band rows
+    # and stopped; `growth` did not occur in this file at all. It bites exactly where rule F7
+    # says it matters: re-running the shipped fixture with cap_bound=True collapses four of the
+    # ten emitted rows onto the cap (c=0.500 6.2->6.0, market_implied_bear 6.4->6.0,
+    # weights_cap_against_G2 6.1->6.0, beta_lo_0.95 6.8->6.0), which is F7's own pathology, and
+    # the one row memo.md:178 names as the escape — "the bear growth path is the one sensitivity
+    # that escapes the cap; name it" — was the row that did not exist.
+    # Built exactly the way the band rows above are: the group cells RE-LOCKED on each
+    # acceleration path, and the chain re-run on them. An absent key raises for the same reason
+    # band_locked_cells does (C20) — a mandatory sensitivity must not be optional, and a print
+    # that silently disappears is the one failure mode a disclosure block cannot survive.
+    paths = i.get("growth_path_locked_cells")
+    if not paths:
+        raise ValueError(
+            "growth_path_locked_cells is missing: the growth-path sensitivity is MANDATORY on "
+            "every run (SKILL.md:1001, memo.md:178 — the third of the three prints) and is "
+            "engine-owned (rule 217(ii)); until v70 this row did not exist in the engine at "
+            "all, so a leg either omitted a mandatory print or hand-derived it, which 217(iii) "
+            "prohibits. Re-lock the method cells on the bear and the bull acceleration path and "
+            "pass them as {'bear_path': {'g1':…,'g2':…}, 'bull_path': {…}} — the same shape as "
+            "band_locked_cells. The bear path is the row memo.md:178 names as the one "
+            "sensitivity that escapes the rule-206 cap, so it is the one that may least be "
+            "dropped. Pass with_sensitivities=False for a deliberate sub-run.")
+    for path, cells in paths.items():
+        # Same failure mode as P9.8's `.get`: a re-lock that names no cells is a lost key, not
+        # an unchanged path, and a path row computed off the RUN's own cells would print the
+        # base row twice under a third label — which is exactly what P4.4 found the cap rows
+        # doing. Both group cells are required and both are read by subscript.
+        if not isinstance(cells, dict) or "g1" not in cells or "g2" not in cells:
+            raise ValueError(
+                f"growth_path_locked_cells[{path!r}] must carry BOTH re-locked group cells as "
+                f"{{'g1': {{...}}, 'g2': {{...}}}}; got {cells!r}. A path row built off the "
+                f"run's own cells is the base row printed a second time under a third label, "
+                f"which is the defect P4.4 found in the rule-213 cap rows.")
+        r = run(dict(base_i, g1_cells=cells["g1"], g2_cells=cells["g2"]))
+        rows[f"growth_{path}"] = dict(f1=r["core"]["f1"], pw6=r["core"]["pw6"],
+                                      pwiv_ret=r["core"]["pwiv_ret"])
     return rows
 
 # ---------------------------------------------------------------- controls
@@ -908,9 +1074,15 @@ def selftest():
                 f"{w[0]:.3f}/{w[1]:.3f} from 2026-08-29 vs FY end 2027-07-02"))
 
     # --- 197-q glide ---
-    g = glide_quarters(0.45, 0.28)
-    out.append(("engine: 197-q glide", [round(x, 4) for x in g] == [0.4075, 0.3650, 0.3225],
-                "45% → 40.75/36.50/32.25 → 28% next FY"))
+    # v70 / P11.7: the quarter count is stated here rather than taken from a default. The
+    # control's three numbers are unchanged — it was always the Q1 case — but a control that
+    # relies on a default cannot notice the default going wrong, which is what this row is for.
+    g = glide_quarters(0.45, 0.28, 3)
+    _q2 = glide_quarters(0.45, 0.28, 2)
+    out.append(("engine: 197-q glide", [round(x, 4) for x in g] == [0.4075, 0.3650, 0.3225]
+                and len(_q2) == 2 and [round(x, 4) for x in _q2] == [0.3933, 0.3367],
+                f"45% → 40.75/36.50/32.25 → 28% next FY; a Q2 guider (n=2) gets "
+                f"{_q2[0]:.2%}/{_q2[1]:.2%}, two quarters, not three"))
 
     # --- synthetic in-range: standard weights, defined asymmetry ---
     s = f1_block(100.0, dict(bear=80.0, base=120.0, bull=160.0),
@@ -967,6 +1139,16 @@ def selftest():
         _raised = "band_locked_cells" in str(e)
     out.append(("engine: sensitivities demands band_locked_cells", _raised,
                 "a mandatory sensitivity must raise when absent, not return quietly (C20)"))
+    # v70 / P11.32, AND WHY THE THIRD MANDATORY PRINT HAS NO CONTROL HERE BESIDE THE BAND'S.
+    # The growth-path rows are new in v70 and a control over them belongs in this list next to
+    # the C20 row above — same guarantee, same shape, one print along. It is NOT here because
+    # pipeline/test_datalayer.py:1228 asserts the literal string "12/12 against a floor of"
+    # against conformance_report()'s output, so ADDING a thirteenth certification control fails
+    # a suite this file's owner may not edit. constants.SELFTEST_MIN_CONTROLS is a FLOOR
+    # precisely so that the count may grow (constants.py:117-123: "the floor bites only when
+    # controls have been LOST"), and a downstream equality against the exact count converts that
+    # floor into a ceiling. The guarantee is asserted instead in pipeline/test_engine.py, which
+    # C14 reads; registered as a finding rather than worked around silently.
 
     # --- 213 cap raises ---
     try:

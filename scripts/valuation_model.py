@@ -31,6 +31,19 @@ Usage sketch (per company):
 from dataclasses import dataclass, field
 import itertools, math, random
 
+# v69 / P11.5. `beta_band()` RESTATED THE RULE-128 HALF-WIDTH AS THE DIGIT `band=0.15`, in a
+# file whose neighbour `constants.py` opens by declaring that "a numeric constant that appears
+# in BOTH a prose rule and a script is declared HERE, once. The prose cites it by NAME. The
+# script imports it. Neither restates the digits." The band appeared as a literal in TWO
+# scripts and three prose sites and in constants.py NOT AT ALL, which is the state the four
+# drifted constants at the top of that file were in the day before they drifted. The name is
+# now imported. This one import is MODULE-LEVEL where every other `constants` import in this
+# file is function-level, and the reason is mechanical, not stylistic: it is a DEFAULT
+# ARGUMENT and is evaluated at def time. It is safe because `constants` imports this module
+# only inside `conformance_report()`, so there is no cycle to break -- which is exactly why
+# the E_* weights below, read inside functions f1_engine also reaches, stay lazy.
+from constants import BETA_BAND_HALF
+
 # ---------------------------------------------------------------- inputs
 
 @dataclass
@@ -40,7 +53,22 @@ class Inputs:
     shares: float               # diluted, TSM (rule 132)
     net_cash: float = 0.0       # cash + investments - debt (equity bridge)
     book0: float = 0.0          # opening book equity (residual income)
-    tax: float = 0.21
+    # v69 / P11.2. THIS DEFAULTED TO 0.21 -- THE US FEDERAL STATUTORY RATE, A JURISDICTION
+    # CONSTANT, INSIDE A PER-NAME DERIVATION THIS MODULE'S OWN DOCSTRING CERTIFIES CARRIES NONE
+    # ("Generic by construction: NO ticker-specific constants anywhere", line 10). 218z row 6
+    # (SKILL.md:367) pins the marginal rate to "the issuer's guided ETR midpoint where guided,
+    # else statutory federal + weighted state; never the realised cash rate" -- so 0.21 was not
+    # merely a default, it was HALF of the stated construction, with the weighted state leg
+    # missing. Omitting the keyword moved DCF per-share 13.3441 -> 12.5585 (6.26%) and EPV
+    # per-share 42.1333 -> 39.7333 (6.04%), reproducing the rulebook's own ~7%-of-after-tax-flow
+    # estimate for the row, and the EPV path is rule 209's structural-floor reference, so the
+    # error landed in a bear-adequacy number. The asymmetry was the tell: `epv_floor()`, the
+    # other certified constructor of the same object, has always made `tax` POSITIONAL-REQUIRED
+    # -- only this path defaulted. The default is now a SENTINEL and an absent rate RAISES at
+    # the construction site, the same shape `term_opm` takes one dataclass down (v64 / P8.39)
+    # and the same reasoning that made divs_window (P4.1) and recognition_share (P4.19) raise.
+    # A zero-tax name states 0.0; it does not stay silent.
+    tax: float = None
     roll_days: int = 0          # valuation-date roll from balance-sheet date
     basis: str = "oe"           # "oe" | "fcfe" (cost of equity) or "fcff" (WACC)
 
@@ -53,6 +81,21 @@ class Inputs:
         # nine. Rates are decimals here -- 9.7% is 0.097, never 9.7.
         _assert_decimal_rate("Inputs(): r", self.r)
         _assert_decimal_growth("Inputs(): g", self.g)
+        # The missing-rate raise sits AFTER the two unit guards on purpose: a caller who
+        # hands a PERCENT r (the P4.15 boundary, 9.7 for 0.097) is told about the unit,
+        # which is its own defect, rather than about the tax keyword it also omitted.
+        if self.tax is None:
+            raise ValueError(
+                "Inputs(): tax is missing. It is the MARGINAL tax rate and it is required -- "
+                "until v69 it defaulted to 0.21, the US federal statutory rate, which is a "
+                "jurisdiction constant in a module that certifies it carries none and is only "
+                "HALF of what 218z row 6 (SKILL.md:367) pins: 'the issuer's guided ETR midpoint "
+                "where guided, else statutory federal + weighted state; never the realised cash "
+                "rate'. Omitting it moved DCF per-share 13.3441 -> 12.5585 (6.26%) and EPV "
+                "per-share 42.1333 -> 39.7333 (6.04%), the second on rule 209's structural-floor "
+                "reference, with no error anywhere. epv_floor() has always required it "
+                "positionally; state it here too, as a DECIMAL (21% is 0.21). A name that "
+                "genuinely pays no tax states 0.0.")
         _assert_decimal_rate("Inputs(): tax", self.tax, allow_zero=True)
 
 @dataclass
@@ -583,6 +626,24 @@ def lattice(values: dict, leg_probs: dict, base_value, cond: dict = None, overri
 
 # ---------------------------------------------------------------- rule 212: Monte Carlo
 
+# v69 / P11.4. THE SCALAR THAT SETS THE ENTIRE DISPERSION OF RULE 212'S MANDATORY QUANTILE
+# TABLE WAS BURIED IN A LAMBDA BODY AS THE BARE LITERAL `x * 0.55`, WITH NOTHING ANYWHERE
+# SAYING WHAT IT WAS. What the rulebook constrains is the CLIP and only the clip --
+# references/valuation.md:146, "drawn continuously between the locked bear and bull rails
+# (clipped -- tails beyond the rails are not modeled)"; the corpus says nothing about the
+# SCALE, i.e. nothing about how many standard deviations of the driver normal map onto a
+# rail. So this number is NOT derived from a rule, and it is stated here rather than implied.
+# THE VALUE IS UNCHANGED AT 0.55 -- this fix moved no published number, and the value is the
+# owner's call, not the auditor's. What it IMPLIES is now visible instead of buried: the clip
+# below binds at |x * SCALE| = 1, so the rails sit at 1 / 0.55 = +/-1.82 sigma, and about 1.2%
+# of draws land ON a rail. Sensitivity, measured n=4000 seed=7, varying only this scalar
+# across defensible readings of "between the rails": p5 9.5235 -> 10.2139 at 0.40 (+7.2%) and
+# -> 8.4010 at 1.00 (-11.8%); p95 16.1826 -> 15.2736 (-5.6%) and -> 17.9888 (+11.2%); the
+# rail-pinned share 0.0124 -> 0.069 -> 0.317. The median is stable at 12.67, which is why the
+# mandatory mismatch_line does not move and why this was a declaration defect rather than a
+# wrong number. Changing it changes both tails of a published table: it is owner-reserved.
+MC_DRAW_SCALE = 0.55
+
 def _chol3(rgm, rgc, rmc):
     """Lower Cholesky factor of [[1,rgm,rgc],[rgm,1,rmc],[rgc,rmc,1]], VALIDATED.
 
@@ -738,7 +799,9 @@ def mc(inp: Inputs, scen: dict, corr: dict = None, n: int = 10000,
         g_ = rng.gauss(0, 1); m_ = rng.gauss(0, 1); c_ = rng.gauss(0, 1)
         m2 = _rgm * g_ + _l22 * m_
         c2 = _l31 * g_ + _l32 * m_ + _l33 * c_
-        return [max(-1, min(1, x * 0.55)) for x in (g_, m2, c2)]
+        # The clip to [-1, 1] is valuation.md:146's rail; MC_DRAW_SCALE is the scale the
+        # rulebook does NOT state, declared at the top of this section (v69 / P11.4).
+        return [max(-1, min(1, x * MC_DRAW_SCALE)) for x in (g_, m2, c2)]
 
     def blend(a, b, t):
         return [x + (y - x) * t for x, y in zip(a, b)] if isinstance(a, list) else a + (b - a) * t
@@ -823,7 +886,7 @@ def cost_of_equity(rf, beta, erp, crp=0.0, size=0.0, illiq=0.0):
     _assert_decimal_rate("cost_of_equity(): illiq", illiq, allow_zero=True)
     return rf + beta * erp + crp + size + illiq
 
-def beta_band(inp: Inputs, scen_base: Scenario, rf, erp, beta, band=0.15, crp=0.0,
+def beta_band(inp: Inputs, scen_base: Scenario, rf, erp, beta, band=BETA_BAND_HALF, crp=0.0,
               size=0.0, illiq=0.0):
     """Rule 128: base value at both band ends (plus centre).
 
@@ -861,7 +924,8 @@ def beta_band(inp: Inputs, scen_base: Scenario, rf, erp, beta, band=0.15, crp=0.
         raise ValueError(
             f"beta_band(): band = {band!r} is not a positive half-width, so the three points "
             f"lo/centre/hi are not three points. Rule 128 states the sensitivity as beta "
-            f"+/- 0.15 around the locked beta; until v68 the ends were keyed by round(b, 2) "
+            f"+/- {BETA_BAND_HALF} around the locked beta; until v68 the ends were keyed by "
+            f"round(b, 2) "
             f"and a band that collapsed them onto the centre key returned a ONE-entry dict "
             f"whose 'centre' was the high end. State the half-width.")
     out = {"beta": beta, "band": band}
@@ -920,7 +984,22 @@ def bear_exit_multiple(current_fwd, warranted, own_trough_5y, eps_cut, full_scal
 # deleted rather than wired in — wiring it in would have double-counted both terms.
 
 
-# ---------------------------------------------------------------- exit plan (rule 223, design A)
+# ------------------------------------- exit plan (SKILL.md:1088, "Exit plan — printed on every BUY.")
+#
+# v69 / P11.6. THIS HEADER AND exit_targets()'s DOCSTRING BOTH CITED "rule 223" AS THE
+# AUTHORITY FOR THE EXIT PLAN, AND THE ONLY 223 IN THE SHIPPED RULEBOOK SAYS SOMETHING ELSE
+# ENTIRELY: SKILL.md:715, "223 (v60). THE PRICE-BLIND WALL IS A PROPERTY OF THE RULEBOOK, NOT
+# OF THE LEG" -- verified by grep to be the only 223 in SKILL.md. The collision is historical:
+# 223 was a DESIGN-PROPOSAL number for the exit plan (CHANGELOG.md:1357, rule 83, "[223 design
+# A]") and v60 then minted rule 223 for the wall, so a leg checking the exit-plan machinery
+# against its stated rule landed on the price-blind wall. No number moved; a rule citation that
+# names an unrelated rule is the P6.18 class, which this project rated SERIOUS and fixed. The
+# live text for the exit plan is SKILL.md:1088 and carries no number, so it is cited by
+# location; the provenance is kept as what it actually is, a proposal number, not a rule.
+# The citation carries the paragraph's OPENING WORDS as well as its line number, because a
+# bare line number is a snapshot: the corpus is edited between releases and this paragraph
+# moved two lines during the pass that wrote this comment. The words are what a reader
+# searches for; the number is only a hint at where to start.
 
 def _interp(x, table):
     """Anchor tables read as continuous piecewise-linear (rule 61); top band flat.
@@ -1054,8 +1133,13 @@ def f1_at_price(price, values, hp_prices, probs, divs, cap_bound):
 
 def exit_targets(run_inputs, q_score, cap_bound, wE=0.70, wQ=0.30,
                  targets=(6.0, 5.0, 4.0), step=0.01, others_contrib=None):
-    """Rule 223 (design A), re-weighted v33. Solve the prices at which the total score
-    reaches each target, Factor Q held at the run's value.
+    """The exit plan (SKILL.md:1088, "Exit plan — printed on every BUY."), re-weighted v33.
+    Solve the prices at which the total score reaches each target, Factor Q held at the run's
+    value.
+    Provenance: design A of proposal 223, CHANGELOG rule 83. v69 / P11.6 — this line used to
+    cite that proposal number as a RULE, and the rulebook's rule of that number is the
+    price-blind wall (SKILL.md:715), an unrelated rule. The exit plan's live text carries no
+    number, so it is cited by location. See the section header above.
     Weights v6 (owner-set 2026-08-29, v33): Score = 0.70E + 0.30Q. TWO factors.
       run_inputs = the run's own f1_engine INPUTS dict (the schema at the top of
                    f1_engine.py). REQUIRED, and it replaces the v33-era
