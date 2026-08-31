@@ -10,7 +10,17 @@
 set -uo pipefail
 
 VER="${1:?usage: release.sh vNN [outdir]}"
-fail() { echo; echo "  RELEASE ABORTED — $1"; rm -f "${PKG:-}"; exit 1; }
+# v64 / P8.35: `fail` DELETED $PKG UNCONDITIONALLY, and $PKG is a path, not a thing this run
+# made. Since v62 moved the outdir into the repo so the package lands beside its predecessor
+# (P7.8), re-running a version that already ships -- `release.sh v63 .` on a tree carrying
+# stock-analysis-v63.skill -- destroyed the SHIPPED ARTIFACT the moment any suite failed,
+# before a single byte had been built. Observed: an abort at suite 2/11 removed the 666,776-byte
+# v63 package; only `git checkout` brought it back, and outside git nothing would have.
+# The build now writes to a DOT-PREFIXED TEMP in $OUT (invisible to C11's stock-analysis-v*
+# glob) and moves it into place only after every check has passed, so a failed run cannot
+# touch a package it did not create. `fail` removes the temp, never the destination.
+STAGEDIR=""
+fail() { echo; echo "  RELEASE ABORTED — $1"; rm -rf "${STAGEDIR:-}"; exit 1; }
 TREE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # v62 / P7.8: OUT WAS USED VERBATIM. The zip step runs inside `cd "$STAGE"`, so a RELATIVE
 # outdir -- `release.sh v62 .`, the natural form when the tree IS the repo -- wrote the
@@ -20,6 +30,11 @@ TREE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # the package is asserted to exist before anything claims it was built.
 OUT="$(cd "${2:-$(dirname "$TREE")}" 2>/dev/null && pwd)" || fail "outdir does not exist: ${2:-}"
 PKG="$OUT/stock-analysis-$VER.skill"
+# The build target: the REAL package basename (C7 parses the version out of the filename, and
+# since v60 it fails CLOSED on a name it cannot read) inside a hidden directory in $OUT -- same
+# filesystem, so the final move is atomic, and invisible to C11's $OUT/stock-analysis-v*.skill glob.
+STAGEDIR=$(mktemp -d "$OUT/.release-XXXXXX") || fail "could not create a staging dir in $OUT"
+STAGED="$STAGEDIR/stock-analysis-$VER.skill"
 
 # v64 / P8.2: THE SUITE RECEIPT WAS `grep -oE '[0-9]+/[0-9]+' | tail -1` OVER THE WHOLE STDOUT.
 # That is prose-matching, not parsing: the last `n/m`-shaped substring test_consensus emits is
@@ -88,21 +103,20 @@ echo "   PASS  header $HV"
 # ---------------------------------------------------------------- 3. build
 echo
 echo "-- 3/4  build $PKG"
-rm -f "$PKG"
-STAGE=$(mktemp -d); trap 'rm -rf "$STAGE"' EXIT
+STAGE=$(mktemp -d); trap 'rm -rf "$STAGE" "${STAGEDIR:-}"' EXIT
 mkdir -p "$STAGE/stock-analysis"
 for d in SKILL.md CHANGELOG.md references scripts pipeline harvest; do
   cp -rL "$TREE/$d" "$STAGE/stock-analysis/" 2>/dev/null || fail "missing $d"
 done
 find "$STAGE" \( -name __pycache__ -o -name '*.pyc' -o -name '.DS_Store' \) -exec rm -rf {} + 2>/dev/null
-( cd "$STAGE" && zip -qr "$PKG" stock-analysis ) || fail "zip failed"
-[ -s "$PKG" ] || fail "zip returned 0 but wrote no package at $PKG"
-echo "   built  $(du -h "$PKG" | cut -f1)  $(python3 -c "import zipfile,sys;print(len(zipfile.ZipFile(sys.argv[1]).namelist()),'entries')" "$PKG")"
+( cd "$STAGE" && zip -qr "$STAGED" stock-analysis ) || fail "zip failed"
+[ -s "$STAGED" ] || fail "zip returned 0 but wrote no package at $STAGED"
+echo "   built  $(du -h "$STAGED" | cut -f1)  $(python3 -c "import zipfile,sys;print(len(zipfile.ZipFile(sys.argv[1]).namelist()),'entries')" "$STAGED")"
 
 # ---------------------------------------------------------------- 4. THE GATE
 echo
 echo "-- 4/4  consistency gate, run against THE BUILT PACKAGE (rule 219)"
-if ! STOCK_ANALYSIS_TREE="$TREE" python3 "$TREE/pipeline/consistency.py" "$PKG"; then
+if ! STOCK_ANALYSIS_TREE="$TREE" python3 "$TREE/pipeline/consistency.py" "$STAGED"; then
   fail "consistency gate FAILED — package deleted, nothing to ship"
 fi
 
@@ -113,8 +127,8 @@ echo "-- 4b/5  C13 cross-rule contradictions (executes the spec against itself)"
 # it is the combination v43 shipped: a gate check judging something other than the artifact.
 # C8 happened to cover the modules C13 imports, so the two agreed -- but "happened to" is not
 # a discipline. C13 now runs against the SAME EXTRACTED PACKAGE every other check judges.
-C13DIR=$(mktemp -d); trap 'rm -rf "$STAGE" "$C13DIR"' EXIT
-unzip -qo "$PKG" -d "$C13DIR" || fail "could not extract $PKG for C13"
+C13DIR=$(mktemp -d); trap 'rm -rf "$STAGE" "$C13DIR" "${STAGEDIR:-}"' EXIT
+unzip -qo "$STAGED" -d "$C13DIR" || fail "could not extract $STAGED for C13"
 C13ROOT="$C13DIR/stock-analysis"
 if ! PYTHONPATH="$C13ROOT/scripts" python3 "$C13ROOT/pipeline/crossrules.py"; then
   fail "C13: two rules contradict each other"
@@ -129,7 +143,7 @@ if [ -n "$PREV" ] && [ -f "$PREV" ]; then
   if ! python3 -c "
 import sys; sys.path.insert(0,'$TREE/pipeline')
 import regression as R
-probs,_ = R.compare('$PKG','$PREV')
+probs,_ = R.compare('$STAGED','$PREV')
 if probs:
     print()
     [print('  LOST:',p) for p in probs]
@@ -145,5 +159,7 @@ else
 fi
 
 echo
+# Every check has passed. ONLY NOW does the destination change (v64 / P8.35).
+mv -f "$STAGED" "$PKG" || fail "could not move $STAGED into place at $PKG"
 echo "  RELEASE $VER OK  ->  $PKG"
 echo "  sha256 $(sha256sum "$PKG" | cut -c1-16)"
