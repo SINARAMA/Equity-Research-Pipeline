@@ -8,7 +8,13 @@
                  L3 (determinism and the as-of wall)
 
 Two consecutive CLEAN passes under **different** lenses ends the loop. One is not evidence — a
-pass that finds nothing may simply be a pass that did not look. Hard stop at pass 8 regardless.
+pass that finds nothing may simply be a pass that did not look. Hard stop at pass 12 regardless.
+
+The cap was 8, which is the number of lenses in `references/lenses.md`, so a loop that spends a
+pass on anything else — a re-run, a blocked pass, a pass whose fixing outgrew its session — could
+reach the cap with lenses never used. 12 gives all eight room to run at least once. **The cap is
+not the stop condition and raising it does not weaken one:** two consecutive CLEAN passes under
+different lenses remains the terminator and still ends the loop the moment it happens.
 
 A pass is CLEAN when all three hold: it added **zero** new OPEN rows to `pipeline/defects.py`,
 `scripts/release.sh` succeeded, and `scripts/manifest.sh` reports the new package MATERIALLY
@@ -329,4 +335,4 @@ on the tampered package, which are the other two conditions. Suites: **1,044 che
 files**, up from 898, all green with the network blocked.
 
 **Next pass takes L4 (cross-rule contradiction, spec against spec). Do not repeat L1, L2 or L3.**
-One more pass may still end the loop on two consecutive CLEAN passes; the hard stop is pass 8.
+One more pass may still end the loop on two consecutive CLEAN passes; the hard stop is pass 12.

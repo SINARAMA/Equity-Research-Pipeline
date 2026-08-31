@@ -6,7 +6,7 @@ description: Run ONE check-the-system pass over the stock-analysis skill — aud
 # ONE PASS. NOT THE WHOLE LOOP.
 
 Each run does **exactly one pass** and stops. `LOOP-STATE.md` carries the loop across runs.
-A single session cannot hold eight passes without compaction eating the findings — and a finding
+A single session cannot hold twelve passes without compaction eating the findings — and a finding
 lost to compaction is the failure mode this whole project exists to stop.
 
 ## 0 · ORIENT (always, before anything else)
@@ -132,7 +132,11 @@ built, negative-control result. Commit everything, including `pipeline/defects.p
 **Set `STATUS: DONE` only after TWO CONSECUTIVE CLEAN passes under DIFFERENT lenses.** One clean
 pass is not evidence — it may be a pass that did not look. Two under different lenses is.
 
-Set `STATUS: DONE` also at pass 8 regardless, and say plainly what is still open.
+Set `STATUS: DONE` also at pass 12 regardless, and say plainly what is still open. The cap is 12
+so that all eight lenses in `references/lenses.md` get run at least once — it was 8, which a loop
+that rotates through eight lenses could reach with lenses still unused. **The cap is not the stop
+condition.** Two consecutive CLEAN passes under different lenses is, and it still ends the loop
+the moment it happens, whether that is at pass 4 or pass 11.
 
 ## 8 · REPORT
 
