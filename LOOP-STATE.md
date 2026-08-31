@@ -167,3 +167,5 @@ tampered package, which are the other two conditions. A pass that finds 77 confi
 under a lens the corpus had never been read with is not supposed to be clean.
 
 **Next pass takes L2 (failure modes and silent defaults). Do not repeat L1.**
+
+<!-- automerge gate verification: a harmless change that must MERGE. -->
