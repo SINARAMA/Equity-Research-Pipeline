@@ -970,7 +970,7 @@ def bear_exit_multiple(current_fwd, warranted, own_trough_5y, eps_cut, full_scal
 # deleted rather than wired in — wiring it in would have double-counted both terms.
 
 
-# ---------------------------------------------------------------- exit plan (SKILL.md:1088)
+# ------------------------------------- exit plan (SKILL.md:1088, "Exit plan — printed on every BUY.")
 #
 # v69 / P11.6. THIS HEADER AND exit_targets()'s DOCSTRING BOTH CITED "rule 223" AS THE
 # AUTHORITY FOR THE EXIT PLAN, AND THE ONLY 223 IN THE SHIPPED RULEBOOK SAYS SOMETHING ELSE
@@ -982,6 +982,10 @@ def bear_exit_multiple(current_fwd, warranted, own_trough_5y, eps_cut, full_scal
 # names an unrelated rule is the P6.18 class, which this project rated SERIOUS and fixed. The
 # live text for the exit plan is SKILL.md:1088 and carries no number, so it is cited by
 # location; the provenance is kept as what it actually is, a proposal number, not a rule.
+# The citation carries the paragraph's OPENING WORDS as well as its line number, because a
+# bare line number is a snapshot: the corpus is edited between releases and this paragraph
+# moved two lines during the pass that wrote this comment. The words are what a reader
+# searches for; the number is only a hint at where to start.
 
 def _interp(x, table):
     """Anchor tables read as continuous piecewise-linear (rule 61); top band flat.
@@ -1115,8 +1119,9 @@ def f1_at_price(price, values, hp_prices, probs, divs, cap_bound):
 
 def exit_targets(run_inputs, q_score, cap_bound, wE=0.70, wQ=0.30,
                  targets=(6.0, 5.0, 4.0), step=0.01, others_contrib=None):
-    """The exit plan (SKILL.md:1088), re-weighted v33. Solve the prices at which the total
-    score reaches each target, Factor Q held at the run's value.
+    """The exit plan (SKILL.md:1088, "Exit plan — printed on every BUY."), re-weighted v33.
+    Solve the prices at which the total score reaches each target, Factor Q held at the run's
+    value.
     Provenance: design A of proposal 223, CHANGELOG rule 83. v69 / P11.6 — this line used to
     cite that proposal number as a RULE, and the rulebook's rule of that number is the
     price-blind wall (SKILL.md:715), an unrelated rule. The exit plan's live text carries no

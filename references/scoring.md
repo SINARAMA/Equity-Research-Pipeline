@@ -89,7 +89,7 @@ The heaviest factor, and the only one computed end to end from the locked valuat
 
 > **Asymmetry ratio = (bull intrinsic value − current price) ÷ (current price − bear intrinsic value)**
 
-**The denominator is the locked bear intrinsic value, not the structural floor.** Substituting the survivability floor blends the factors and double-counts the same uncertainty. Reconcile the bear *value* instead, per SKILL.md.
+**The denominator is the locked bear intrinsic value, not the structural floor.** Substituting the structural floor blends the factors and double-counts the same uncertainty. Reconcile the bear *value* instead, per SKILL.md. *(P11.41, v69 — this read ~~the survivability floor~~, a name that reinforced a phantom object: the survivability ladder in §4 is four BALANCE-SHEET tests and takes no per-share value, so there is no survivability floor for anything to substitute. The floor this sentence is about is the growth-free method's **structural floor** (`valuation.md` §3 rule 211), whose consumers are rule 209's bear adequacy test and rule 213's closed defect list — not Factor Q's ladder. The wording is **superseded**; the same file already states the live form at the end of this section, "never a survivability or structural floor".)*
 
 | Ratio | Subscore |
 |---|---:|
@@ -169,7 +169,14 @@ Anchor the economics numerically. **ROIC = NOPAT after SBC ÷ invested capital *
 | >10pp over 5 years | 9–10 |
 | 5–10pp | 7–8 |
 | 0–5pp | 5–6 |
-| Negative | 0–3 |
+| **Negative, no structural mechanism named** — weak differentiation, low switching costs, heavy competition, poor capital efficiency | **3–4** |
+| **Negative WITH a named structural mechanism** — material secular decline or existential displacement risk | **0–2** |
+
+> **This table is a LOOKUP and is read under the band convention stated in this section's survivability ladder below — half-open `[lo, hi)`, a band owns its lower edge and a value on its upper edge belongs to the band holding larger values. So a spread of exactly 5.0pp reads 7–8, and exactly 0.0pp reads 5–6.** *(P11.39, v69 — the convention at the survivability ladder stated its scope two ways in one sentence, generally over every discrete tier table in this file and then by an enumeration naming only two ladders, and this table is one of the two it did not name. Under one reading exactly 5.0pp is claimed by `5–10pp → 7–8` and under the other by `0–5pp → 5–6`: **2.0 points of Q at mid-band placement, 0.60 of the Investment Opportunity Score**, and the same again at exactly 10.0pp. The scope is now stated at the convention itself and this table is named in it.)*
+>
+> **RESERVED TO THE OWNER, and a run STATES which reading it took: whether `>10pp` is read strictly, so that a spread of exactly 10.0pp reads 7–8, or as `≥10pp`, so that it reads 9–10.** The convention's outer-row limb — a strict inequality that would leave its endpoint in no band reads as `≥` — was written for the CAP rows of the survivability and Risk Class ladders, and whether it reaches the top row of a judgment-range table is not this pass's to decide (P11.39). **Exactly 10.0pp is therefore the one value in this table with no assigned owner**; where a run lands on it, print both contributions and name the reading the band rests on. Every other value on the line, negative through 10.0pp exclusive, has exactly one owner.
+>
+> *(P11.46, v69 — the bottom row read ~~Negative | 0–3~~, a band THREE points wide, while the qualitative anchors below partition the same 0–10 quantity as {9–10, 7–8, 5–6, 3–4, 0–2}. The reconciliation rule below makes the NUMERIC band govern and the moat read set placement within it under the three-position convention, and that convention — bottom `x.0–x.2`, middle `x.4–x.6`, top `x.8` up — is written for a band ONE point wide and has no defined `x` on a three-wide one: two legs both judging "comfortably fits the band description" read Q **0.4–0.6 against 2.4–2.6**, up to 2.0 points of Q and **0.60 of the Investment Opportunity Score**, on any company with a negative sustained spread. This section's own basis note says roughly half of firms earn below their cost of capital, so that is the modal branch outside the quality universe. The bottom row is **superseded** by the two rows above, which carry the anchors' own words for the same two bands: the numeric ladder and the anchors are now ONE partition, every band one point wide, and the three-position convention executes on all five. No threshold in pp is invented to split them — the split is the anchors' own structural/non-structural distinction, which is a judgment the moat read already makes and states.)*
 
 *(Basis: the spread measure and its mapping to durability are research — the economic-profit and persistence/fade literature; the 10/5/0 cut-offs are established-practice calibration. On the January-2026 cross-section the aggregate US spread is ≈ +2pp and roughly half of firms earn below their cost of capital, so the typical firm lands at 5–6 and 9–10 is ≈ the top decile.)*
 
@@ -191,7 +198,7 @@ Then weigh the **moat inventory** *(a practitioner synthesis of the competitive-
 
 Survivability asks one question: **can the company be forced into value-destroying action while wounded** (a balance-sheet test, distinct from the moat and spread read above it in this same factor). **A company that can be forced into a dilutive raise or a fire sale cannot reliably deliver the +10% move, whatever its base rate or catalyst — which is why this ladder caps Factor Q (v31 — relocated from the retired Factor R).** Four tests plus one override; **class = the worst tier any test assigns; `Q_final = min(computed Q, class cap)`** (v31: this ladder caps Factor Q, and its class still feeds Risk Class). All figures pro-forma announced transactions.
 
-> **BAND CONVENTION, STATED ONCE AND GOVERNING EVERY DISCRETE TIER TABLE IN THIS FILE — this ladder and the Risk Class ladder in §8 (P6.13, v61).** **Every band is half-open `[lo, hi)`: a band OWNS its lower edge, and the value sitting on its UPPER edge belongs to the adjacent band that holds LARGER values** — which reads the same way on an ascending test (Leverage) and a descending one (Coverage), so there is one rule and not two. Where an outer row is written with a strict inequality that would leave its endpoint in no band (`>4.5×`, `>8×`, `>60%`), read it as `≥`; where an outer row is written to include an endpoint the neighbouring band also claims (`≤20%`), read it as `<`. **These are LOOKUPS, not the piecewise-linear anchor tables — nothing is interpolated between tiers, so a shared endpoint is not a rounding question, it is two different answers.** *Measured: at ND/EBITDA exactly **3.0×** one leg caps Q at **8.0** (tier B) and the other at **5.5** (tier C) — **2.5 points of Q, 0.75 of score.** Under this convention 3.0× is tier C.*
+> **BAND CONVENTION, STATED ONCE AND GOVERNING EVERY DISCRETE TIER LOOKUP IN THIS FILE. There are FOUR of them and they are named here, exhaustively: (1) this survivability ladder; (2) the Risk Class ladder in §8; (3) the ROIC − WACC contribution table in §4; (4) the Interpretation ladder in §8** *(P11.39, v69 — this sentence stated its own scope two ways: a general half, ~~governing every discrete tier table in this file~~, against an em-dash clause enumerating ~~this ladder and the Risk Class ladder in §8~~ and nothing else. The two halves disagree on exactly the two tables the enumeration omits, and both of them cost score: the ROIC − WACC table gives **0.60 of the Investment Opportunity Score** at a spread of exactly 5.0pp, and under the literal general reading the Interpretation ladder's top row became half-open and a legal score of **10.0 landed in no band at all** — as did 8.9, 7.9, 6.9, 5.9 and 4.9, every one legal under this file's "One decimal throughout". The enumeration is now closed and complete, and both omitted tables are made to tile at their own sites. The two-member enumeration is **superseded**. **The piecewise-linear ANCHOR tables — Factor E's three subscore tables and the asymmetry table — are not tier lookups and are not governed here**: they are interpolated, which this paragraph's own last sentence already distinguishes.)* **Every band is half-open `[lo, hi)`: a band OWNS its lower edge, and the value sitting on its UPPER edge belongs to the adjacent band that holds LARGER values** — which reads the same way on an ascending test (Leverage) and a descending one (Coverage), so there is one rule and not two. Where an outer row is written with a strict inequality that would leave its endpoint in no band (`>4.5×`, `>8×`, `>60%`), read it as `≥`; where an outer row is written to include an endpoint the neighbouring band also claims (`≤20%`), read it as `<`. **These are LOOKUPS, not the piecewise-linear anchor tables — nothing is interpolated between tiers, so a shared endpoint is not a rounding question, it is two different answers.** *Measured: at ND/EBITDA exactly **3.0×** one leg caps Q at **8.0** (tier B) and the other at **5.5** (tier C) — **2.5 points of Q, 0.75 of score.** Under this convention 3.0× is tier C.*
 
 | Test | A | B | C | D |
 |---|---|---|---|---|
@@ -254,9 +261,11 @@ Dual-class and minority protections, board independence and vacancies, staggered
 
 - Current price vs value → **Factor 1**
 - **Whether a credible dated mechanism gets the thesis recognised inside six months → the convergence fraction `c` in E's horizon bridge, NOT a factor** (v31). **Whether the company can be structurally hurt → Factor Q** (survivability ladder + structural-bear gate). **The price path itself is scored nowhere: the owner supplies it.**
-- Current KPI direction → **Factor 4**
-- Long-run competitive relevance → **Factor 5**
-- Expectation bar and relative rerating → **Factor 6**
+- Current KPI direction → **the scenario growth paths in E** (rule 206; §3 above), NOT a factor
+- Long-run competitive relevance → **Factor Q** (§4 above: "how likely is the business to stay relevant, profitable and defensible")
+- Expectation bar and relative rerating → **`c`'s receptivity axis in E** (SKILL.md rule 205; §5 above), NOT a factor
+
+> *(P11.43, v69 — these three rows read ~~Factor 4~~, ~~Factor 5~~ and ~~Factor 6~~, and no definition of a Factor 4, 5 or 6 survives anywhere in the corpus: the score has been `0.70E + 0.30Q` on two scored factors since v33, as the top of this file says. This is the anti-double-counting map, whose whole stated job is that every piece of evidence enters the score through EXACTLY ONE mechanism, so half its rows pointed at nothing. The live destinations were already written in this same file — long-run competitive relevance IS Factor Q, the expectation bar IS `c`'s receptivity axis, current KPI direction IS the scenario growth paths — and are now named. Measured on the one routing that is numerically clean: the expectation-bar read is capped at one rung of `c`, worth **0.10 to 0.14 of the Investment Opportunity Score**, and a leg booking it against "Factor 6" never moves the rung at all. The three dissolved-factor destinations are **superseded**.)*
 - Governance and insider buying → **reported, unscored** (a genuine exit or governance rupture escalates into the bear case and the ledger)
 
 **Bear loss magnitude is Factor E's** (probability-weighted, in the asymmetry denominator and both PW legs) **and the Risk Class's** (the plausible-downside test) — it has no factor of its own and never did since v3.
@@ -277,13 +286,15 @@ One fact may legitimately touch several factors where each answers its distinct 
 
 | Score | Interpretation |
 |---|---|
-| 9.0–10.0 | Exceptional; extremely rare |
-| 8.0–8.9 | Highly attractive |
-| 7.0–7.9 | Attractive |
-| 6.0–6.9 | Moderately attractive / selective BUY territory |
-| 5.0–5.9 | Roughly balanced / HOLD territory |
-| 4.0–4.9 | Unattractive |
+| **≥9.0** | Exceptional; extremely rare |
+| **8.0–9.0** | Highly attractive |
+| **7.0–8.0** | Attractive |
+| **6.0–7.0** | Moderately attractive / selective BUY territory |
+| **5.0–6.0** | Roughly balanced / HOLD territory |
+| **4.0–5.0** | Unattractive |
 | <4.0 | Do not buy — resolution below this point is not meaningful for a long-only book |
+
+**Read under the band convention in §4: half-open `[lo, hi)`, so 8.9 is Highly attractive and 9.0 is Exceptional. The top row is written `≥9.0` because the scale ENDS at 10.0 and there is no adjacent band above it to own that edge.** *(P11.39, v69 — the rows read ~~9.0–10.0 · 8.0–8.9 · 7.0–7.9 · 6.0–6.9 · 5.0–5.9 · 4.0–4.9~~. Under the convention's general half those bands become half-open and a score of **10.0 belongs to no interpretation band** — a value this section's next paragraph says exists, "10/10 is rare" — and neither do 8.9, 7.9, 6.9, 5.9 or 4.9, every one legal under this file's "One decimal throughout". Under the narrow reading they closed and tiled, and nothing in the file said which reading held. The written bands are **superseded** by the form above, which tiles the whole 0–10 line with exactly one owner per value under ONE convention and moves no verdict: 8.9 was Highly attractive and still is.)*
 
 Interpretation anchors, **not automatic rating rules**. A 6.4 can be a BUY where evidence quality is high and downside/recovery excellent. An 8.0 can be a HOLD or small position where the score is driven by upside but the risk class is speculative.
 
