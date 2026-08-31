@@ -1,6 +1,35 @@
 # v17 — 2026-08-25 — The owner-delivery build (ADBE session; owner-set preferences)
 
 
+## v66 — 2026-08-31 · The gate runs on a machine that is not this one
+
+**P8.83, found by putting the gate in CI.** C5 runs each of its 39 mandated imports in a
+subprocess with an explicit minimal `sys.path`, so the PACKAGE is provably what answered —
+v43's C5 imported the developer's working copy and passed. The filter that kept the
+interpreter's own modules on that path was `p.startswith('/usr') or 'site-packages' in p`: **a
+machine-specific absolute path standing in for "the standard library".**
+
+Any interpreter not rooted at `/usr` loses the whole pure-Python stdlib while the C builtins
+stay, so the failure reads as a missing `datetime` rather than as a broken path. Measured on a
+GitHub runner with `actions/setup-python`, where the stdlib is under `/opt/hostedtoolcache`:
+
+```
+C5  FAIL  39 mandated calls; problems: ["primitives: ModuleNotFoundError: No module named 'datetime'",
+                                        "consensus:  ModuleNotFoundError: No module named 'calendar'",
+                                        "regression: ModuleNotFoundError: No module named 'ast'"]
+```
+
+Every other check in the gate passed. **A correct package was rejected by the gate's own
+portability** — and pyenv, conda, Homebrew, a venv in `$HOME` and Windows all break it the same
+way. Same species as P7.9's `/home/claude/v37/scripts` and P4.14, except this one is inside the
+GATE, which is the instrument five of the six failed acceptance pairs failed on.
+
+The interpreter is asked where its own modules live now, through `sysconfig.get_paths()`, plus
+anything on `sys.path` rooted under those (lib-dynload and the stdlib zip are on `sys.path` but
+are not named by `get_paths()`). The package's own `pipeline/` and `scripts/` still come first,
+and that half — that a mandated import resolves inside the extracted package and never the
+working tree — is asserted separately.
+
 ## v65 — 2026-08-31 · The gate runs offline: P8.1 closed by recording the evidence
 
 `pipeline/test_identity.py` opened with seven live `data.sec.gov` fetches. `xbrl.companyfacts`

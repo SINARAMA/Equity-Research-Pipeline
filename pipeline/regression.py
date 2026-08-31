@@ -34,7 +34,7 @@ carries an explicit deletion marker naming it — the same discipline C1 applies
 The `drawdowns` case is the model: the functions are gone and the paragraph explaining why is
 still sitting where they used to be.
 """
-import re, os, ast, glob, zipfile, tempfile, shutil
+import re, os, ast, glob, zipfile, tempfile, shutil, sys, json, subprocess
 
 # A loss is EXCUSED where the new package explains it at the site. Same shape as C1's SUPERSEDED.
 SHRINK_MARKERS = ("DECLARED SHRINK OF THE LIVE RULEBOOK",)
@@ -89,15 +89,67 @@ _RULE_CITED = re.compile(r"(?:\brules?\s+|\bper\s+|§)(\d{2,3}[a-z]?)\b", re.I)
 _RULE_HEADING = re.compile(r"\*\*(\d{2,3}[a-z]?)(?:\*\*|\s*[\.\(])")
 
 
-def _rule_tokens(text):
-    """Bolded numbers that are RULE CITATIONS, not quantities. See P7.7 and P8.55 at the
-    PATTERNS site. A token survives only if the corpus cites it somewhere AS a rule."""
+# v66 / P8.84. THE HEADER'S OWN REGISTER COUNT KEEPS COLLIDING WITH A RULE NUMBER, and this
+# is the THIRD time this family has blocked a build: P7.7 (a bolded number is not a rule),
+# P8.55 (a bolded 98 followed by `tracked` read as rule 98, which does not exist), and now the
+# same shape at 177 read as RULE 177, WHICH DOES EXIST. That last turn is why neither earlier
+# fix caught it: the count inherited a real rule's legitimacy. P8.55's positive
+# discriminator asks "does the corpus cite this token as a rule anywhere?" — and rule 177 is
+# real and cited, so the register count inherited its legitimacy. Bumping the register from 177
+# Bumping the register by one then read as that rule VANISHING, and C11 blocked v66 on a rule
+# nobody had touched. (Written without the bold-number form on purpose: a comment that spells
+# the defect out in the defect's own shape is the C13-on-its-own-comment mistake, v60.)
+#
+# Adding `tracked` to the unit list is what P8.55 says not to do, in terms: a hand-maintained
+# list defers the failure rather than closing it. The counts are DERIVED instead — read out of
+# that package's own `pipeline/defects.py` — so they cannot go stale, and a token is dropped
+# only when BOTH hold: it equals one of that package's register counts, AND the bold it sits in
+# is followed by the register's own vocabulary. Two independent reasons, which is this module's
+# stated standard, and it is what keeps a genuine deletion of a rule whose number happens to
+# equal a count visible.
+_REGISTER_WORD = re.compile(r"^[\s·.]*(?:tracked|FIXED|OPEN|BLOCKING|SUPERSEDED)\b", re.I)
+
+
+def _register_counts(root):
+    """(total, FIXED, OPEN) as strings, from the package's OWN register. Empty on any failure:
+    this is a filter that removes false positives, so failing to read it must make C11 STRICTER,
+    never looser."""
+    path = os.path.join(root, "pipeline", "defects.py")
+    if not os.path.exists(path):
+        return set()
+    code = ("import sys, json;"
+            f"sys.path[:] = [{os.path.join(root, 'pipeline')!r}];"
+            "import defects as X;"
+            "print(json.dumps([len(X.DEFECTS),"
+            " sum(1 for r in X.DEFECTS if r['status'] == 'FIXED'),"
+            " sum(1 for r in X.DEFECTS if r['status'] == 'OPEN')]))")
+    # NOT a bare except. The first cut of this swallowed a NameError — `subprocess` was not
+    # imported in this module — and returned an empty set, which silently disabled the filter
+    # while every test still passed. That is the fail-open shape C11 exists to catch, in C11.
+    # A failure here is REPORTED and makes the check STRICTER (no tokens excluded), never
+    # looser, because this filter only ever removes false positives.
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        print(f"  ….  C11 could not read {root}'s register to exclude its counts "
+              f"({(r.stderr.strip().splitlines() or ['no stderr'])[-1][:90]}) — "
+              f"no count is excluded, so this comparison is STRICTER, not looser")
+        return set()
+    return {str(n) for n in json.loads(r.stdout)}
+
+
+def _rule_tokens(text, counts=()):
+    """Bolded numbers that are RULE CITATIONS, not quantities. See P7.7, P8.55 and P8.84 at the
+    PATTERNS site. A token survives only if the corpus cites it somewhere AS a rule, and is
+    dropped when it is this package's own register count wearing the register's vocabulary."""
     cited = set(_RULE_CITED.findall(text)) | set(_RULE_HEADING.findall(text))
+    counts = set(counts)
     keep = set()
     for m in _RULE_BASE.finditer(text):
         tok = m.group(1)
         if _RULE_QTY.match(m.group(2)):
             continue                     # a unit follows it — a quantity (P7.7)
+        if tok in counts and _REGISTER_WORD.match(m.group(2)):
+            continue                     # the register's own count, twice over (P8.84)
         if tok not in cited:
             continue                     # never cited AS a rule anywhere — a count (P8.55)
         keep.add(tok)
@@ -254,7 +306,9 @@ def compare(new_pkg, prev_pkg, verbose=True):
             # A PATTERN may be a regex or an EXTRACTOR. `numbered rule` needs the second,
             # because a bolded number is not necessarily a rule (P7.7).
             if callable(pat):
-                new, prev = pat(nall), pat(pall)
+                # v66 / P8.84: each side's own register counts, so the header's "**N tracked"
+                # cannot masquerade as a rule with that number.
+                new, prev = pat(nall, _register_counts(nroot)), pat(pall, _register_counts(proot))
             else:
                 new = set(re.findall(pat, nall))
                 prev = set(re.findall(pat, pall))

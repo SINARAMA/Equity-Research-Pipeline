@@ -1,7 +1,7 @@
 # LOOP STATE
 
     STATUS: RUNNING
-    CURRENT VERSION: v65
+    CURRENT VERSION: v66
     PASSES COMPLETED: 1          <- passes completed IN THIS LOOP; the loop opened at v63
     CONSECUTIVE CLEAN PASSES: 0
     LENSES USED: L1 (arithmetic and units)
@@ -74,7 +74,7 @@ would settle it.
 _(append one row per pass: number · lens · found · fixed · carried · CLEAN? · version built ·
 negative control result)_
 
-## Still open at v65 — 27 rows
+## Still open at v66 — 27 rows
 
 Seven carried in (P6.14, P7.1–P7.5, P7.10) and twenty opened by pass 5: P8.9, P8.14,
 P8.17, P8.19, P8.20, P8.21, P8.27, P8.31, P8.34, P8.44, P8.45, P8.50, P8.51, P8.53, P8.54,

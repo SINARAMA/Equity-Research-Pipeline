@@ -396,6 +396,117 @@ ok(len(_gatecalls) == 2 and all("STOCK_ANALYSIS_TREE" in l for l in _gatecalls),
    "STOCK_ANALYSIS_TREE — the branch may not drop the other thing the gate needs",
    str([" ".join(l.split())[:80] for l in _gatecalls]))
 
+print("\n-- v66 / P8.84: the register's own count is not a rule number")
+# THE THIRD TURN OF ONE FAMILY. P7.7: a bolded number is not necessarily a rule. P8.55: a
+# bolded 98 followed by `tracked` was read as rule 98, which does not exist, and blocked v64.
+# Now the same shape at a number that IS a real cited rule — so P8.55's positive discriminator
+# ("does the corpus cite this token as a rule anywhere?") answered YES for the register count,
+# and bumping the count by one read as that rule VANISHING. The counts are DERIVED from the
+# package's own defects.py now, and a token is dropped only when it is BOTH a count of that
+# package AND wearing the register's vocabulary — two independent reasons, this module's own
+# stated standard, which keeps a genuine deletion of a same-numbered rule visible.
+_reg84 = R._register_counts(HERE)
+ok(_reg84 and all(x.isdigit() for x in _reg84) and len(_reg84) == 3,
+   "P8.84 the register counts are READ OUT OF pipeline/defects.py, not enumerated — a "
+   "hand-maintained list is what P8.55 says defers this failure rather than closing it",
+   f"counts={sorted(_reg84)}")
+# The exact v66 shape, executed: a corpus citing rule 177 for real, whose header carries the
+# register count 177, and a successor whose count is 178. The rule must NOT read as lost.
+_prev84 = ("**177. The wall-clock marks are NOT re-based.** See rule 177 for the detail.\n"
+           "**177 tracked \u00b7 150 FIXED \u00b7 27 OPEN**\n")
+_new84 = ("**177. The wall-clock marks are NOT re-based.** See rule 177 for the detail.\n"
+          "**178 tracked \u00b7 151 FIXED \u00b7 27 OPEN**\n")
+_a84 = R._rule_tokens(_prev84, {"177", "150", "27"})
+_b84 = R._rule_tokens(_new84, {"178", "151", "27"})
+ok("177" in _a84 and "177" in _b84,
+   "P8.84 rule 177 is a rule on BOTH sides — it is cited as one, and the register count that "
+   "happens to share its number does not decide that either way", f"prev={sorted(_a84)} new={sorted(_b84)}")
+ok(not (_a84 - _b84),
+   "P8.84 so bumping the register 177 -> 178 loses NOTHING — this is the v66 build C11 blocked, "
+   "reporting a rule nobody had touched", f"gone={sorted(_a84 - _b84)}")
+# And the filter may not hide a REAL deletion of a rule whose number equals a count.
+_gone84 = "**178 tracked \u00b7 151 FIXED \u00b7 27 OPEN**\n"
+ok("177" in R._rule_tokens(_prev84, {"177", "150", "27"})
+   and "177" not in R._rule_tokens(_gone84, {"178", "151", "27"}),
+   "P8.84 and a rule that REALLY leaves is still reported, even when its number equals a "
+   "register count — the count filter needs the register's vocabulary beside it, so it cannot "
+   "swallow a rule heading",
+   f"after real deletion: {sorted(R._rule_tokens(_gone84, {'178','151','27'}))}")
+ok(R._register_counts(os.path.join(HERE, "does-not-exist")) == set(),
+   "P8.84 an unreadable register excludes NOTHING, so C11 gets stricter and never looser — "
+   "this filter only removes false positives, and failing open would be C11's own defect")
+
+print("\n-- v66 / P8.83: C5 finds the stdlib through the interpreter, not through /usr")
+# THE CI REPRODUCTION. C5 runs each mandated import in a SUBPROCESS with an explicit minimal
+# sys.path, so the PACKAGE is provably what answered (v43's C5 imported the developer's working
+# copy and passed). The filter that kept the interpreter's own modules was
+# `p.startswith('/usr') or 'site-packages' in p` — a machine-specific absolute path standing in
+# for "the standard library", which is P7.9's `/home/claude/v37/scripts` and P4.14 again, inside
+# the gate. On a GitHub runner with actions/setup-python the stdlib is under
+# /opt/hostedtoolcache, so it was dropped and C5 reported
+#   primitives: ModuleNotFoundError: No module named 'datetime'
+#   consensus:  ModuleNotFoundError: No module named 'calendar'
+#   regression: ModuleNotFoundError: No module named 'ast'
+# and FAILED the build. pyenv, conda, Homebrew, a venv in $HOME and Windows all break it alike.
+import sysconfig as _sc83
+_code83 = None
+try:
+    _src83 = open(os.path.join(HERE, "pipeline", "consistency.py"), encoding="utf-8").read()
+    _seg83 = _src83[_src83.index("def _import_from("):_src83.index("subprocess.run([sys.executable")]
+    # COMMENTS STRIPPED FIRST: the comment at that site QUOTES the old filter, exactly as the
+    # C12 check strips them before looking for the two-decimal price class. A checker that
+    # cannot tell an instruction from a description of one is the C13-on-its-own-comment
+    # mistake (v60), and this file has made it once already.
+    _code83 = "\n".join(l for l in _seg83.split("\n") if not l.lstrip().startswith("#"))
+except Exception as _e83:
+    _code83 = ""
+ok("startswith('/usr')" not in _code83,
+   "P8.83 C5's sys.path filter carries no hard-coded '/usr' — an absolute path standing in for "
+   "'the interpreter's own modules' is the P7.9 class, and here it is the GATE that stops "
+   "working off one machine's layout",
+   "still present" if "startswith('/usr')" in _code83 else "gone")
+ok("sysconfig" in _code83,
+   "P8.83 and it asks the interpreter through sysconfig, which is what the standard library "
+   "MEANS and cannot go stale")
+
+# THE FAILURE, EXECUTED. Both filters are run against a sys.path whose stdlib sits under
+# /opt/hostedtoolcache — the runner layout, verbatim — and the old one loses it.
+_fake83 = ["/opt/hostedtoolcache/Python/3.11.9/x64/lib/python311.zip",
+           "/opt/hostedtoolcache/Python/3.11.9/x64/lib/python3.11",
+           "/opt/hostedtoolcache/Python/3.11.9/x64/lib/python3.11/lib-dynload",
+           "/opt/hostedtoolcache/Python/3.11.9/x64/lib/python3.11/site-packages"]
+_stdlib83 = "/opt/hostedtoolcache/Python/3.11.9/x64/lib/python3.11"
+_old83 = [p for p in _fake83 if p.startswith("/usr") or "site-packages" in p]
+_keep83 = [p for p in (_stdlib83,) if p]
+_keep83 += [p for p in _fake83 if p and any(p == k or p.startswith(k.rstrip("/") + "/")
+                                            for k in _keep83)]
+_keep83 += [p for p in _fake83 if "site-packages" in p or "dist-packages" in p]
+_new83 = list(dict.fromkeys(_keep83))
+ok(_stdlib83 not in _old83,
+   "P8.83 the OLD filter DROPS the stdlib on a runner layout — this is the defect, executed: "
+   "it kept only site-packages, so every pure-Python stdlib module (datetime, calendar, ast) "
+   "vanished while the C builtins stayed, which is why the error read as a missing 'datetime'",
+   f"old filter kept {_old83}")
+ok(_stdlib83 in _new83 and any("lib-dynload" in p for p in _new83)
+   and any("site-packages" in p for p in _new83),
+   "P8.83 and the NEW one keeps the stdlib, lib-dynload and site-packages on that same layout",
+   f"new filter kept {_new83}")
+
+# AND IT STILL ANSWERS FROM THE PACKAGE, which is the whole reason C5 rebuilds sys.path at all.
+_pkg83 = sorted(glob.glob(os.path.join(HERE, "stock-analysis-v*.skill")))
+if _pkg83:
+    _root83, _tmp83 = _C._extract(_pkg83[-1])
+    try:
+        _d83, _e83 = _C._import_from(_root83, "primitives")
+        ok(_e83 is None and _d83 and _d83["file"].startswith(_root83),
+           "P8.83 a mandated import still resolves inside the EXTRACTED PACKAGE, never the "
+           "working tree — v43's C5 passed by importing the developer's own copy",
+           f"{(_d83 or {}).get('file', _e83)}")
+    finally:
+        shutil.rmtree(_tmp83, ignore_errors=True)
+else:
+    ok(False, "P8.83 no package present to check the package-resolution half against")
+
 print("\n-- v65 / P8.1: the suite runs with NO NETWORK, and runs EVERYTHING")
 # THE THREE-POINT MEASUREMENT, all with outbound sockets blocked and no fixtures present:
 #   v63  0 checks emitted — the file died at its first urlopen and took the synthetic half with it

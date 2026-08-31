@@ -310,10 +310,29 @@ def _import_from(root, mod):
     developer's working copy. Running the import in a subprocess with an explicit, minimal
     sys.path is the only way to be sure the package is what answered.
     """
+    # v66 / P8.83: THE STDLIB WAS KEPT BY A HARD-CODED `/usr` PREFIX. The filter below used to
+    # read `p.startswith('/usr') or 'site-packages' in p`, which is a machine-specific absolute
+    # path standing in for "the interpreter's own modules" -- the same species as P7.9's
+    # `/home/claude/v37/scripts` and P4.14, one layer down and inside THE GATE. Any interpreter
+    # not rooted at /usr loses the pure-Python stdlib entirely: on a GitHub runner with
+    # actions/setup-python the stdlib is under /opt/hostedtoolcache, so C5 reported
+    # "primitives: ModuleNotFoundError: No module named 'datetime'" and FAILED the build for
+    # three of its 39 mandated calls. pyenv, conda, Homebrew, a venv in $HOME and Windows all
+    # break it the same way. The interpreter is asked where its own modules are now, through
+    # `sysconfig`, which is what "the standard library" means and cannot go stale.
     code = (
-        "import sys, json;"
+        "import sys, json, sysconfig;"
+        "_keep = [p for p in ("
+        "  sysconfig.get_paths().get('stdlib'), sysconfig.get_paths().get('platstdlib'),"
+        "  sysconfig.get_paths().get('purelib'), sysconfig.get_paths().get('platlib'),"
+        ") if p];"
+        # lib-dynload (C extensions) and the stdlib zip are on sys.path but are not named by
+        # get_paths(); they live under the stdlib prefix, so keep anything rooted there.
+        "_keep += [p for p in sys.path if p and any("
+        "    p == k or p.startswith(k.rstrip('/') + '/') for k in _keep)];"
+        "_keep += [p for p in sys.path if 'site-packages' in p or 'dist-packages' in p];"
         f"sys.path[:] = [{os.path.join(root,'pipeline')!r}, {os.path.join(root,'scripts')!r}]"
-        " + [p for p in sys.path if p.startswith('/usr') or 'site-packages' in p];"
+        " + list(dict.fromkeys(_keep));"
         f"import {mod} as m;"
         "print(json.dumps({'file': m.__file__, 'attrs': dir(m)}))"
     )
