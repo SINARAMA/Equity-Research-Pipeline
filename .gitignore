@@ -1,0 +1,6 @@
+# Python bytecode. Never part of the corpus: scripts/release.sh strips __pycache__ and *.pyc
+# from every staged package before zipping, and scripts/manifest.sh excludes them from the
+# content fingerprint, so a cache that reached git would be tracked state that no shipped
+# artifact contains. Untracked-but-unignored, it also made every audit pass start dirty.
+__pycache__/
+*.pyc
