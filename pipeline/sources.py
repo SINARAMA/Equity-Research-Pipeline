@@ -692,9 +692,9 @@ DERIVED_PRICE = [
     (_re.compile(r"52[- ]?W(?:ee)?k\s*(?:Range|High|Low)", _re.I), "a 52-week extreme"),
     (_re.compile(r"Enterprise\s+Value|\bEV\s*\(M\)", _re.I), "enterprise value"),
     # A bare currency-coded amount with decimals is a quote wearing a different hat.
-    # v64 · P8.49: this said "with CENTS" and meant it, two digits exactly — so the workstation's own
-    # `USD 1,306.3` rendering was not a price to it, on the same page that made `Mkt Cap (M)`
-    # the leak leg A read. Same shared amount pattern as the `$` detector and the stripper.
+    # v64 · P8.49: this said "with CENTS" and meant it, two digits exactly — so the
+    # workstation's own `USD 1,306.3` rendering was not a price to it, on the page that made
+    # `Mkt Cap (M)` the leak leg A read. Same shared amount pattern as `$` and the stripper.
     (_re.compile(r"\b(?:USD|CAD|EUR|GBP)\s*" + _PRICE_AMOUNT + _MAGNITUDE),
      "a currency-coded amount with decimals"),
 ]

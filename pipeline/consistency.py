@@ -111,6 +111,28 @@ CONTRADICTIONS = [
      ["the gate's nine checks"]),
     ("C12 fences the version header only", "223 (v60)",
      ["the version header may contain NO SECURITY PRICE**, and that is the whole check"]),
+    # v64 additions. P8.16 is the reason this list exists at all: 209a(ii) superseded the
+    # backstop's target in v34 and NOBODY WROTE THE REGRESSION ENTRY, so the dead phrase sat
+    # eighteen lines above its own correction for four releases while the engine did the other
+    # thing. Every rule this release changed gets its entry in the commit that changed it.
+    ("the backstop replaces with the deepest reference", "209a(ii) / v64 P8.16",
+     ["use **the deepest reference that sits below price**"]),
+    ("the bear-exit position term has no lower clamp", "40 / v64 P8.18",
+     ["× min(1, EPS cut ÷ full-scale cut)**"]),
+    # NOT the bare "of the guided expansion assumed achieved" — that phrase is CORRECT live text
+    # in the expansion branch now, and entering it would fail the build on the fix itself.
+    ("the terminal-margin line divides by a giveback", "valuation Rule 4 / v64 P8.19",
+     ["i.e. **n%** of the guided expansion", "**, as a percentage of the gap closed"]),
+    ("the price-history table on the rejected basis", "203 / v64 P8.20",
+     ["| Share price (split-adj) |"]),
+    ("rule 210's compounded example overstated", "210 / v64 P8.21",
+     ["an implied **−55%** total decline"]),
+    ("Factor S's dissolution evidence miscounts the list", "205 / v64 P8.22",
+     ["— four identical —"]),
+    ("the calibration protocol's stale factor count", "backtesting / v64 P8.23",
+     ["quantities: four factor weights"]),
+    ("rule 214's drift evidence overstated 17x", "214 / v64 P8.24",
+     ["Two thousandths, immaterial to any score"]),
 ]
 
 # ---------------------------------------------------------------- C2 · enumerations

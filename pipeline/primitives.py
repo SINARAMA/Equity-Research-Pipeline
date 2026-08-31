@@ -1131,7 +1131,16 @@ def _print_decimals(vals, minimum=EPS_MIN_DECIMALS):
     anything Python prints in exponent form.
     """
     from decimal import Decimal
-    obs = [max(0, -Decimal(repr(float(v))).as_tuple().exponent) for v in vals]
+    obs = []
+    for v in vals:
+        try:
+            f = float(v)
+        except (TypeError, ValueError) as bad:   # named, never bare: only a non-number
+            raise SourcingRaise(
+                f"a per-share value {v!r} is not a number, so the series' print precision "
+                f"cannot be read and the rounding guard has no floor. Fix the series",
+                "STRUCTURAL", "per_share", code="per_share.print_precision_unknown") from bad
+        obs.append(max(0, -Decimal(repr(f)).as_tuple().exponent))
     if not obs:
         raise SourcingRaise(
             "cannot derive the print precision of an empty per-share series — the "
