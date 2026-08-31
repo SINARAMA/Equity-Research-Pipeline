@@ -633,13 +633,44 @@ def price_bearing(slug):
             or bool(set(CERTIFIED_SLUGS) & segs))
 
 
+# v66 · P9.49. `text or ""` MADE A PAGE THAT NEVER LOADED LOOK LIKE A PAGE WITH NOTHING ON IT.
+# `strip_quote_banner(None)` returned `('', 0)` and `assert_clean(None)` returned True — so the
+# single most load-bearing "return True" in this package, the price-blind wall itself, PASSED an
+# absent page. `envelope.assert_no_level` was given exactly this shape check in v61/P5.9 for
+# exactly this failure and this pair was left behind, though `assert_clean`'s own docstring says
+# it MIRRORS it. The pair then mis-attributed the failure downstream: the empty string reached
+# `read_short_interest_page` and raised `no_short_interest`, "ownership-summary carries no SHORT
+# INTEREST label", which is the confusion between a PARSER FAILURE and a name without short
+# interest that this module's docstring forbids — the fetch failure was reported as a fact about
+# the company. An absent page is now a coded `no_page` refusal at both entry points, so it is
+# routable by `interventions.Handler` and can never be read as clean text.
+def _page_or_raise(text, where=""):
+    """The extracted page text, or a coded refusal. An absent page is not a clean one.
+
+    The message does NOT assert WHICH absence it is — a page that never loaded and a page
+    stripped to nothing arrive here identically, and naming one of them would be the same
+    mis-attribution P9.49 records one function down. It names the two candidates and stops."""
+    if not isinstance(text, str) or not text.strip():
+        raise Raise("no_page",
+                    f"no page text to check{' from ' + where if where else ''} — got "
+                    f"{type(text).__name__} {str(text)[:40]!r}. Either the page never loaded or "
+                    f"it stripped to nothing; both are conditions the caller REPORTS, and "
+                    f"neither is a clean pre-lock read. It is certainly not evidence about the "
+                    f"company: an empty string carries no quote, which is why this used to "
+                    f"return True.")
+    return text
+
+
 def strip_quote_banner(text):
     """Remove the shell's quote banner and its post-lock siblings from extracted page text.
 
     Returns (clean_text, n_removed). A PRE-LOCK read MUST go through this — and because the
-    check is `assert_clean` below rather than a habit, a run cannot forget."""
+    check is `assert_clean` below rather than a habit, a run cannot forget.
+
+    An absent or blank page RAISES `no_page`: stripping nothing out of nothing and reporting
+    zero removals is how an unloaded page reached the wall looking stripped."""
     n = 0
-    out, n1 = BANNER_RE.subn("", text or "")
+    out, n1 = BANNER_RE.subn("", _page_or_raise(text, "strip_quote_banner"))
     out, n2 = SHELL_LEAK_RE.subn("", out)
     n = n1 + n2
     return out, n
@@ -703,10 +734,15 @@ DERIVED_PRICE = [
 def assert_clean(text, where="", derived=True):
     """Gate limb: raise if a quote OR a price-derived quantity survives into pre-lock state.
 
-    Mirrors `envelope.assert_no_level` — caught at the boundary, not audited later.
+    Mirrors `envelope.assert_no_level` — caught at the boundary, not audited later, AND
+    including its shape check: an absent or blank page RAISES `no_page` rather than passing.
     `derived=False` checks quotes only, for a post-lock context that legitimately holds
     multiples but must still not be handed a raw quote it did not ask for."""
-    s = text or ""
+    # v66 · P9.49. `s = text or ""` meant `assert_clean(None)` searched an empty string, found
+    # no quote, and returned True — an absent page PASSED THE PRICE-BLIND WALL. The check is on
+    # the argument's SHAPE first now, because "there is no price in this text" is only an
+    # answer when there is text.
+    s = _page_or_raise(text, where)
     m = QUOTE_STRICT.search(s)
     if m:
         raise Raise("price_leak",
@@ -841,22 +877,74 @@ def cite(field, document_id, chunk=None, url=None, retrieved=None):
                 reverify="bigdata_fetch_document(document_id)")
 
 
+# v66 · P9.44. THE GATE LIMB RETURNED "COMPLIANT" FOR A PAYLOAD IT HAD NEVER LOOKED AT.
+# `(inputs or {}).get("fields", {})` swallowed every way an inputs.json can be wrong — None, {},
+# no `fields` key, a differently-named field container — and the docstring says an empty return
+# IS compliance, so all four read as a clean rule-221 audit. Six fields ride on this limb,
+# `guidance_history` (the year-1 anchor's evidence) among them, and no passage in SKILL.md or
+# references/ states the key, so a leg building its own inputs.json under doctrine 217 had
+# nothing to conform to. THE SCHEMA IS NOW STATED HERE, IN CODE, AND ENFORCED: the two
+# containers must be present and of the right shape or the audit REFUSES, with a code.
+#
+# THE DENOMINATOR SHIPS WITH THE VERDICT, for the same reason C0 exists — a check that examined
+# nothing may not print PASS. The result is a `list` SUBCLASS rather than a new dict on purpose:
+# `audit_citations` is on C5's 217b mandate list and its callers read the return as a list of
+# problems (`== []`, `len(...)`, truthiness), so changing the return TYPE would have broken them
+# and read to C11 as a signature change. Every existing use keeps working; the count is an
+# attribute beside it.
+class CitationAudit(list):
+    """The rule-221 problems, carrying the number of things examined to produce them.
+
+    A bare `[]` cannot distinguish "audited six fields and eight citations, all compliant" from
+    "audited nothing". `.examined` is what makes the difference readable."""
+
+    def __init__(self, problems, fields_examined, citations_examined):
+        super().__init__(problems)
+        self.fields_examined = fields_examined
+        self.citations_examined = citations_examined
+        self.examined = fields_examined + citations_examined
+
+
 def audit_citations(inputs):
     """Rule 221's gate limb, run against a leg's own `inputs.json`.
 
     Every search-sourced field present in the inputs must carry a citation; every citation
-    must name a document id. Returns the problems, empty when the leg is compliant."""
-    cites = {c.get("field") for c in (inputs or {}).get("citations", []) if isinstance(c, dict)}
+    must name a document id. Returns a `CitationAudit` — the problems, empty when the leg is
+    compliant, WITH `.fields_examined` / `.citations_examined` / `.examined` beside them, so an
+    empty result can be told apart from an audit that looked at nothing.
+
+    THE PAYLOAD SCHEMA IS MANDATORY, not defaulted: `inputs` is a mapping carrying a `fields`
+    container and a `citations` list. Anything else RAISES — an audit cannot certify a payload
+    it could not read."""
+    if not isinstance(inputs, dict):
+        raise Raise("inputs_unauditable",
+                    f"audit_citations got {type(inputs).__name__} {str(inputs)[:40]!r}, not a "
+                    f"mapping. Pass the leg's own parsed inputs.json; a missing one is a run "
+                    f"that recorded no inputs, which rule 221 cannot certify.")
+    if "fields" not in inputs or not isinstance(inputs["fields"], (dict, list, tuple, set)):
+        raise Raise("inputs_no_fields",
+                    f"inputs.json carries no `fields` container (keys: "
+                    f"{sorted(map(str, inputs))[:8]}). The audit iterates `fields` to find the "
+                    f"search-sourced ones, so a payload without it is audited against NOTHING "
+                    f"and would report compliant. Name the container `fields`.")
+    if "citations" not in inputs or not isinstance(inputs["citations"], (list, tuple)):
+        raise Raise("inputs_no_citations",
+                    f"inputs.json carries no `citations` list (keys: "
+                    f"{sorted(map(str, inputs))[:8]}). A leg that cited nothing writes "
+                    f"`\"citations\": []` and says so; an absent container is not a way to say "
+                    f"it, and it made the second limb of this audit examine zero rows.")
+    fields, citations = inputs["fields"], inputs["citations"]
+    cites = {c.get("field") for c in citations if isinstance(c, dict)}
     problems = []
-    for f in (inputs or {}).get("fields", {}):
+    for f in fields:
         if is_search_sourced(f) and f not in cites:
             problems.append(f"{f} is search-sourced and carries no document citation")
-    for c in (inputs or {}).get("citations", []):
+    for c in citations:
         if not isinstance(c, dict) or not c.get("document_id"):
             problems.append(f"citation without a document id: {c}")
         elif not is_search_sourced(c.get("field")):
             problems.append(f"{c.get('field')} is not search-sourced but carries a citation")
-    return problems
+    return CitationAudit(problems, len(fields), len(citations))
 
 
 # ---------------------------------------------------------------- beta provider state (§5.4)
@@ -987,12 +1075,26 @@ def read_short_interest_page(text):
     if raw is None:
         raise Raise("no_short_interest", "ownership-summary carries no SHORT INTEREST label")
     d, p = _SI_DAYS.search(raw), _SI_PCT.search(raw)
-    if not d and not p:
-        raise Raise("short_interest_unparsed",
-                    "label present but no number parsed from %r -- a parser failure, NOT a "
-                    "name without short interest" % raw[:60])
-    return dict(days_to_cover=(float(d.group(1)) if d else None),
-                pct_of_float=(float(p.group(1)) if p else None),
+    # v66 · P9.45. THE RAISE WAS AN `and` WHERE THE DOCSTRING ABOVE REQUIRES AN `or`, so the
+    # function only refused when BOTH numbers were unparsed and a half-rendered page came back
+    # as a complete-looking dict with a None in it: `{'days_to_cover': 3.0, 'pct_of_float':
+    # None, ...}`, or worse the mirror case, days_to_cover=None — which is HALF OF STRUCK INPUT
+    # #2 and the reading rule 200 actually asks for. The sibling reader `receptivity.
+    # read_short_interest` raises `no_days_to_cover` on that same absence and its comment CITES
+    # THIS FUNCTION as the contract it was keeping ("a None inside a complete-looking dict is
+    # not a way to say so", v61/P5.12) — the contract this function had never kept. It keeps it
+    # now, and the refusal NAMES WHICH HALF is absent so the caller need not re-parse to find
+    # out. Both-absent keeps the original `short_interest_unparsed` code; one-absent gets its
+    # own `short_interest_partial`, because a page that rendered half is a different fault from
+    # a page whose numbers are all unreadable and the two route differently.
+    if not d or not p:
+        absent = [nm for nm, m in (("days_to_cover", d), ("pct_of_float", p)) if not m]
+        raise Raise("short_interest_unparsed" if len(absent) == 2 else "short_interest_partial",
+                    "%s unparsed from %r -- a PARSER FAILURE, NOT a name without short "
+                    "interest, and never a None inside an otherwise complete dict. Re-read the "
+                    "page or report the code." % (" and ".join(absent), raw[:60]))
+    return dict(days_to_cover=float(d.group(1)),
+                pct_of_float=float(p.group(1)),
                 raw=raw, provenance="FactSet ownership-summary")
 
 
@@ -1021,6 +1123,13 @@ PAGE_MASKED = {"price-summary", "estimate-history", "guidance-history", "surpris
                "segments", "cash-flow", "ownership-summary", "snapshot", "price-history"}
 
 
+# v66 · P9.50. The anchor was read by SLICING — `int(last[:4])`, `int(last[5:7])` — which is a
+# parse that cannot fail politely: on anything shorter or differently shaped it raised
+# ValueError with no `.code`. The shape is asserted first now, and the month range with it, so
+# `2026-13-01` cannot silently become month 12 of the year before.
+_ANCHOR_RE = _re.compile(r"^\d{4}-(?:0[1-9]|1[0-2])(?:-\d{2})?(?:\b|$)")
+
+
 def truncate_series(dates, values, at=None):
     """PRE-LOCK reads of a price series stop at the PRIOR MONTH-END. Returns (dates, values,
     held_tail), where `held_tail` is the withheld trailing partial month.
@@ -1033,12 +1142,41 @@ def truncate_series(dates, values, at=None):
     to the wall clock is how a backtest reads its own future). With `at=None` the cut is taken
     from the series' own last observation, which is correct for a live run and deterministic.
     """
+    # v66 · P9.50. A C5-MANDATED CALL ESCAPED AS A BARE EXCEPTION WITH NO `.code`. `values=None`
+    # died on `len(values)` INSIDE the guard that exists to name a misaligned pair — a TypeError,
+    # unclassified — and a malformed anchor (`at='2026'`, or the int 2026) died on
+    # `int(last[5:7])` with "invalid literal for int()". `interventions.Handler` reads
+    # `getattr(exc, "code", "unclassified")`, so both arrived at the log as unclassified and
+    # (per P9.46) defaulted to the promotable class: an instrument that holds the pre-lock TIP OF
+    # THE PRICE SERIES aside was failing in a way nothing could route. Both are coded refusals
+    # now, and the shape is checked BEFORE the length so the guard can reach its own message.
+    if not isinstance(dates, (list, tuple)) or not isinstance(values, (list, tuple)):
+        raise Raise("series_absent",
+                    f"truncate_series got dates={type(dates).__name__} and "
+                    f"values={type(values).__name__}; both must be sequences. A None series is "
+                    f"a FETCH that did not happen, not an empty one — the length guard below "
+                    f"died on it with a bare TypeError and could not name it.")
     if not dates or len(dates) != len(values):
         raise Raise("series_misaligned",
-                    f"truncate_series got {len(dates or [])} dates and "
-                    f"{len(values or [])} values — a zip of two independently parsed lists "
+                    f"truncate_series got {len(dates)} dates and "
+                    f"{len(values)} values — a zip of two independently parsed lists "
                     f"misaligns silently and is never admissible.")
-    last = str(at) if at else str(dates[-1])
+    if at is not None:
+        last = str(at)
+        if not _ANCHOR_RE.match(last):
+            raise Raise("bad_anchor_date",
+                        f"at={at!r} is not an ISO date. The anchor is sliced as YYYY-MM, so "
+                        f"'2026' and the int 2026 both reached int('') and raised an "
+                        f"UNCLASSIFIED ValueError. Pass the as-of date as 'YYYY-MM-DD' — on a "
+                        f"backtest it is required, because defaulting to the wall clock is how "
+                        f"a backtest reads its own future.")
+    else:
+        last = str(dates[-1])
+        if not _ANCHOR_RE.match(last):
+            raise Raise("series_undated",
+                        f"the series' last observation is {dates[-1]!r}, which is not an ISO "
+                        f"date, so the cut month cannot be read from it. With at=None the cut "
+                        f"comes from the series itself; supply `at` or fix the parse.")
     y, m = int(last[:4]), int(last[5:7])
     y, m = (y - 1, 12) if m == 1 else (y, m - 1)
     cut = f"{y:04d}-{m:02d}-32"          # sorts after every day in the prior month

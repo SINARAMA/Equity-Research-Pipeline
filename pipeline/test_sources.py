@@ -421,8 +421,33 @@ ok(R.read_short_interest({"data": {"results": _si_rows}},
                          adv_shares=400_000)["days_to_cover"] == 3.0,
    "P5.12: and it still derives days-to-cover when adv_shares IS supplied — the raise is "
    "about absence, not about the arithmetic")
+# v66 · P9.45. THIS LINE USED TO ASSERT THAT THE SENTENCE "never returns a partial silently"
+# WAS PRESENT IN THE DOCSTRING — a test of the prose standing in for a test of the behaviour,
+# and the behaviour was the opposite of the prose: the raise was `if not d and not p`, an AND,
+# so a half-rendered page came back with a None in a complete-looking dict. It is the
+# BEHAVIOUR that is asserted now, on the same reader receptivity's own P5.12 comment cites as
+# its contract; the prose is checked below only as a claim that must match what it describes.
+raises(lambda: S.read_short_interest_page("SHORT INTEREST\n3.1 DAYS"),
+       "sources.short_interest_partial",
+       "P9.45  a page with DAYS and no percent-of-float RAISES; it returned "
+       "{'days_to_cover': 3.0, 'pct_of_float': None} and the docstring said it never returns "
+       "a partial silently")
+raises(lambda: S.read_short_interest_page("SHORT INTEREST\n2.13% of Float"),
+       "sources.short_interest_partial",
+       "P9.45  and the mirror case RAISES too — days_to_cover=None is HALF OF STRUCK INPUT #2, "
+       "the reading rule 200 actually asks for, and the sibling receptivity reader raises "
+       "no_days_to_cover on exactly this absence")
+_p45 = None
+try:
+    S.read_short_interest_page("SHORT INTEREST\n3.1 DAYS")
+except S.Raise as _e45:
+    _p45 = _e45.detail
+ok(_p45 is not None and "pct_of_float" in _p45 and "days_to_cover" not in _p45,
+   "P9.45  the refusal NAMES WHICH HALF is absent, so the caller need not re-parse to find out",
+   str(_p45)[:80])
 ok("never returns a partial silently" in " ".join(S.read_short_interest_page.__doc__.split()),
-   "P5.12: sources' sibling reader still documents the contract receptivity now keeps")
+   "P5.12: sources' sibling reader still documents the contract receptivity now keeps — and "
+   "P9.45: the two behavioural cases above are what makes that sentence true")
 
 # v64 · P8.24: the two consensus averages were added to this P4.3 fixture. They are not what
 # P4.3 tests — its assertions (fy_end and breadth, below) are untouched — but read_revisions
@@ -548,6 +573,126 @@ ok(not _extra49,
    f"EXACTLY what the two-decimal form reported — zero additional hits, so this closes a hole "
    f"without widening the wall onto legitimate text",
    f"NEW HITS (say so loudly, do not exempt): {_extra49[:10]}")
+
+print("\n-- v66 · P9.49: assert_clean(None) PASSED THE PRICE-BLIND WALL")
+# `s = text or ""` searched an empty string, found no quote, and returned True. This is the
+# single most load-bearing "return True" in the package: a fetch that returned None was
+# certified price-blind. `envelope.assert_no_level` was given this shape check in v61/P5.9 for
+# exactly this failure; `assert_clean`'s own docstring says it MIRRORS that function.
+def codeof(fn):
+    """The `.code` of whatever comes out, or the unclassified class name. `raises()` above only
+    catches `S.Raise`, and both P9.49 and P9.50 are partly ABOUT exceptions that carried no
+    code — a bare TypeError would abort the file instead of failing one assertion. A bare
+    `except` is forbidden in the module; here what escapes IS the measurement."""
+    try:
+        fn()
+        return "(no raise)"
+    except Exception as e:                       # noqa: BLE001 — the point is what it IS
+        return getattr(e, "code", None) or f"UNCLASSIFIED {type(e).__name__}"
+
+raises(lambda: S.assert_clean(None), "sources.no_page",
+       "P9.49  assert_clean(None) RAISES; an absent page never passes the wall")
+raises(lambda: S.assert_clean(""), "sources.no_page",
+       "P9.49  and the empty string with it — a page with no text is a fetch failure, not a "
+       "clean pre-lock read")
+raises(lambda: S.assert_clean("  \n\t "), "sources.no_page",
+       "P9.49  and whitespace only, which is what a stripped-to-nothing page looks like")
+ok(codeof(lambda: S.assert_clean({"innerText": "Latest Price $1,306.30"})) == "sources.no_page",
+   "P9.49  a PAYLOAD OBJECT is refused by code — `text or \"\"` handed the dict itself to the "
+   "regex and it came out as an UNCLASSIFIED TypeError from inside the wall",
+   codeof(lambda: S.assert_clean({"innerText": "Latest Price $1,306.30"})))
+raises(lambda: S.strip_quote_banner(None), "sources.no_page",
+       "P9.49  strip_quote_banner(None) RAISES; it returned ('', 0), which reads as a page "
+       "that was stripped and had nothing to strip")
+# THE MIS-ATTRIBUTION, which is the half of P9.49 that reached a human: the pair handed the
+# empty string on to the reader, which then blamed the COMPANY for the FETCH's failure —
+# 'ownership-summary carries no SHORT INTEREST label' — the exact confusion between a parser
+# failure and a name without short interest that this module's docstring forbids.
+_code49 = None
+try:
+    S.read_short_interest_page(S.strip_quote_banner(None)[0])
+except S.Raise as _e49:
+    _code49 = _e49.code
+ok(_code49 == "sources.no_page",
+   "P9.49  a page that never loaded is refused as `no_page` AT THE WALL, not reported "
+   "downstream as `no_short_interest` — a parser failure and a name without short interest "
+   "must not look alike", str(_code49))
+ok(S.assert_clean("Net cash provided by operating activities\n2,000") is True,
+   "P9.49  and real stripped text still passes — the shape check refuses absence, not content")
+
+print("\n-- v66 · P9.44: rule 221's gate limb returned 'compliant' for a payload it never read")
+# `(inputs or {}).get("fields", {})` swallowed None, {}, a missing `fields` key and a
+# differently-named container alike, and the docstring says an empty return IS compliance.
+raises(lambda: S.audit_citations(None), "sources.inputs_unauditable",
+       "P9.44  audit_citations(None) RAISES; a missing inputs.json is not a compliant leg")
+raises(lambda: S.audit_citations({}), "sources.inputs_no_fields",
+       "P9.44  and an empty payload RAISES — it returned [] and the caller read compliance")
+raises(lambda: S.audit_citations({"inputs": {"guidance_history": 1}, "citations": []}),
+       "sources.inputs_no_fields",
+       "P9.44  a DIFFERENTLY-KEYED field container RAISES, naming the key the audit needs — "
+       "no passage in SKILL.md or references/ states it, so a leg building its own inputs.json "
+       "under doctrine 217 had nothing to conform to")
+raises(lambda: S.audit_citations({"fields": {"guidance_history": 1}}),
+       "sources.inputs_no_citations",
+       "P9.44  and an absent `citations` container RAISES — a leg that cited nothing writes "
+       "an empty list and says so")
+_a44 = S.audit_citations(good)
+ok(_a44 == [] and isinstance(_a44, list),
+   "P9.44  a compliant leg still audits clean and the return is still a list — every caller "
+   "reads `== []`, len() and truthiness, and C5 has this function on 217b's mandate list",
+   str(_a44))
+_n44 = tuple(getattr(_a44, k, "(no denominator published)")
+             for k in ("fields_examined", "citations_examined", "examined"))
+ok(_n44 == (2, 1, 3),
+   "P9.44  THE DENOMINATOR SHIPS WITH THE VERDICT: zero problems out of three things examined "
+   "cannot be read as zero problems out of nothing examined", str(_n44))
+_e44 = S.audit_citations({"fields": {}, "citations": []})
+ok(_e44 == [] and getattr(_e44, "examined", "(no denominator published)") == 0,
+   "P9.44  and an explicitly EMPTY inputs.json is declared as zero examined rather than "
+   "certified compliant — the two are the same list and different audits",
+   str(getattr(_e44, "examined", "(no denominator published)")))
+ok(len(S.audit_citations(bad)) == 1
+   and getattr(S.audit_citations(bad), "fields_examined", None) == 1,
+   "P9.44  the six search-sourced fields still audit as before, guidance_history — the year-1 "
+   "anchor's evidence — among them", str(list(S.audit_citations(bad))))
+
+print("\n-- v66 · P9.50: a C5-MANDATED call escaped as a BARE exception with no .code")
+# `interventions.Handler` routes on `getattr(exc, "code", "unclassified")`, so a TypeError out
+# of `truncate_series` — the instrument that holds the pre-lock TIP OF THE PRICE SERIES aside —
+# arrived at the log unclassified and (per P9.46) defaulted to the promotable class.
+_d50 = ["2026-06-28", "2026-06-29", "2026-07-31", "2026-08-03", "2026-08-28"]
+_v50 = [10, 11, 12, 13, 14]
+ok(codeof(lambda: S.truncate_series(_d50, None)) == "sources.series_absent",
+   "P9.50  a None values list is a CODED refusal; it died on len(values) INSIDE the guard that "
+   "exists to name a misaligned pair, as an UNCLASSIFIED TypeError",
+   codeof(lambda: S.truncate_series(_d50, None)))
+ok(codeof(lambda: S.truncate_series(None, _v50)) == "sources.series_absent",
+   "P9.50  and so is a None dates list — a series that was never fetched is not an empty one",
+   codeof(lambda: S.truncate_series(None, _v50)))
+ok(codeof(lambda: S.truncate_series(_d50, _v50, at="2026")) == "sources.bad_anchor_date",
+   "P9.50  a malformed anchor `at='2026'` is coded; it raised ValueError 'invalid literal for "
+   "int()' from the YYYY-MM slice, with no .code for the handler to route",
+   codeof(lambda: S.truncate_series(_d50, _v50, at="2026")))
+ok(codeof(lambda: S.truncate_series(_d50, _v50, at=2026)) == "sources.bad_anchor_date",
+   "P9.50  and the INT 2026 the same way — `str(at)` made it look like a date and the slice "
+   "found nothing to parse", codeof(lambda: S.truncate_series(_d50, _v50, at=2026)))
+ok(codeof(lambda: S.truncate_series(_d50, _v50, at="2026-13-01")) == "sources.bad_anchor_date",
+   "P9.50  a month outside 1-12 is refused rather than rolled back a year by the m == 1 branch",
+   codeof(lambda: S.truncate_series(_d50, _v50, at="2026-13-01")))
+ok(codeof(lambda: S.truncate_series(["2026-06-28", "not-a-date"], [1, 2]))
+   == "sources.series_undated",
+   "P9.50  and with at=None the CUT COMES FROM THE SERIES' OWN LAST BAR, so an unparsed date "
+   "there is its own coded refusal rather than the same ValueError wearing the anchor's name",
+   codeof(lambda: S.truncate_series(["2026-06-28", "not-a-date"], [1, 2])))
+ok(codeof(lambda: S.truncate_series(["2026-08-01"], [1, 2])) == "sources.series_misaligned",
+   "P9.50  the misaligned pair still reaches ITS OWN message — the shape check runs before the "
+   "length so the guard can name what it caught",
+   codeof(lambda: S.truncate_series(["2026-08-01"], [1, 2])))
+_t50 = S.truncate_series(_d50, _v50, at="2026-08-15")
+ok(_t50[0][-1] == "2026-07-31" and len(_t50[2]) == 2,
+   "P9.50  and a WELL-FORMED anchor still cuts at the prior month-end and holds the tail aside "
+   "— the validation refuses malformed input, it does not change the arithmetic",
+   f"{_t50[0][-1]} / {len(_t50[2])} held")
 
 print(f"\n  test_sources: {P}/{P+F}")
 sys.exit(1 if F else 0)

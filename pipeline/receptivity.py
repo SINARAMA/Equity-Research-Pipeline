@@ -332,14 +332,67 @@ def read_revisions(estimates_payload, as_of=None):
 
 
 # ---------------------------------------------------------------- the `c` contribution
+# v66 · P9.48. THE 217b-MANDATED COMBINER AWARDED RULE 200's FULL WEIGHT ON TRUTHINESS ALONE.
+# `{k: v for ... if v}` asked only whether three objects were non-falsy, never what they were,
+# so three placeholder strings reported weight 'full', "all three struck inputs sourced",
+# missing []. The reachable path is the chained one, and it is why this is not a hypothetical:
+# `sources.read_short_interest_page` (the mandated route-(a) reader) used to hand back
+# `{'days_to_cover': None, 'pct_of_float': 2.13, ...}` on a half-rendered page — P9.45, fixed in
+# the same pass — and that dict is TRUTHY, so `c` entered E at full weight with the one reading
+# rule 200 asks for absent. `c` is not a footnote: it enters E directly.
+#
+# THE SHAPE IS CHECKED NOW, NOT THE TRUTH VALUE. Each leg must be its reader's own output: a
+# dict carrying `provenance` (which of `read_revisions`, `read_short_interest` /
+# `sources.read_short_interest_page`, `read_multiple_percentile` produced it) and the
+# load-bearing number that leg exists to deliver. Anything else RAISES `input_absent` naming the
+# leg — including under `strict=False`, because a malformed reading is not the ABSENCE the
+# half-score was a concession to, and quietly counting it as missing would be that same
+# substitution one layer down.
+_REQUIRED_READING = {"revisions": "breadth",        # the count of analysts who moved
+                     "short": "days_to_cover",      # the cover, not the count (v61/P5.12)
+                     "percentile": "percentile"}    # where today's level sits in 5Y
+
+
+def _leg_or_raise(leg, v):
+    """A struck input is its reader's output, or it is not an input. Raises, never demotes."""
+    if v is None:
+        return None
+    field = _REQUIRED_READING[leg]
+    if not isinstance(v, dict):
+        raise Raise("input_absent",
+                    f"{leg}: got {type(v).__name__} {str(v)[:40]!r}, not the reading dict its "
+                    f"`read_*` returns. Rule 200's full weight was awarded on truthiness alone, "
+                    f"so any non-falsy object passed for a sourced input.")
+    if "provenance" not in v or not str(v["provenance"]).strip():
+        raise Raise("input_absent",
+                    f"{leg}: the reading carries no `provenance`, so nothing says which reader "
+                    f"produced it or from which call. An unprovenanced object is not evidence "
+                    f"that the struck input was sourced.")
+    if field not in v or v[field] is None:
+        raise Raise("input_absent",
+                    f"{leg}: provenance {v['provenance']!r} but `{field}` is "
+                    f"{v.get(field)!r} — the load-bearing reading of this leg is ABSENT. A None "
+                    f"inside a complete-looking dict is not a way to say so, and full weight on "
+                    f"it would score `c` off a reading nobody has.")
+    return v
+
+
 def receptivity(revisions=None, short=None, percentile=None, strict=True):
     """Combine the three into `c`'s evidence set.
 
     `strict=True` RAISES when an input is absent, which is 217b's default limb: a run does not
     quietly fall back to the half-score once the source exists. The half-score was a
-    concession to there being no source at all. It is not a licence to skip a live one."""
+    concession to there being no source at all. It is not a licence to skip a live one.
+
+    A leg that is PRESENT must be its reader's output — a dict with `provenance` and the
+    load-bearing reading named in `_REQUIRED_READING`. Anything else raises `input_absent` on
+    either setting of `strict`: full weight was awarded on truthiness alone until v66."""
+    # v66 · P9.48: `if v` was the whole test — see the block above. Each present leg is now
+    # SHAPE-CHECKED against its reader's contract before it can count toward the weight.
     have = {k: v for k, v in
-            dict(revisions=revisions, short=short, percentile=percentile).items() if v}
+            ((k, _leg_or_raise(k, v)) for k, v in
+             dict(revisions=revisions, short=short, percentile=percentile).items())
+            if v is not None}
     missing = [k for k in ("revisions", "short", "percentile") if k not in have]
     if missing and strict:
         raise Raise("input_absent",

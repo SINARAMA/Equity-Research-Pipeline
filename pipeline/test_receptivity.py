@@ -34,6 +34,13 @@ graph = [{"date": f"W{i:03d}", "price": 400.0 + i * 3.5, "volume": 1000} for i i
 graph.append({"date": "W259", "price": 1306.3})          # the duplicate bare quote
 payload = {"data": {"results": {"graph": graph}}}
 r = R.read_multiple_percentile(payload)
+# v66 · P9.48. `r` IS REBOUND to a read_revisions row by the loop 40 lines below, and the
+# `receptivity(...)` call at the bottom of this file then passed THAT as its `percentile` leg.
+# It passed, and reported full weight, because the combiner tested the three legs for
+# TRUTHINESS and never for shape — a revisions dict is truthy. The percentile reading is held
+# under its own name here so the combiner's fixture is the reading it claims to be; the shape
+# check is what turned this from a silent pass into a visible one.
+PCTL = r
 ok(r["n"] == 260, "duplicate final bar de-duplicated", f"n={r['n']}")
 ok(r["current"] == 400.0 + 259 * 3.5, "current = last DISTINCT close")
 ok(abs(r["percentile"] - 99.6) < 0.2, "monotone series puts today at the top", str(r["percentile"]))
@@ -161,7 +168,7 @@ ok(g["drift"] > 0 and "drift_basis" in g and g["drift_basis"].startswith("(avg -
 print("\n-- receptivity(): the half-score is not a licence")
 raises(lambda: R.receptivity(revisions=b), "receptivity.input_absent",
        "STRICT RAISES when a live source is skipped")
-full = R.receptivity(revisions=b, short=s, percentile=r)
+full = R.receptivity(revisions=b, short=s, percentile=PCTL)
 ok(full["weight"] == "full", "all three present -> full weight")
 ok(full["missing"] == [], "nothing still struck")
 lax = R.receptivity(revisions=b, strict=False)
@@ -226,6 +233,54 @@ _zr = R.read_revisions({"payload": {"estimates": [
 _zrb = _zr["drift_basis"] if "drift_basis" in _zr else "(no drift_basis published)"
 ok(_zr["drift"] is None and "NOT COMPUTED" in _zrb,
    "P8.24  the no-revisions branch says WHY its drift is None instead of just being None", _zrb)
+
+print("\n-- v66 · P9.48: rule 200's FULL WEIGHT was awarded on TRUTHINESS ALONE")
+# `{k: v for ... if v}` asked whether three objects were non-falsy and never what they were.
+# `c` enters E directly, so this is the weight on a factor input, decided by a truth value.
+raises(lambda: R.receptivity(revisions="sourced", short="sourced", percentile="sourced"),
+       "receptivity.input_absent",
+       "P9.48  three placeholder objects reported weight 'full', all three struck inputs "
+       "sourced, missing [] — a non-falsy object is not a reading")
+# THE REACHABLE PATH, chained with P9.45: the 217b-mandated route-(a) reader
+# `sources.read_short_interest_page` used to hand back exactly this dict on a half-rendered
+# page — days_to_cover None, which is the reading rule 200 actually asks for — and the
+# combiner reported full weight, all three sourced, missing [].
+_half48 = {"days_to_cover": None, "pct_of_float": 2.13,
+           "raw": "3.0 /2.13% of Float", "provenance": "FactSet ownership-summary"}
+raises(lambda: R.receptivity(revisions=b, short=_half48, percentile=PCTL),
+       "receptivity.input_absent",
+       "P9.48  a short-interest reading whose days_to_cover is None RAISES, naming the leg — "
+       "it scored `c` at full weight off a reading nobody had")
+raises(lambda: R.receptivity(revisions=b, short=_half48, percentile=PCTL, strict=False),
+       "receptivity.input_absent",
+       "P9.48  and under strict=False too: a MALFORMED reading is not the ABSENCE the "
+       "half-score was a concession to, and counting it as missing would be the same "
+       "substitution one layer down")
+raises(lambda: R.receptivity(revisions=b, short={"days_to_cover": 3.0}, percentile=PCTL),
+       "receptivity.input_absent",
+       "P9.48  an UNPROVENANCED dict carrying the right number RAISES — nothing says which "
+       "reader produced it or from which call, so it is not evidence the input was sourced")
+raises(lambda: R.receptivity(revisions={"provenance": "EARNINGS_ESTIMATES"}, short=s,
+                             percentile=PCTL),
+       "receptivity.input_absent",
+       "P9.48  and provenance without the load-bearing field raises on the revisions leg too — "
+       "each leg is checked for the number IT exists to deliver")
+_full48 = R.receptivity(revisions=b, short=s, percentile=PCTL)
+ok(_full48["weight"] == "full" and _full48["missing"] == []
+   and set(_full48["inputs"]) == {"revisions", "short", "percentile"},
+   "P9.48  and the THREE READERS' OWN OUTPUTS still combine to full weight — the check refuses "
+   "shapes, not sourcing", str(_full48["weight"]))
+import sources as S48
+_pg48 = S48.read_short_interest_page(
+    "Float (%)93.77Short Interest   3.0 Days/2.13% of FloatCurrent Valuation")
+ok(R.receptivity(revisions=b, short=_pg48, percentile=PCTL)["weight"] == "full",
+   "P9.48  including the route-(a) reader's own dict, which is the mandated path this defect "
+   "was reachable through — the shape required is the one `sources.read_short_interest_page` "
+   "actually returns", str(sorted(_pg48)))
+_lax48 = R.receptivity(revisions=b, strict=False)
+ok(_lax48["weight"] == "half" and set(_lax48["missing"]) == {"short", "percentile"},
+   "P9.48  and a genuinely ABSENT leg is still None-and-missing, not a raise — the half-score "
+   "still exists for the case it was written for")
 
 print(f"\n  test_receptivity: {P}/{P+F}")
 sys.exit(1 if F else 0)
