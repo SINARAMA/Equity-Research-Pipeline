@@ -1,11 +1,20 @@
 # LOOP STATE
 
     STATUS: RUNNING
-    CURRENT VERSION: v68
-    PASSES COMPLETED: 3          <- passes completed IN THIS LOOP; the loop opened at v63
+    CURRENT VERSION: v69
+    PASSES COMPLETED: see the table below — THIS COUNTER IS STALE AND IS NOT BEING GUESSED AT.
+                 It has read 3 since the loop opened at v63 while the table below runs to pass 5
+                 and pipeline/defects.py carries part headers for pass 6 (L2), pass 7 (L3) and
+                 pass 8 (L4). Three bookkeeping surfaces, three different answers. FOUND during
+                 pass 9 and DELIBERATELY NOT REPAIRED: the owner fixed pass 9's scope to the
+                 package/tree divergence and nothing else, and picking a number here would be
+                 inventing one. It wants its own row in pipeline/defects.py and did not get one
+                 for the same reason. Recorded here so it cannot be lost.
     CONSECUTIVE CLEAN PASSES: 0
     LENSES USED: L1 (arithmetic and units) · L2 (failure modes and silent defaults) ·
-                 L3 (determinism and the as-of wall)
+                 L3 (determinism and the as-of wall) · L4 (cross-rule contradiction) —
+                 L4 read off pipeline/defects.py PART 11, not off this line, which had not
+                 recorded it. Pass 9 used NO lens: its scope was fixed by the owner.
 
 Two consecutive CLEAN passes under **different** lenses ends the loop. One is not evidence — a
 pass that finds nothing may simply be a pass that did not look. Hard stop at pass 12 regardless.
@@ -343,3 +352,54 @@ files**, up from 898, all green with the network blocked.
 
 **Next pass takes L4 (cross-rule contradiction, spec against spec). Do not repeat L1, L2 or L3.**
 One more pass may still end the loop on two consecutive CLEAN passes; the hard stop is pass 12.
+
+---
+
+## Pass 9 · v68 → v69 · NO LENS — scope fixed by the owner
+
+**Found 1 · fixed 1 · carried 0.** One class, registered before it was fixed and closed in the
+same pass. Negative control run FIRST and it bit: C10 caught Kenneth French removed from the
+registry and C14 caught OPEN row P6.14 deleted, both against `stock-analysis-v69.skill`.
+
+**P11.74 — the committed package is not required to re-derive from the tree at HEAD.** C8 proves
+the package under test is byte-identical to the tree it was built from, and it proves that for
+*whatever package it is handed*: a package built from an older tree passes C8 against that older
+tree, a rebuild of today's tree passes C8 against today's tree, and the two are different
+packages. Nothing compared the artifact **committed to the repo** against a rebuild from HEAD.
+
+Measured on main at `8dfcc06`: committed `stock-analysis-v68.skill` `02421c03d7f7db05e` against a
+rebuild of `a1c7ae06bfa917af`, **27 of 90 entries differing in content with an identical entry
+set** — no file added, none removed, so nothing inside the package named the drift. The register
+was the measurable half: **299 rows and zero P11 rows shipped, against 373 on the tree.** The
+whole of pass 8 — 72 rows — plus P11.73 was on the tree and in no artifact anyone could install.
+
+Closed by `scripts/shipcheck.sh`, which rebuilds the newest committed `.skill` from the tree at
+HEAD through release.sh's **own extracted** `build_package` (re-typing it is the drift that
+produced P8.6, P8.55 and P9.13, and a build path it cannot extract is a refusal, never a fallback
+to a local copy), into an absolute `mktemp -d` (P7.8), and compares entry by entry, naming every
+differing file. Fails-before/passes-after: `test_regression` **184/194** with `shipcheck.sh`
+stashed, **194/194** with it in place; `shipcheck.sh` itself printed **28 differences** against
+the v68 package and **PASS** against v69, same hash `8fa3a010146b4377` on both sides.
+
+A second negative control specific to this fix: the tree was left one commit ahead of the
+committed package and `shipcheck.sh` failed, naming `scripts/constants.py` and nothing else. The
+plant was reverted.
+
+**The CLEAN definition grew a fourth condition** — `scripts/shipcheck.sh` passes — in
+`.claude/skills/audit-loop/SKILL.md` §7 and here. It was three, and all three could hold on a
+pass whose work never shipped.
+
+**Not touched, deliberately.** P11.73's `public_px.py` as-of fix was **not** ported from
+`claude/stoic-sagan-1fqv2u`; P11.73 stays OPEN. Nothing on the section-5 owner-reserved list was
+decided. The lens was not rotated, because the owner fixed the scope.
+
+Pass 9 is **NOT CLEAN**, on one condition of four: the manifest against v68 says CHANGED. It
+added zero net new OPEN rows (127 before, 127 after), `release.sh v69 .` succeeded, and
+`shipcheck.sh` passes. The CHANGED verdict conflates two things and is worth reading carefully —
+this pass's own changes (`shipcheck.sh`, its ten checks, the register row) **and pass 8's entire
+never-shipped backlog**, which is the defect being fixed. From v69 forward the predecessor
+package is tree-true, so that conflation cannot recur. Suites: **1,354 checks across eleven
+files**, up from 1,344, all green.
+
+**Next pass takes L5. Do not repeat L1, L2, L3 or L4** — and pass 9 used no lens, so it consumed
+none of them.
