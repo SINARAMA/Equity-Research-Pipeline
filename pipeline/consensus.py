@@ -291,10 +291,13 @@ def quarters_of_fy(qdates, fy_end, month=None):
     64-day margin, so no widening of the tolerance is being traded against correctness.
     `month` is still accepted for compatibility and is deliberately NOT consulted —
     reading a calendar month instead of the filer's own reported end IS the defect.
-    (fy_containing() itself is unchanged and still returns a month end. drop_ytd_stubs()
-    keeps using it because it maps BOTH sides of its comparison through the same function,
-    so the drift cancels there; here only one side was mapped, which is why only here it
-    could never match.)
+    (fy_containing() still returns a month END — the lattice point — but it now allows the
+    same FY_END_TOL_DAYS of drift on the way in, because a January-crossing year end was
+    landing a full year away from its own quarters. THE PARENTHESIS HERE USED TO EXCUSE
+    drop_ytd_stubs on the ground that it "maps BOTH sides of its comparison through the
+    same function, so the drift cancels there". It did not: it compared the row's RAW date
+    against a mapped one, which is v64 / P8.13, and the excuse is what stopped anyone
+    looking. Both of its sides are mapped now.)
     """
     fy = _d(str(fy_end))
     lo = fy - _dt.timedelta(days=FY_QUARTER_SPAN_DAYS)
@@ -664,6 +667,11 @@ def drop_ytd_stubs(annual_rows, quarterly_rows, value_key="reportedEPS",
     ROL's newest annualEarnings row is 2026-06-30 -> 0.56, which equals Q1+Q2
     (0.24+0.32) on a December filer. Test: does the row equal the sum of the quarters
     that share its fiscal year and end on or before it, with FEWER than four of them?
+
+    The row is then classified `annual.ytd_stub` (the year is not finished) or
+    `annual.quarter_missing` (the row IS the year end and the vendor has lost a quarter),
+    and 197c raises on the second only — see the comment at the classification below for
+    what v64 / P8.13 was doing to that split on any filer whose year end drifts.
     """
     qs = {}
     for r in quarterly_rows:
@@ -687,7 +695,17 @@ def drop_ytd_stubs(annual_rows, quarterly_rows, value_key="reportedEPS",
                 # and silently reported the short sum as the full year". Both must leave the
                 # annual array; only the second is a data defect, and only the second says
                 # anything about the quarterly record the bias term is measured on.
-                partial_year = d < str(fy)
+                #
+                # v64 / P8.13: this read `partial_year = d < str(fy)` — the row's RAW date
+                # against a date that had been through fy_containing(), so only ONE side of
+                # the comparison was normalised. On a 52/53-week filer the raw end is never
+                # the month end its own fiscal year maps to, so `d < fy` was TRUE for every
+                # row including the ones that ARE the year end: an FY ending 2026-12-26 with
+                # a quarter the vendor had lost came out `annual.ytd_stub`, and 197c only
+                # RAISES on `annual.quarter_missing`, so the understated year passed as an
+                # unfinished one. The two sides are both real dates on the same lattice now,
+                # compared with the same 53rd-week drift allowance the lattice itself uses.
+                partial_year = (fy - _d(d)).days > FY_END_TOL_DAYS
                 dropped.append(dict(
                     period=d, value=v, quarters=len(same), matches_sum=round(partial, 6),
                     fy_end=str(fy),

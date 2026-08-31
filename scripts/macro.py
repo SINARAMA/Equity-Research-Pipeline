@@ -7,7 +7,9 @@ stock-analysis v16 — macro inputs without an API connector (certified 2026-08-
     damodaran_erp()         -> dict(date, erp_trailing_adj_payout, rf_used, raw_line) from the Stern home page (monthly)
     damodaran_betas(regex)  -> rows [industry, n, levered beta, D/E, tax, unlevered, cash/firm, unlevered cash-corrected]
     ff_industry_beta(ind)   -> v27: Fama-French 49-industry portfolio beta, VALUE- and EQUAL-weighted, with R2
-    peer_betas(overviews)   -> v27: peer-set median / equal- / value-weighted beta from Alpha Vantage COMPANY_OVERVIEW
+    peer_betas(overviews)   -> RAISES. NOT A DISCOUNT-RATE SOURCE (P6.6, v61): the peer-set beta leg is DELETED,
+                               the industry beta has exactly two legs, and v64 / P8.30 makes the code say so.
+                               This line used to advertise it as the third source; see the function.
 
 The ERP/rf pairing rule (valuation.md §5): Damodaran's implied ERP pairs with the spot 10-year he prints beside it;
 the treasury.gov figure is the dated daily check for the analysis date. Both are printed with their dates.
@@ -151,6 +153,43 @@ def _as_of_date(as_of, fn):
     raise ValueError(f"{fn}: as_of must be a datetime.date or a 'YYYY-MM-DD' string, got {as_of!r}. "
                      f"Pass T0 (the analysis date) explicitly — on a live run that is today, written "
                      f"down; on a backtest it is the as-of date, and the two must never be confused.")
+
+def _month_end(month):
+    """Last calendar day of a YYYYMM string."""
+    y, m = int(month[:4]), int(month[4:6])
+    return dt.date(y + (m == 12), (m % 12) + 1, 1) - dt.timedelta(days=1)
+
+def _month_file_covers(path, as_of, month):
+    """None if the cached ust_YYYYMM.xml can answer for `as_of`; else why it cannot.
+
+    v64 / P8.27. _fetch re-used ust_YYYYMM.xml whenever the `expect` marker matched, and the
+    marker matches on day 1 of the month. But the treasury monthly file GROWS THROUGH THE MONTH:
+    a cache written on the 5th was served for the rest of that month, and for every later run on
+    the box, so treasury_10y('2026-08-28') returned ('2026-08-04', 4.21) — a print 24 days before
+    as_of — while its own docstring promises "the LAST daily 10-year CMT print AT OR BEFORE
+    as_of" and this function promises "for as_of's month, TRUNCATED AT as_of". The returned list
+    was truncated by the CACHE, not by as_of, and in this module's own fixture the 10-year moves
+    4.10 -> 4.99 inside one month: up to 79bp of risk-free rate into Ke and every DCF.
+
+    The test has two limbs and no magic tolerance:
+      * the file carries a print at or after the coverage deadline — min(as_of, month end) —
+        so nothing between the last print and as_of can be missing; or
+      * the file was FETCHED after the month ended, so it cannot grow again. That is what makes
+        a backtest cheap: the March file downloaded in August is complete by construction, and
+        mtime is the fetch time, not a guess about it.
+    Anything else re-fetches. A re-fetch that cannot happen RAISES in _fetch — it does not serve
+    the short file, because a truncated series reads exactly like a complete one.
+    """
+    end = _month_end(month)
+    deadline = min(as_of, end)
+    prints = re.findall(r'<d:NEW_DATE[^>]*>(\d{4}-\d{2}-\d{2})', open(path, encoding='utf-8', errors='ignore').read())
+    latest = max(prints) if prints else None
+    if latest is not None and latest >= deadline.isoformat():
+        return None
+    if dt.date.fromtimestamp(os.path.getmtime(path)) > end:
+        return None                            # fetched after the month closed: it cannot grow again
+    return (f"its latest <d:NEW_DATE> is {latest or 'absent'} but this call needs coverage through "
+            f"{deadline.isoformat()}, and the {month} file was still growing when it was cached")
 
 def treasury_series(as_of, month=None):
     """[(YYYY-MM-DD, 10-year %)] for as_of's month, TRUNCATED AT as_of. Ascending.
@@ -323,23 +362,36 @@ def ff_industry_beta(industry, years=5, weighting='both', end=None):
                 value_weighted=_beta(vw_h, vw_d, start, stop),
                 equal_weighted=_beta(ew_h, ew_d, start, stop))
 
+# NOT A DISCOUNT-RATE SOURCE (P6.6, v61)
 def peer_betas(overviews):
-    """THIRD industry-beta source: a peer-set beta built from per-company provider betas.
+    """RAISES. The peer-set beta leg is DELETED from the discount rate (P6.6, v61).
 
-    `overviews` is a list of Alpha Vantage COMPANY_OVERVIEW dicts (the MCP call
-    COMPANY_OVERVIEW is NOT premium-gated -- only the time-series endpoints are, which is
-    why v16 struck Alpha Vantage; it is reinstated for this one field). Each supplies
-    `Beta`, `MarketCapitalization` and `Symbol`.
+    It used to be documented here as the "THIRD industry-beta source", returning a peer-set
+    median, equal-weighted mean and value-weighted mean off Alpha Vantage COMPANY_OVERVIEW,
+    with the instruction to "report all three".
 
-    Returns median, equal-weighted mean and VALUE-weighted mean. Report all three: the
-    gap between the equal- and value-weighted figures is the same construction effect that
-    ff_industry_beta() isolates, measured on a named, checkable peer set instead of a
-    49-industry bucket. Name the peers in the memo -- an unnamed peer set is not a source.
+    v64 / P8.30. P6.6 struck this leg from four prose sites — SKILL.md:445, SKILL.md:370,
+    valuation.md §5.3b and data-sources.md §8c row 3 — and marked itself FIXED, but the
+    function went on shipping with the old docstring, so a leg following the CODE built a
+    three-source industry composite where every rule now pins exactly two (`sources.COMPOSITES`
+    composes beta_industry from two legs). A third source moves the mean by (c-(a+b)/2)/3:
+    0.10 of beta at valuation.md:345's own materiality threshold, in a rulebook that prices
+    0.03 of beta as worth pinning. The leg also runs on COMPANY_OVERVIEW, which rule 202 makes
+    POST-LOCK, so it was unreachable at the moment the industry composite is built. A FIXED row
+    with a live counter-example is worse than an OPEN one, so the counter-example is removed:
+    the peer legs are ff_industry_beta() and damodaran_betas(), and this raises if called.
+
+    The function is NOT deleted, deliberately: C11 fails a build on a token that vanishes with
+    no deletion marker, and this raise IS the deletion marker, at the site, where a caller
+    reaching for the old third source lands on it.
     """
-    import statistics as st
-    rows = [(o['Symbol'], float(o['Beta']), float(o['MarketCapitalization']))
-            for o in overviews if o.get('Beta') not in (None, '', 'None')]
-    b = [r[1] for r in rows]; w = [r[2] for r in rows]
-    return dict(n=len(rows), peers=sorted(rows, key=lambda z: -z[2]),
-                median=st.median(b), equal_weighted=st.mean(b),
-                value_weighted=sum(x * y for x, y in zip(b, w)) / sum(w))
+    raise MacroRaise(
+        f"macro.peer_betas is DELETED from the discount rate (P6.6, v61; enforced in code v64 / "
+        f"P8.30) and was called with {len(overviews) if hasattr(overviews, '__len__') else '?'} "
+        f"overview(s). The industry beta has EXACTLY TWO legs — macro.ff_industry_beta (VW and EW) "
+        f"and macro.damodaran_betas — exactly as sources.COMPOSITES composes beta_industry; where "
+        f"they disagree by more than ~0.3, valuation.md §5.3b's print-all-and-treat-the-range-as-a-"
+        f"judgment rule governs, never a third source. COMPANY_OVERVIEW.Beta is POST-LOCK "
+        f"corroboration only (rule 202). Peers are retained for the fundamental cross-check "
+        f"(research.md §1) — that is a different use and it does not run through here.",
+        code="macro.peer_betas_deleted")

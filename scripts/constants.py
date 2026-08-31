@@ -48,9 +48,14 @@ E_ASYM = 0.15               # asymmetry leg
 _E_DEFINED = E_HOLD + E_INT                 # 0.85
 E_HOLD_NM  = E_HOLD / _E_DEFINED            # 0.7059
 E_INT_NM   = E_INT  / _E_DEFINED            # 0.2941
-# NOTE the consequence, measured on the v33 certification run: scoring the leg zero
-# instead of redistributing multiplies the WHOLE score by _E_DEFINED = 0.85. It is not a
-# judgement about asymmetry; it is a silent 15% haircut for having price outside the range.
+# NOTE the consequence, measured on the v33 certification run: scoring the leg zero instead of
+# redistributing multiplies E by _E_DEFINED = 0.85 — E, not the score.
+# v64 / P8.33: this note used to say it "multiplies the WHOLE score by _E_DEFINED = 0.85", which
+# is a different and larger claim, and it contradicted line 16 of this same file and SKILL.md:87,
+# which both say "of E". Q is untouched by the haircut, so the score falls by W_E x 0.15 x E: at
+# E 7.0 / Q 5.0, 6.40 -> 5.665, a factor of 0.885, not 0.85. The old wording overstated the
+# damage by 0.225 points of score, and a comment a leg can quote is an instruction, not a gloss.
+# It is a silent 15%-of-E haircut for having price outside the range, and it is still prohibited.
 
 # ---- Scenario probability prior (SKILL.md, "Scenario probabilities") ----
 PRIOR = {"bear": 0.25, "base": 0.50, "bull": 0.25}
@@ -85,7 +90,19 @@ E_CAP_MIN_QUARTERS = 2      # consecutive YoY deteriorations
 SPLIT_GUARD_TOL = 0.25      # unexplained single-day move that raises
 
 # ---- Budgets (data-sources.md sec.8c, sec.12a-budget) ----
-AV_CALLS_PER_RUN     = 25
+# v64 / P8.31. The 25 was declared here as `AV_CALLS_PER_RUN`, which is data-sources.md:284's
+# free-tier allowance — "25 requests per DAY, shared across every session" — carried under a
+# per-RUN name, in the one file whose whole purpose (lines 27-30) is that a constant living in
+# both a prose rule and a script is declared ONCE. Wrong denominator, 5x the per-run ceiling the
+# same paragraph sets, and a script sizing a run's budget off it would have spent a day's quota.
+# The two quantities are now separate and named for their denominators.
+AV_CALLS_PER_DAY         = 25   # data-sources.md:284 — free tier, shared across every session
+AV_CALLS_PER_RUN_CEILING = 5    # data-sources.md:291 — "Hard ceiling, any single run"
+# The ceiling is NOT reconciled here with rule 220's measured "3 Alpha Vantage calls" for a
+# route-(c) F1 run: register row P7.4 is OPEN and records that tie, and breaking it is that
+# row's job, not this one's. Fixing only the units and the name leaves whoever closes P7.4 one
+# number to change, in one place.
+FIRECRAWL_MONTHLY    = 1000
 FIRECRAWL_MONTHLY    = 1000
 FIRECRAWL_CONCURRENCY = 2
 
