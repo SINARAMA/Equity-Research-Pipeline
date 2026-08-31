@@ -242,5 +242,220 @@ ok("per_share" not in _body and _body.count("try:") == 1,
    "per_share_identity are called outside it, so an assertion failure cannot be caught",
    f"per_share in handler={'per_share' in _body} try count={_body.count('try:')}")
 
+import io, contextlib
+import consistency as C
+
+# One builder for every v64 fixture below. A package is a zip whose single top-level entry is
+# `stock-analysis/`, and the NAME matters: `_previous_package` finds the prior release by
+# globbing `stock-analysis-v*.skill` beside the package under test, exactly as release.sh's
+# C11 step does, so two fixtures in one directory ARE a release pair.
+def _mkpkg(tmp, name, files):
+    stage = os.path.join(tmp, name)
+    for rel, body in files.items():
+        p = os.path.join(stage, "stock-analysis", rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        open(p, "w", encoding="utf-8").write(body)
+    z = os.path.join(tmp, name + ".skill")
+    with zipfile.ZipFile(z, "w") as zf:
+        for r, _, fs in os.walk(stage):
+            for f in fs:
+                p = os.path.join(r, f)
+                zf.write(p, os.path.relpath(p, stage))
+    return z
+
+
+def _register(rows):
+    """A shippable pipeline/defects.py carrying exactly `rows`."""
+    return ("DEFECTS = [\n" + "".join(f"    {r!r},\n" for r in rows) + "]\n")
+
+
+def _row(id, status, severity="SERIOUS", test=None, probe=None):
+    return dict(id=id, where="fixture", claim="fixture row", severity=severity, status=status,
+                fixed_in=None, test=test, probe=probe, note=None)
+
+
+print("\n-- v64 / P8.3: C14 must see an OPEN ROW DELETED, not merely count rows")
+# The v63 repro: delete every OPEN row from pipeline/defects.py, rezip, gate -> PASS. C0's
+# floor on the TOTAL count (85 against 98) had thirteen rows of slack and only eight rows were
+# OPEN, so the guard could not bind. The fixture is the same shape, hermetic: one row deleted,
+# one row that left OPEN LEGITIMATELY by becoming FIXED, and one untouched.
+_tmp = tempfile.mkdtemp()
+try:
+    _prev_rows = [_row("Q1", "OPEN", "BLOCKING"), _row("Q2", "OPEN"), _row("Q3", "SUPERSEDED")]
+    _new_rows = [_row("Q2", "FIXED", test="pipeline/test_q2.py", probe="q2 probe"),
+                 _row("Q3", "SUPERSEDED")]          # Q1 simply deleted
+    _prev = _mkpkg(_tmp, "stock-analysis-v10", {"pipeline/defects.py": _register(_prev_rows)})
+    _new = _mkpkg(_tmp, "stock-analysis-v11",
+                  {"pipeline/defects.py": _register(_new_rows),
+                   "pipeline/test_q2.py": "# q2 probe\n"})
+    _buf = io.StringIO()
+    with contextlib.redirect_stdout(_buf):
+        _f = C.check(package=_new, tree=None, verbose=True)
+    _out = _buf.getvalue()
+    _c14 = [str(d) for lab, _t, det in _f if lab == "C14" for d in det]
+    ok(any("Q1" in d for d in _c14),
+       "P8.3  a row that was OPEN in the previous package and is DELETED from this one FAILS "
+       "the gate by name — deleting all eight OPEN rows of v63, both BLOCKING ones included, "
+       "left 90 rows against a floor of 85 and the gate returned PASS",
+       str(_c14))
+    ok(not any("Q2" in d for d in _c14),
+       "P8.3  and a row that left OPEN by becoming FIXED is NOT reported — a row leaves OPEN by "
+       "changing status, which keeps it in the register, so the ID SET still sees it")
+    ok("C14 prior OPEN rows" in _out and "floor 1" in _out,
+       "P8.3  C0 declares the new limb's own denominator, so a comparison that examined nothing "
+       "cannot print PASS", _out[-400:])
+
+    # THE STANDALONE CASE. No previous package beside this one: the limb cannot run, and the one
+    # thing it may never do is pass in silence.
+    _alone = tempfile.mkdtemp()
+    _solo = _mkpkg(_alone, "stock-analysis-v11",
+                   {"pipeline/defects.py": _register(_new_rows),
+                    "pipeline/test_q2.py": "# q2 probe\n"})
+    _buf2 = io.StringIO()
+    with contextlib.redirect_stdout(_buf2):
+        _f2 = C.check(package=_solo, tree=None, verbose=True)
+    _out2 = _buf2.getvalue()
+    shutil.rmtree(_alone, ignore_errors=True)
+    ok("SKIP" in _out2 and "previous-release OPEN-row comparison DID NOT RUN" in _out2
+       and "SKIPPED, NOT VERIFIED" in _out2,
+       "P8.3  with no previous package the limb SKIPS LOUDLY — at its own site, again in C0, and "
+       "again in the verdict banner — instead of passing silently",
+       _out2[-500:])
+    ok(not any(lab == "C14" for lab, _t, _d in _f2),
+       "P8.3  and a skip is not a failure either: the gate still runs, it just says what it "
+       "could not verify")
+
+    # A NAMED previous package that is not there RAISES, coded. It does not fall back to
+    # discovery — a silent fallback here is the exact defect: a comparison against nothing.
+    # getattr, not a bare attribute: a gate with no previous-package resolver at all must be
+    # reported as a FAILED CHECK, not as an AttributeError that aborts the file and leaves the
+    # remaining fixtures unrun — a crash is not a verdict.
+    _err = None
+    _envname = getattr(C, "PREV_PACKAGE_ENV", None)
+    _resolve = getattr(C, "_previous_package", None)
+    if _envname is None or _resolve is None:
+        _err = None
+    else:
+        os.environ[_envname] = os.path.join(_tmp, "no-such-package-v9.skill")
+        try:
+            _resolve(_new)
+        except Exception as e:
+            _err = e
+        finally:
+            del os.environ[_envname]
+    ok(_err is not None and getattr(_err, "code", None) == "C14-PREV-NOT-FOUND",
+       "P8.3  and STOCK_ANALYSIS_PREV_PACKAGE naming a file that is not there raises a CODED "
+       "GateError — interventions.Handler routes on .code, and an unclassified RuntimeError "
+       "cannot be routed",
+       f"{type(_err).__name__}: {_err}")
+finally:
+    shutil.rmtree(_tmp, ignore_errors=True)
+
+print("\n-- v64 / P8.5: C11's two halves must judge ONE corpus")
+_tmp = tempfile.mkdtemp()
+try:
+    _SK = ("**rule 917.** the doomed rule\n**rule 918.** the surviving rule\n"
+           "`macro.ff_industry_beta(` and damodaran.com\n")
+    _PY = "def keeper():\n    return 1\n\n\ndef doomed():\n    return 2\n"
+    _p = _mkpkg(_tmp, "prev", {"SKILL.md": _SK, "CHANGELOG.md": "v1 notes\n",
+                               "scripts/macro.py": _PY})
+    # (a) 917 gone from the LIVE rulebook, still narrated in the changelog — which is what
+    # every real deletion does, and which used to make the loss invisible.
+    _n1 = _mkpkg(_tmp, "narrated",
+                 {"SKILL.md": _SK.replace("**rule 917.** the doomed rule\n", ""),
+                  "CHANGELOG.md": "v2: **rule 917.** was folded into 918.\n",
+                  "scripts/macro.py": _PY})
+    _pr1, _ = R.compare(_n1, _p, verbose=False)
+    ok(any("917" in x for x in _pr1),
+       "P8.5  a rule deleted from the LIVE rulebook is CAUGHT even when that release's own "
+       "CHANGELOG line still names it — the token limb read _all_text(), which carried the "
+       "310kB changelog, while the shrink limb beside it read _docs(), which drops it",
+       str(_pr1))
+    ok(not any("918" in x for x in _pr1),
+       "P8.5  and the surviving rule is not false-flagged")
+    # (b) THE NON-REGRESSION. v60 widened this limb to _all_text precisely so C11 could see
+    # pipeline/sources.py (P1.2, the Kenneth French loss). Dropping the changelog must not
+    # drop the .py files with it.
+    _n2 = _mkpkg(_tmp, "pydrop", {"SKILL.md": _SK, "CHANGELOG.md": "v2 notes\n",
+                                  "scripts/macro.py": "def keeper():\n    return 1\n"})
+    _pr2, _ = R.compare(_n2, _p, verbose=False)
+    ok(any("doomed" in x for x in _pr2),
+       "P8.5  a function dropped from a .py file is STILL caught — the CHANGELOG exclusion may "
+       "not undo v60's reason for reading source at all", str(_pr2))
+    _root = os.path.join(_tmp, "prev", "stock-analysis")
+    _txt = R._all_text(_root)
+    ok("def keeper" in _txt and "v1 notes" not in _txt,
+       "P8.5  _all_text keeps the .py files and drops CHANGELOG.md — both properties in one "
+       "corpus, which is the whole of this fix",
+       f"py={'def keeper' in _txt} changelog={'v1 notes' in _txt}")
+finally:
+    shutil.rmtree(_tmp, ignore_errors=True)
+
+print("\n-- v64 / P8.7: ONE price predicate, shared by C12's header limb and C12b's runtime limb")
+ok(C._PRICE.findall("GWW last traded at USD 1,306.3 on the certification run") != [],
+   "P8.7  'USD 1,306.3' is a price to the RUNTIME limb — the 555k-char limb that matters "
+   "required two decimals, so it PASSED a string the header limb FAILED",
+   str(C._PRICE.findall("GWW last traded at USD 1,306.3")))
+ok(C._PRICE.findall("the close was $180.5 that day") != [],
+   "P8.7  and so is '$180.5', which was invisible to all three detectors",
+   str(C._PRICE.findall("the close was $180.5 that day")))
+_tmp = tempfile.mkdtemp()
+try:
+    os.makedirs(os.path.join(_tmp, "references"))
+    open(os.path.join(_tmp, "SKILL.md"), "w").write(
+        "GWW last traded at USD 1,306.3 before the lock.\n")
+    _found = C.contaminated_names(_tmp)
+    ok("GWW" in _found,
+       "P8.7  and the CONTAMINATION MANIFEST rule 224 consults sees it — a one-decimal level in "
+       "a Phase-0 read is a price-blind breach exactly as a two-decimal one is",
+       str(_found))
+finally:
+    shutil.rmtree(_tmp, ignore_errors=True)
+ok(C._PRICE.findall("$10bn floor") == [] and C._PRICE.findall("a $50/month plan") == []
+   and C._PRICE.findall("up 2.5% today") == [] and C._PRICE.findall("$10.5bn cap") == [],
+   "P8.7  a THRESHOLD is still not a price: the widening is one-or-two decimals, not "
+   "one-or-more, and the trailing boundary still refuses a magnitude suffix")
+_v63 = pkg("v63")
+if os.path.exists(_v63):
+    _r63, _t63 = C._extract(_v63)
+    try:
+        _names = sorted(C.contaminated_names(_r63))
+        _undecl = sorted(set(_names) - set(C.DECLARED_WORKED_EXAMPLES))
+    finally:
+        shutil.rmtree(_t63, ignore_errors=True)
+    ok(_names == ["GWW", "MSFT", "PEG", "POOL", "ROL", "TMUS", "WDC"] and _undecl == [],
+       "P8.7  and over the REAL v63 package the widened predicate reports EXACTLY the seven "
+       "declared names it reported before — measured, not argued, because P1.9 and P2.3 are "
+       "both regexes that were argued", f"names={_names} undeclared={_undecl}")
+else:
+    ok(False, "P8.7  the v63 package is not in this tree, so the no-false-positive receipt "
+              "could not be taken — put it back or gate against a package that is here")
+
+print("\n-- v64 / P8.8: C2 must declare the SEGMENTS it examined, not the documents it opened")
+_tmp = tempfile.mkdtemp()
+try:
+    _anch = ("the anchor PRINTS ITS PROVENANCE: GUIDED, CONSENSUS, COMPONENT-BRIDGED, TTM\n")
+    _live = _mkpkg(_tmp, "stock-analysis-v20", {"SKILL.md": _anch})
+    _dead = _mkpkg(_tmp, "stock-analysis-v21",
+                   {"SKILL.md": _anch.replace("PRINTS ITS PROVENANCE", "prints its provenance")})
+    _fl = C.check(package=_live, tree=None, verbose=False)
+    _fd = C.check(package=_dead, tree=None, verbose=False)
+    _c0l = [str(d) for lab, _t, det in _fl if lab == "C0" for d in det]
+    _c0d = [str(d) for lab, _t, det in _fd if lab == "C0" for d in det]
+    ok(any("C2 enum segments" in d for d in _c0d),
+       "P8.8  C2 matching ZERO enumeration segments now FAILS C0 — its declared denominator was "
+       "the DOCUMENT count, so lower-casing the anchored sentence left C2 examining nothing "
+       "while C0 printed 'C2 docs 12 (floor 5)' and the gate PASSed",
+       str(_c0d))
+    ok(not any("C2 enum segments" in d for d in _c0l),
+       "P8.8  and a corpus where the enumeration IS present clears the floor — the denominator "
+       "counts segments matched, so it rises with the ENUMERATIONS table, not with the corpus",
+       str(_c0l))
+    ok("C2 docs" not in str(C.FLOORS) and C.FLOORS["C2 enum segments"] >= 1,
+       "P8.8  and the document count is no longer declared as C2's denominator at all — it was "
+       "C1's and C3's, which is whose it always was", str(sorted(C.FLOORS)))
+finally:
+    shutil.rmtree(_tmp, ignore_errors=True)
+
 print(f"\n  test_regression: {P}/{P+F}")
 sys.exit(1 if F else 0)

@@ -318,7 +318,19 @@ def latest_results_8k(cik, start, end):
     never found, and `(acc, None)` is worse still because it looks like a successful location.
     It now raises and names the window and the forms it saw, exactly as C14 made exhibit_text
     raise and name the files it saw.
+
+    v64 / P8.29. This was the one windowed function in the module that never put its window
+    through _date_str/_window — form4s, mar_article19, mar_governance and sched13 all do — and
+    everything here compares filing dates as STRINGS. So `start='2026-6-1'` excluded every filing
+    in the window by lexicographic order ('2026-06-10' < '2026-6-1') and the function raised
+    "NO item-2.02 8-K between 2026-6-1 and 2026-06-30" over an 8-K that was sitting in the list,
+    with its own evidence line "8-Ks seen in that window: []" empty, so nothing in the message
+    contradicted it — a FALSE raise wearing the shape of a true one. A datetime.date raised a
+    bare TypeError from the `<=` with no .code, which interventions.Handler cannot route (the
+    P7.6 class). This is NOT P4.20 at the same site: P4.20 removed the silent (None, None) and
+    is untouched here; this defect is the un-normalised window feeding it.
     """
+    start, end = _window(start, end, 'latest_results_8k')
     seen = []
     for s in submissions(cik, since=start):
         if not (start <= s['date'] <= end):

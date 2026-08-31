@@ -120,5 +120,48 @@ lax = R.receptivity(revisions=b, strict=False)
 ok(lax["weight"] == "half" and set(lax["missing"]) == {"short", "percentile"},
    "non-strict names exactly what is still missing")
 
+print("\n-- v64 · P8.6: the 30-day drift on a LOSS-MAKING name")
+# A negative denominator inverted the reading, so the one class of name where an estimate
+# revision matters most read exactly backwards — and plausibly.
+_dr = lambda avg, avg30: {"payload": {"estimates": [
+    {"horizon": "fiscal year", "date": "2026-12-31",
+     "eps_estimate_revision_up_trailing_30_days": 3,
+     "eps_estimate_revision_down_trailing_30_days": 1,
+     "eps_estimate_analyst_count": 20,
+     "eps_estimate_average": avg, "eps_estimate_average_30_days_ago": avg30}]}}
+_read = lambda avg, avg30: R.read_revisions(_dr(avg, avg30), as_of="2026-08-30")
+ok(_read(-0.40, -0.50)["drift"] == 0.2,
+   "P8.6  a loss narrowing -0.50 -> -0.40 is a 20% IMPROVEMENT, +0.20 — it published -0.20",
+   str(_read(-0.40, -0.50)["drift"]))
+ok(_read(-0.50, -0.40)["drift"] == -0.25,
+   "P8.6  a loss widening -0.40 -> -0.50 is a 25% DETERIORATION, -0.25 — it published +0.25",
+   str(_read(-0.50, -0.40)["drift"]))
+ok(_read(2.50, 2.00)["drift"] == 0.25,
+   "P8.6  the profitable control 2.00 -> 2.50 is unchanged at +0.25",
+   str(_read(2.50, 2.00)["drift"]))
+raises(lambda: _read(0.10, -0.10), "receptivity.drift_straddles_zero",
+       "P8.6  a swing to profit -0.10 -> +0.10 STRADDLES ZERO and has no percentage change; "
+       "it used to publish -2.00, wrong in sign and meaningless in magnitude")
+raises(lambda: _read(-0.10, 0.10), "receptivity.drift_straddles_zero",
+       "P8.6  and the swing into loss straddles zero the same way")
+raises(lambda: _read(0.30, 0.0), "receptivity.drift_no_base",
+       "P8.6  a zero base is not a base — the ratio is refused, not guessed")
+raises(lambda: _read(0.30, None), "receptivity.no_consensus_average",
+       "P8.6  and an ABSENT 30-days-ago average raises rather than returning a silent None "
+       "inside an otherwise complete dict")
+_z0 = _read(0.30, 0.30)
+_z0b = _z0["drift_basis"] if "drift_basis" in _z0 else "(no drift_basis published)"
+ok(_z0["drift"] == 0.0 and "avg30" in _z0b,
+   "P8.6  a GENUINELY ZERO drift is a real 0.0 with its basis named — the caller can tell it "
+   "from 'not computable', which is the whole point", _z0b)
+_zr = R.read_revisions({"payload": {"estimates": [
+    {"horizon": "fiscal year", "date": "2026-12-31",
+     "eps_estimate_revision_up_trailing_30_days": 0,
+     "eps_estimate_revision_down_trailing_30_days": 0,
+     "eps_estimate_analyst_count": 20}]}}, as_of="2026-08-30")
+_zrb = _zr["drift_basis"] if "drift_basis" in _zr else "(no drift_basis published)"
+ok(_zr["drift"] is None and "NOT COMPUTED" in _zrb,
+   "P8.6  the no-revisions branch says WHY its drift is None instead of just being None", _zrb)
+
 print(f"\n  test_receptivity: {P}/{P+F}")
 sys.exit(1 if F else 0)

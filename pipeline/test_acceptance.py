@@ -97,5 +97,39 @@ ok(not A.informative({"floor_pinned": {"hold": True, "int": True}}), "both, as b
 ok(A.informative({"floor_pinned": {"hold": False, "int": False}, "cap_pinned": {}}),
    "and neither is still informative — the fix must not make everything uninformative")
 
+print("\n-- v64 · P8.4: the verdict must be taken on the number the report PRINTS")
+# The engine returns `f1=round(f1,1)`, so F1 lives on a 0.1 grid. Sweeping ONE hand-picked pair
+# is what let this through for six releases: 92 of the 100 boundary pairs round inward and
+# 4.8/4.3 (asserted above) is one of them. This sweeps all 101x101 ordered pairs.
+_grid = [round(i * 0.1, 1) for i in range(101)]
+_contradictions = []
+for _a in _grid:
+    for _b in _grid:
+        _v = A.compare(inf(_a, .1), inf(_b, .1))
+        if (_v["delta"] <= A.HEADLINE_TOL) != (_v["verdict"] == "PASS"):
+            _contradictions.append((_a, _b, _v["delta"], _v["verdict"]))
+ok(not _contradictions,
+   "P8.4  no ordered pair on the engine's own 0.1 F1 grid is adjudicated against the delta "
+   "its own report line prints — eight pairs printed 'FAIL … |ΔF1| = 0.50 (tol 0.5)'",
+   f"{len(_contradictions)} contradictions, e.g. {_contradictions[:4]}")
+for _a, _b in ((0.6, 1.1), (1.7, 2.2), (3.9, 4.4), (7.8, 8.3)):
+    _v, _w = A.compare(inf(_a, .1), inf(_b, .1)), A.compare(inf(_b, .1), inf(_a, .1))
+    ok(_v["verdict"] == "PASS" and _w["verdict"] == "PASS" and _v["delta"] == 0.5,
+       f"P8.4  {_a}/{_b} and its mirror agree at exactly 0.50, both orders",
+       f"{_v['verdict']} {_w['verdict']} {A.report(_v)}")
+ok(A.compare(inf(4.8, .1), inf(4.2, .1))["verdict"] == "FAIL",
+   "P8.4  and a genuine 0.60 gap still FAILS — the boundary did not move")
+ok(A.HEADLINE_TOL == 0.5 and A.RAW_LEG_TOL == 0.05,
+   "P8.4  THE TOLERANCES ARE UNCHANGED: 0.5 headline, 0.05 raw leg. The fix is to the "
+   "comparison, not to the threshold")
+# The raw limb had the identical split: -0.93 against -0.88 differences to 0.050000000000000044,
+# prints "worst raw leg Δ = 5.0% (tol 5%)", and was adjudicated FAIL (raw).
+_raw = A.compare(flo(-0.93, -0.93), flo(-0.88, -0.88))
+ok(_raw["delta"] == 0.05 and _raw["verdict"] == "PASS (raw)",
+   "P8.4  the RAW-LEG limb is compared on its printed delta too, so the two limbs cannot "
+   "drift apart again", A.report(_raw))
+ok(A.compare(flo(-0.93, -0.93), flo(-0.87, -0.87))["verdict"] == "FAIL (raw)",
+   "P8.4  and a raw pair 6pp apart still fails")
+
 print(f"\n  test_acceptance: {P}/{P+F}")
 sys.exit(1 if F else 0)

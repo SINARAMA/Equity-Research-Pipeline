@@ -48,6 +48,21 @@ _ERROR_PAGE = re.compile(r'<title>\s*(?:[45]\d\d|Forbidden|Access Denied|Not Fou
                          r'|Request Rate Threshold Exceeded'
                          r'|Your Request Originates from an Undeclared Automated Tool', re.I)
 
+class MacroRaise(RuntimeError):
+    """A RuntimeError that interventions.Handler can ROUTE: it carries a stable .code and .klass.
+
+    v64 / P8.27. Every raise in this module was a bare RuntimeError, which the handler reads as
+    code='unclassified' and cannot route to a promoted rule or count across names. The stale-cache
+    condition below is structural, machine-identifiable and recurring — exactly the shape the
+    taxonomy exists to carry — so it is classified AT the raise site. It subclasses RuntimeError
+    so every existing `except RuntimeError` and every existing test still catches it.
+    """
+    def __init__(self, msg, code, klass="STRUCTURAL"):
+        super().__init__(msg)
+        self.code = code
+        self.klass = klass
+
+
 def _payload_ok(path, expect):
     """Is the CACHED file the document we asked for, or an error page wearing its name?
 
@@ -61,18 +76,40 @@ def _payload_ok(path, expect):
     x = open(path, encoding='utf-8', errors='ignore').read()
     return not _ERROR_PAGE.search(x[:4096]) and bool(re.search(expect, x))
 
-def _fetch(url, name, expect):
+def _fetch(url, name, expect, usable=None):
     """curl to the cache and return the PATH. `expect` is REQUIRED — an unvalidated cache is
-    exactly what P4.22 was, and a default marker would be the same hole with a nicer name."""
+    exactly what P4.22 was, and a default marker would be the same hole with a nicer name.
+
+    `usable` is an OPTIONAL second gate on the CACHED file only, for payloads that GROW: it is
+    called with the path and returns None if the cache may be reused, or a one-line reason why it
+    may not. A file can be the right document (`expect`) and still be too old to answer THIS
+    caller's question — see P8.27 at treasury_series.
+    """
     _ensure_cache()
     p = os.path.join(_C, name)
+    stale = ''
     if _payload_ok(p, expect):
-        return p
+        why = usable(p) if usable is not None else None
+        if why is None:
+            return p
+        stale = why                            # a real document, but not one that covers this as_of
     try:
         subprocess.run(['curl', '-sS', '-L', '--fail', '-A', 'Mozilla/5.0', url, '-o', p], check=True)
     except (subprocess.CalledProcessError, OSError) as e:
         if os.path.exists(p):
             os.remove(p)                      # never cache a failure: it is served forever after
+        # v64 / P8.27. A stale-but-valid cache that cannot be refreshed is NOT the same failure as
+        # an empty cache, and it must not be served: serving it is how a print from 24 days before
+        # as_of reached Ke. It is raised, classified, and the message says which of the two
+        # happened, because the operator's next move differs (retry vs. state the date used).
+        if stale:
+            raise MacroRaise(f"macro: the cached {name} is STALE for this as_of ({stale}) and the "
+                             f"re-fetch of {url} FAILED ({type(e).__name__}: {e}). The cache was NOT "
+                             f"served: a monthly treasury file GROWS through the month, so serving it "
+                             f"would return a print dated before as_of as though it were the last one. "
+                             f"Restore network and re-run, or state in the memo which print date you "
+                             f"used and why — never a silently truncated series.",
+                             code="macro.treasury_cache_stale") from e
         raise RuntimeError(f"macro: FETCH FAILED for {url} ({type(e).__name__}: {e}). Nothing was "
                            f"cached. Retry once, or take the documented fallback for this input and "
                            f"say in the memo that it was unavailable — never continue on None.") from e
@@ -85,8 +122,8 @@ def _fetch(url, name, expect):
                            f"cached, so a retry is a real retry.")
     return p
 
-def _get(url, name, expect):
-    return open(_fetch(url, name, expect), encoding='utf-8', errors='ignore').read()
+def _get(url, name, expect, usable=None):
+    return open(_fetch(url, name, expect, usable), encoding='utf-8', errors='ignore').read()
 
 def _get_path(url, name, expect):
     """Binary-safe sibling of _get: downloads to the cache and returns the PATH.
@@ -133,7 +170,8 @@ def treasury_series(as_of, month=None):
     month = month or a.strftime('%Y%m')
     x = _get("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml"
              f"?data=daily_treasury_yield_curve&field_tdr_date_value_month={month}",
-             f"ust_{month}.xml", expect=r'<feed[\s>]|<d:NEW_DATE')
+             f"ust_{month}.xml", expect=r'<feed[\s>]|<d:NEW_DATE',
+             usable=lambda p: _month_file_covers(p, a, month))
     entries = re.findall(r'<entry\b.*?</entry>', x, flags=re.S)
     if not entries and re.search(r'<d:NEW_DATE', x):
         raise RuntimeError(f"treasury_series({month}): the feed carries <d:NEW_DATE> elements but no "

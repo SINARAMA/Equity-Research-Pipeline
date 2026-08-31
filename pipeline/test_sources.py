@@ -424,13 +424,21 @@ ok(R.read_short_interest({"data": {"results": _si_rows}},
 ok("never returns a partial silently" in " ".join(S.read_short_interest_page.__doc__.split()),
    "P5.12: sources' sibling reader still documents the contract receptivity now keeps")
 
+# v64 · P8.6: the two consensus averages were added to this P4.3 fixture. They are not what
+# P4.3 tests — its assertions (fy_end and breadth, below) are untouched — but read_revisions
+# now RAISES `no_consensus_average` on a row that carries none, where it used to return a
+# silent drift=None, so a fixture with revision counts and no averages is no longer a
+# well-formed EARNINGS_ESTIMATES row. Both are positive and 30 days apart, so the drift they
+# imply is a plain +1%.
 _fy = {"payload": {"estimates": [
     {"horizon": "fiscal year", "date": "2024-12-31", "eps_estimate_analyst_count": 20,
      "eps_estimate_revision_up_trailing_30_days": 9,
-     "eps_estimate_revision_down_trailing_30_days": 1},
+     "eps_estimate_revision_down_trailing_30_days": 1,
+     "eps_estimate_average": 10.10, "eps_estimate_average_30_days_ago": 10.00},
     {"horizon": "fiscal year", "date": "2026-12-31", "eps_estimate_analyst_count": 20,
      "eps_estimate_revision_up_trailing_30_days": 1,
-     "eps_estimate_revision_down_trailing_30_days": 9}]}}
+     "eps_estimate_revision_down_trailing_30_days": 9,
+     "eps_estimate_average": 12.12, "eps_estimate_average_30_days_ago": 12.00}]}}
 try:
     _got = R.read_revisions(_fy)
     ok(False, "P4.3: read_revisions with no as_of RAISES — the wall clock used to SELECT THE "
@@ -447,6 +455,30 @@ ok(_b24["fy_end"] == "2024-12-31" and _b24["breadth"] == 0.8,
    f"{_b24['fy_end']} {_b24['breadth']}")
 ok(R.read_revisions(_fy, as_of="2026-06-30")["breadth"] == -0.8,
    "P4.3: and the 2026 run still reads 2026 — the date is an input now, not the clock")
+
+print("\n-- v64 · P8.9: a per-RUN total is not tested against a per-DAY cap")
+_25 = S.plan(["consensus_estimates"] * 25)
+ok(_25["alpha_vantage_calls"] == 25 and not _25["within_budget"],
+   "P8.9  a single run costing 25 Alpha Vantage calls — FIVE TIMES the hard single-run "
+   "ceiling of 5 — is OUT of budget; it reported within_budget=True against the 25/DAY cap",
+   str(_25["alpha_vantage_calls"]) + " calls, within_budget=" + str(_25["within_budget"]))
+_ceil = S.ALPHA_VANTAGE_RUN_CEILING if hasattr(S, "ALPHA_VANTAGE_RUN_CEILING") else None
+ok(_ceil == 5,
+   "P8.9  the run ceiling is a NAMED constant, in one place, so whoever closes P7.4 (the "
+   "open 5-vs-3 contradiction) changes one number", str(_ceil))
+_5 = S.plan(["consensus_estimates"] * 5)
+ok(_5["within_budget"] and not S.plan(["consensus_estimates"] * 6)["within_budget"],
+   "P8.9  5 is AT the ceiling and passes; 6 does not — the boolean can now bind")
+_units = {_25[k] for k in ("alpha_vantage_run_ceiling", "alpha_vantage_daily_cap") if k in _25}
+ok(_units == {5, 25} and ("alpha_vantage_cap_unit" in _25)
+   and _25["alpha_vantage_cap_unit"] == "day",
+   "P8.9  the run ceiling and the DAILY cap are reported as two separate, named, differing "
+   "numbers — the confusion was that one figure served for both", str(sorted(_units)))
+_b89 = S.route_c_budget()
+ok(("run_ceiling" in _b89) and ("within_run_ceiling" in _b89)
+   and _b89["run_ceiling"] == 5 and _b89["within_run_ceiling"] and _b89["names_per_day"] == 8,
+   "P8.9  route (c) costs 3 of a 5-call run ceiling AND still runs 8 names against the 25/day "
+   "cap — two questions, two answers, neither doing the other's job", str(_b89))
 
 print(f"\n  test_sources: {P}/{P+F}")
 sys.exit(1 if F else 0)

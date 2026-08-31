@@ -11,9 +11,15 @@ the stock and its matched benchmark (SPY or QQQ), both exported from the worksta
     print(return_windows(d, p, bd, bp))    # 1m/3m/6m/1y/2y/3y stock vs benchmark
     print(reaction_cycles(d, p, ['2026-08-07', ...]))   # pre-5 / day / post-5 around prints
 
-Qualification (company leg): depth >= max(20%, 0.75 x trailing-3-yr annualized sigma at the peak).
+Qualification (company leg): depth >= max(20%, 0.75 x trailing-3-yr annualized sigma at the peak), compared
+at a band tolerance (v64 / P8.32), and None where that sigma is unmeasurable (v64 / P8.28) — an unmeasured
+sigma is not a low one.
 Market leg: benchmark drawdown inside the window >= 5% (SPY) or 8% (QQQ). Recovery = days from trough to the
-first close at or above the rolling trailing-2-year high (i.e. the episode's end), None if not yet recovered.
+first close at or above THE EPISODE'S OWN PEAK (i.e. the episode's end), None if not yet recovered.
+v64 / P8.25: this line said "at or above the rolling trailing-2-year high", and the code did that — a
+drawdown that merely stopped falling for two years reached the DECAYED rolling high without regaining
+anything and was stamped COMPLETED. The docstring and SKILL.md:1062 disagreed and the RULE GOVERNS, so both
+the sentence and the comparison now name the episode's own peak.
 Depth never feeds a score — the table is recovery evidence and stress context.
 """
 import bisect, math, statistics, datetime as dt
@@ -49,23 +55,60 @@ def _bench_move(bd, bp, a, b):
         hi = max(hi, p); mdd = min(mdd, p / hi - 1)
     return w[-1][1] / w[0][1] - 1, mdd
 
+# v64 / P8.32. The band comparisons below were bare float `>` / `<=`, so a drawdown of exactly
+# 20.00% was dropped from the pool: 80.0/100.0-1 is -0.19999999999999996, `depth > -min_depth`
+# was True, and the episode the rule ADMITS at the boundary came back as []. One cent deeper it
+# existed and qualified. research.md:17's company leg fires AT max(20%, 0.75 sigma) and
+# scoring.md:296 states the convention explicitly — a band boundary is decided by the rule, not
+# by the binary representation of a decimal — so every band test here now carries this tolerance.
+_BAND_TOL = 1e-9
+
 def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=0.05):
     eps = []; cur = None
     for i, (d, p) in enumerate(zip(dates, px)):
         j = bisect.bisect_left(dates, d - dt.timedelta(days=730))
-        hi = max(px[j:i + 1]); dd = p / hi - 1
-        if dd < 0 and cur is None:
-            cur = dict(peak_date=dates[px.index(hi, j, i + 1)], peak=hi, trough_date=d, trough=p, depth=dd, end=None)
-        elif cur is not None:
-            if dd < cur['depth']: cur.update(trough_date=d, trough=p, depth=dd)
-            if dd >= 0: cur['end'] = d; eps.append(cur); cur = None
+        hi = max(px[j:i + 1]); dd = p / hi - 1          # the ROLLING high — episode DETECTION only
+        if cur is None:
+            if dd < 0:
+                cur = dict(peak_date=dates[px.index(hi, j, i + 1)], peak=hi, trough_date=d, trough=p, depth=dd, end=None)
+        else:
+            # v64 / P8.26. depth was `dd`, measured against the ROLLING trailing-2-year high, while
+            # `peak` stayed frozen at the episode's start, so on any episode running longer than 730
+            # days the row's own three numbers did not reconcile: a 100.00 -> 40.00 decline over 784
+            # days printed depth -58.89% beside a peak and a trough whose ratio is -60.00%, 1.11pp
+            # apart. depth feeds company_leg, rel_depth and rule 210's analogue, so the row disagreed
+            # with itself in all three places it is used. It is measured from the episode's OWN peak
+            # now (research.md:17 — one episode, one high), and the rolling high is kept for
+            # DETECTION only, on the line above.
+            depth = p / cur['peak'] - 1
+            if depth < cur['depth']: cur.update(trough_date=d, trough=p, depth=depth)
+            # v64 / P8.25. This closed the episode on `dd >= 0` — the price matching the ROLLING
+            # trailing-2-year high, which decays to the price itself once a drawdown has sat still
+            # for two years. A -50% episode from a 105.00 peak that ground back to 73.50 and never
+            # regained 105.00 was therefore stamped COMPLETED with recovery_days=683 at a price
+            # 37% below its own peak. SKILL.md:1062: "the analogue = the worst COMPLETED episode's
+            # depth ... Completed, because an open episode's trough is just a recent low and using
+            # it is circular" — so rule 210's analogue was handed the open, circular object the
+            # rule exists to exclude (36.75 against 57.33 from the only episode that did regain its
+            # peak, 56% apart, applied as a cap on the bear horizon price inside the 60%-weight
+            # hold leg). Recovery is regaining the episode's OWN peak now; short of that, end and
+            # recovery_days stay None and the row reads "not recovered".
+            if p >= cur['peak']: cur['end'] = d; eps.append(cur); cur = None
     if cur: eps.append(cur)
     out = []
     for e in eps:
-        s = _sigma3(dates, px, e['peak_date']); bar = max(0.20, 0.75 * s) if s == s else 0.20
+        # v64 / P8.28. This was `bar = max(0.20, 0.75 * s) if s == s else 0.20`, which scored an
+        # UNMEASURABLE sigma as the floor — i.e. as the measured claim "sigma <= 26.7%". On one
+        # seeded 63%-sigma name a -35.0% drawdown qualified for the company leg (sigma nan at that
+        # peak, bar 20%) while a -32.7% drawdown on the same issuer did not (sigma 63%, bar 48%),
+        # the ranking decided by whether sigma could be measured rather than by the drawdown. That
+        # is the P4.17 class one line above the P4.17 fix: an unmeasured quantity became a measured
+        # one. bar and company_leg are None when sigma is unmeasurable, and episode_table names it.
+        s = _sigma3(dates, px, e['peak_date']); bar = max(0.20, 0.75 * s) if s == s else None
         bm, bmdd = _bench_move(bd, bp, e['peak_date'], e['trough_date']) if bd else (float('nan'), float('nan'))
-        company_leg = e['depth'] <= -bar; market_leg = (bmdd <= -bench_bar) if bmdd == bmdd else False
-        if e['depth'] > -min_depth and not market_leg: continue
+        company_leg = (e['depth'] <= -bar + _BAND_TOL) if bar is not None else None
+        market_leg = (bmdd <= -bench_bar + _BAND_TOL) if bmdd == bmdd else False
+        if e['depth'] > -min_depth + _BAND_TOL and not market_leg: continue
         # v61 / P4.17. rel_depth was `e['depth'] - (bm if bm == bm else 0.0)`, which SUBSTITUTES
         # a flat benchmark when the benchmark move is unavailable (no bd/bp passed, or no
         # benchmark bar inside the window) and reports the ABSOLUTE depth in the RELATIVE
@@ -87,7 +130,16 @@ def episode_table(eps):
         # absolute depth in this column, which a reader cannot tell from a flat benchmark.
         rel = f"{e['rel_depth']*100:.0f}%" if e['rel_depth'] is not None else 'n/a (no benchmark)'
         bmv = f"{e['bench_move']*100:+.1f}% ({e['bench_mdd']*100:.1f}%)" if e['bench_move'] == e['bench_move'] else 'n/a (no benchmark)'
-        lines.append(f"| {e['peak_date']} {e['peak']:.2f} → {e['trough_date']} {e['trough']:.2f} | {e['depth']*100:.0f}% | {bmv} | {rel} | {e['sigma3']*100:.0f}% / {e['bar']*100:.0f}% | {'company' if e['company_leg'] else ''}{'+market' if e['market_leg'] else ''} | {e['recovery_days'] if e['recovery_days'] is not None else 'not recovered'} |")
+        # v64 / P8.28: an unmeasurable sigma is NAMED here, in both the bar column and the leg
+        # column. The bar used to print `20%` — the floor, wearing the look of a measured
+        # threshold — and the leg column printed `company` off a bar nobody had measured. This is
+        # what P4.17 did for rel_depth two columns to the left, and it is the same reader who is
+        # protected: a blank leg cell means "did not qualify", so an unmeasured one cannot be blank.
+        sig = (f"{e['sigma3']*100:.0f}% / {e['bar']*100:.0f}%" if e['bar'] is not None
+               else 'n/a (σ unmeasurable)')
+        leg = ('n/a (σ unmeasurable)' if e['company_leg'] is None
+               else ('company' if e['company_leg'] else ''))
+        lines.append(f"| {e['peak_date']} {e['peak']:.2f} → {e['trough_date']} {e['trough']:.2f} | {e['depth']*100:.0f}% | {bmv} | {rel} | {sig} | {leg}{'+market' if e['market_leg'] else ''} | {e['recovery_days'] if e['recovery_days'] is not None else 'not recovered'} |")
     return '\n'.join(lines)
 
 def return_windows(dates, px, bd=None, bp=None):

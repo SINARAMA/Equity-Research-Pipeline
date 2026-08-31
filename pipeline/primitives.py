@@ -1113,6 +1113,31 @@ def _series(facts, names, unit):
 
 
 IDENTITY_WINDOW_YEARS = 10
+EPS_MIN_DECIMALS = 2       # US GAAP per-share amounts are printed to at least cents
+
+
+def _print_decimals(vals, minimum=EPS_MIN_DECIMALS):
+    """The decimal granularity of a PRINTED series, taken across the whole series.
+
+    v64 / P8.10: the rounding guard below used to read this off ONE value with
+    `len(str(e).split(".")[1])`, and a float cannot carry a trailing zero -- str(0.20) is
+    '0.2'. So $0.20 was read as a one-decimal print and $0.21 as a two-decimal one, in the
+    same series, from the same filer, on the same tag. Print precision is a property of
+    the TAG, not of a value, so it is derived once from the MAXIMUM decimals observed
+    anywhere in the series (a trailing zero is unrecoverable from any single float, but
+    the series recovers it) and floored at `minimum`, which is what SKILL.md:610 asserts
+    when it says a two-decimal $0.20 print resolves +/-2.5% and is therefore testable.
+    Decimal(repr(v)) is used rather than str().split("."), which returns 0 decimals for
+    anything Python prints in exponent form.
+    """
+    from decimal import Decimal
+    obs = [max(0, -Decimal(repr(float(v))).as_tuple().exponent) for v in vals]
+    if not obs:
+        raise SourcingRaise(
+            "cannot derive the print precision of an empty per-share series — the "
+            "rounding guard has no granularity to work from. Source the series first",
+            "STRUCTURAL", "per_share", code="per_share.print_precision_unknown")
+    return max([minimum] + obs)
 
 
 def per_share_identity(facts, tag="EarningsPerShareDiluted", window_years=IDENTITY_WINDOW_YEARS):
@@ -1126,6 +1151,8 @@ def per_share_identity(facts, tag="EarningsPerShareDiluted", window_years=IDENTI
         resolution and the identity CANNOT be checked there. Without this guard POOL --
         a control that never split -- produced two breaks. Same instrument as
         consensus.bias_and_resolution: never assert what the rounding cannot resolve.
+        The granularity is read from the SERIES (`_print_decimals`), never from a single
+        value: v64 / P8.10, str(0.20) == '0.2'.
 
       * SCALE vs CONVENTION. POOL's 2009 rows tag shares in THOUSANDS (48,863) where
         every later row uses units (48,864,000), giving a ratio of 1/1000. That is an
@@ -1161,13 +1188,24 @@ def per_share_identity(facts, tag="EarningsPerShareDiluted", window_years=IDENTI
 
     breaks, scale, unresolvable, checked, out_of_window = [], [], [], 0, []
     reconciliation = []
+    # v64 / P8.10: `dec` was computed INSIDE this loop as
+    # `len(str(e).split(".")[1]) if "." in str(e) else 0`, per value. A float cannot carry
+    # a trailing zero, so a quarter printing $0.20 came back '0.2' -> dec 1 -> res 25% ->
+    # floor max(0.05, 0.50) = 0.50, while the same quarter at $0.21 got dec 2 -> floor
+    # 0.05. The blocking threshold swung TEN-FOLD on the value's last digit, inside one
+    # series, and a TAGGED 15:1 break at EPS $0.10 (ratio 1/15, |ratio-1| = 0.933 against
+    # a floor of 1.00) was RELEASED CLEAN -- the ORLY 15x error rule 40c depends on this
+    # check to catch. The granularity is a property of the TAG, so it is derived ONCE from
+    # the whole series and floored at cents. POOL 2011Q1 (EPS -0.01) is a two-decimal print
+    # under both readings and its verdict is unchanged: res 50%, floor 1.00, UNRESOLVABLE.
+    dec = _print_decimals(eps.values())
+    res_tick = 10 ** -dec / 2
     for k in periods:
         e, s_, n = eps[k], sh[k], ni[k]
         if not n or not s_ or not e:
             continue
         in_window = (not cutoff) or k[1] >= cutoff
-        dec = len(str(e).split(".")[1]) if "." in str(e) else 0
-        res = (10 ** -dec / 2) / abs(e)          # what this print can actually resolve
+        res = res_tick / abs(e)                  # what this print can actually resolve
         checked += 1
         ratio = (e * s_) / n
         # A residual is only assertable when it exceeds BOTH the tolerance and twice the
