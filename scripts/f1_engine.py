@@ -1,0 +1,634 @@
+"""
+stock-analysis v37 — f1_engine (rule 217): THE DETERMINISTIC LAYER, IN CODE.
+
+WHY THIS FILE EXISTS. Every acceptance failure to date — v33's cap-manufactured
+6.0=6.0 over a 14.3% base gap, v34's floor-manufactured 0.0=0.0 over a 77.7%
+floor gap — decomposed into the same species of defect: an arithmetic step or a
+combination rule specified in prose and re-derived per run by a language model.
+The ÷2 that lived in a worked example. A beta stack with no precedence order. An
+unnamed ddof. An unnamed bias channel. None of these was an analytical
+disagreement; two competent readers simply rebuilt the pipeline twice and the
+prose under-determined it. The rulebook's own maxim — "you cannot fix this by
+instructing the model to be more careful" — had been applied only to constants.
+This file applies it to the pipeline.
+
+THE MANDATE (rule 217). A run's judgment surface produces an INPUTS dict
+(paths, probabilities, references, guides, defect citations — the things rules
+license judgment on). EVERYTHING downstream of that surface — the beta blend
+and band, the discount rates, the rule-213 weighting and locked values, the NTM
+straddle and glide, the warranted multiple, all three exit multiples, horizon
+prices, the 209/209a adequacy test, both PW legs, the anchor-table subscores,
+F1 with its n/m redistribution and cap/floor handling, and the whole mandatory
+sensitivity suite — comes from run() below. Hand-deriving an engine-owned
+quantity is a defect of the same class as restating a constant. Method cells
+(DCF / RI / mid-cycle / EPV values) come from valuation_model's functions —
+also code — and enter here as inputs.
+
+CONTROLS. selftest() reproduces the WDC acceptance pair's published downstream
+chain (run-log entry #11) exactly — the rule-203 pattern: real, spent-name
+numbers embedded as certification controls, never as targets for a live run.
+The conformance gate (rule 214) calls selftest(); a FAIL stops every run.
+
+INPUTS SCHEMA (all judgment/sourcing upstream; billions or per-share as noted):
+  price, shares, divs_window                      # post-lock; $/share
+  probs = {"bear","base","bull"}                  # from probabilities(moves)
+  g1_cells, g2_cells = {"bear","base","bull"}     # group AVERAGE $/share values
+  weight_steps = [{"against":"G1"|"G2","defect":str}, ...]   # rule 213
+  ntm_today, ntm_horizon = {"bear","base","bull"} # per-share metric, day-count straddle
+  current_mult                                    # price / ntm_today[base-basis]
+  exits inputs: own_trough, pct75, eps_cut, full_scale, c, bull_choice,
+                bull_named_argument
+  references = {"floor","analogue","mib"}         # 209 references, $/share
+  cap_bound (rule 206), recognition_share         # for c=0 print condition
+"""
+
+import datetime as _dt
+from constants import (W_E, W_Q, E_HOLD, E_INT, E_ASYM, E_HOLD_NM, E_INT_NM,
+                       PRIOR, PROB_STEP, GROUP_W_START, GROUP_W_STEP, GROUP_W_CAP,
+                       BEAR_FLOOR_MULT, E_CAP, C_DEFAULT)
+from valuation_model import (_interp, T_HOLD, T_INT, T_ASYM, bear_exit_multiple, dcf,
+                             _assert_decimal_rate)
+
+SCEN = ("bear", "base", "bull")
+
+# ---------------------------------------------------------------- 202c: beta
+
+def beta_blend(own_5y_daily, industry_sources, override_fired,
+               other_named_estimates=(), band_half=0.15):
+    """Rule 202/202c. industry_sources: the named apposite-basis (VW for a
+    large cap) relevered figures — the composite is their MEAN, never a lean.
+    override_fired: the >~3x cap / >~2% index-weight trigger, assessed at
+    Phase 0b on every route (route (c): ratio-only, computed in code).
+    The band is +/-band_half widened to span every named estimate KNOWN AT LOCK
+    (v36, tabletop-1): pass pre-lock estimates only in other_named_estimates; a
+    post-lock corroboration figure prints beside the band, never inside it."""
+    industry = sum(industry_sources) / len(industry_sources)
+    beta = industry if override_fired else 0.5 * own_5y_daily + 0.5 * industry
+    named = [own_5y_daily, *industry_sources, *other_named_estimates]
+    lo = min(beta - band_half, *named)
+    hi = max(beta + band_half, *named)
+    return dict(beta=round(beta, 2), industry_composite=round(industry, 4),
+                band=(round(lo, 2), round(hi, 2)), override_fired=override_fired)
+
+
+def rates(rf, beta, erp, crp=0.0, size=0.0, illiq=0.0,
+          kd_pretax=0.0, tax=0.0, w_debt=0.0):
+    """Ke + WACC from the build-up (valuation.md §5, 211b pins). Every rate here is a
+    DECIMAL: 4.25% is 0.0425, a +1.0pp size premium is 0.01.
+
+    v61 / P4.15: this is one end of a real units boundary — `macro.py` emits PERCENT and
+    this function consumed decimals, with no guard on either side. `rates(4.25, 1.10, 4.33)`
+    returned ke = 9.013 (a 901% cost of equity) and every downstream object built on it
+    looked ordinary. The check is shared with valuation_model so the rule lives once."""
+    _assert_decimal_rate("rates(): rf", rf)
+    _assert_decimal_rate("rates(): erp", erp, allow_zero=True)
+    _assert_decimal_rate("rates(): crp", crp, allow_zero=True)
+    _assert_decimal_rate("rates(): size", size, allow_zero=True)
+    _assert_decimal_rate("rates(): illiq", illiq, allow_zero=True)
+    _assert_decimal_rate("rates(): kd_pretax", kd_pretax, allow_zero=True)
+    ke = rf + beta * erp + crp + size + illiq
+    wacc = ke * (1 - w_debt) + kd_pretax * (1 - tax) * w_debt
+    return dict(ke=ke, wacc=wacc)
+
+# ---------------------------------------------------------------- 207b: windows
+
+def ntm_weights(from_date, fy_end_next):
+    """Day-count pro-rata straddle (207b, v35). fy_end_next = the first fiscal
+    year-end strictly after from_date. Returns (w_current_fy, w_next_fy)."""
+    if isinstance(from_date, str):
+        from_date = _dt.date.fromisoformat(from_date)
+    if isinstance(fy_end_next, str):
+        fy_end_next = _dt.date.fromisoformat(fy_end_next)
+    days = (fy_end_next - from_date).days
+    if not 0 < days <= 365:
+        raise ValueError("fy_end_next must be the first FY end within 365 days after from_date")
+    w1 = days / 365.0
+    return (w1, 1.0 - w1)
+
+
+def glide_quarters(guided_q_yoy, next_fy_yoy, n_remaining=3):
+    """197-q default glide (v35): YoY fading linearly from the guided quarter's
+    rate to the base path's next-FY rate, reaching it one step past year-end."""
+    step = (next_fy_yoy - guided_q_yoy) / (n_remaining + 1)
+    return [guided_q_yoy + step * (i + 1) for i in range(n_remaining)]
+
+# ---------------------------------------------------------------- 213: weighting
+
+def group_lock(g1_cells, g2_cells, weight_steps):
+    """Rule 213. Weights start 50/50; each step = one 5pp increment citing one
+    closed-list defect against a group; hard cap 60/40; the 50/50 values print
+    beside the chosen ones. Raises past the cap — a group worse than 60/40 is
+    an inadmissible method, not a heavier penalty."""
+    w1 = GROUP_W_START[0]
+    for s in weight_steps:
+        if not s.get("defect"):
+            raise ValueError("rule 213: every weight step must cite a closed-list defect")
+        # v61 / P4.18. `s["against"]` was never validated and the increment read
+        # `+STEP if s["against"] == "G2" else -STEP`, so EVERY value that was not the exact
+        # string "G2" -- "g2", "G-2", "G2 ", a typo, a None -- moved the weight the OTHER
+        # WAY and was indistinguishable from a deliberate step against G1. Measured: a step
+        # citing "g2" produced 0.45/0.55 and a base of 3.1 where "G2" produces 0.55/0.45 and
+        # 2.9, with the closed-list defect check passing on both. A group name that is not
+        # a group is a mis-specification, and the two groups are the closed list.
+        if s.get("against") not in ("G1", "G2"):
+            raise ValueError(
+                f"rule 213: weight step names against={s.get('against')!r}; the only group "
+                f"names are 'G1' and 'G2' (case-sensitive). Until v61 anything else was "
+                f"silently read as a step against G1 -- the OPPOSITE tilt from 'g2'.")
+        w1 += GROUP_W_STEP if s["against"] == "G2" else -GROUP_W_STEP
+    hi, lo = GROUP_W_CAP
+    if not (lo - 1e-9 <= w1 <= hi + 1e-9):
+        raise ValueError(f"rule 213: weights {w1:.2f}/{1-w1:.2f} exceed the 60/40 cap")
+    locked = {k: w1 * g1_cells[k] + (1 - w1) * g2_cells[k] for k in SCEN}
+    fifty = {k: 0.5 * g1_cells[k] + 0.5 * g2_cells[k] for k in SCEN}
+    spread = (max(g1_cells["base"], g2_cells["base"]) /
+              min(g1_cells["base"], g2_cells["base"]) - 1)
+    return dict(weights=(round(w1, 2), round(1 - w1, 2)), locked=locked,
+                fifty_fifty=fifty, spread=spread,
+                defects=[s["defect"] for s in weight_steps])
+
+# ---------------------------------------------------------------- probabilities
+
+def assert_distribution(p, where):
+    """Rule 208's distribution test, in ONE place (v61 / P4.7).
+
+    It used to live only at the bottom of probabilities(), which meant it guarded the
+    LEDGER path and nothing else -- and run() takes a caller-supplied `probs` dict that
+    skips probabilities() entirely. A hand-written {"bear":.25,"base":.50,"bull":.20}
+    (0.95, a scenario quietly worth 5% of nothing) ran clean end to end and moved F1 from
+    6.1 to 5.6: every probability-weighted object -- both PW legs, the horizon prices,
+    the intrinsic leg -- is a weighted SUM, so a short distribution shrinks all of them
+    together and nothing looks wrong. Both entry points now run the same three checks."""
+    if not isinstance(p, dict) or set(p) != set(SCEN):
+        raise ValueError(
+            f"rule 208 ({where}): probabilities must be a dict over exactly {list(SCEN)}; "
+            f"got {p!r}. Build them with probabilities(moves) or state all three.")
+    total = sum(p.values())
+    if abs(total - 1.0) > 1e-9 or min(p.values()) < -1e-9:
+        raise ValueError(
+            f"rule 208 ({where}): probabilities must stay a distribution — {p} sums to "
+            f"{total:.4f} with minimum {min(p.values())}. Every PW object is a weighted sum, "
+            f"so a short distribution silently shrinks all of them (0.95 measured at F1 "
+            f"6.1 -> 5.6). Fix the ledger; do not renormalise a typo.")
+    return p
+
+
+def probabilities(moves):
+    """25/50/25 prior + 5pp ledger moves (rule 208). moves: [{"from","to","pp",
+    "evidence","source"}]; each move must carry evidence + a dated source."""
+    p = dict(PRIOR)
+    for m in moves:
+        if abs(abs(m["pp"]) - PROB_STEP) > 1e-9:
+            raise ValueError("rule 208: moves happen in 5pp increments")
+        if not (m.get("evidence") and m.get("source")):
+            raise ValueError("rule 208: every move cites dated evidence")
+        p[m["from"]] -= PROB_STEP
+        p[m["to"]] += PROB_STEP
+    return assert_distribution(p, "probabilities(moves)")
+
+# ---------------------------------------------------------------- rule 40: exits
+
+def exit_multiples(current_mult, warranted, own_trough, eps_cut, full_scale,
+                   c, bull_choice=None, bull_named_argument=False, pct75=None):
+    """All three exits (rule 40/40c, C18). bull_choice: the leg's bull multiple;
+    engine enforces the cap and the C18 ordering clause."""
+    bear = bear_exit_multiple(current_mult, warranted, own_trough, eps_cut, full_scale)
+    base = current_mult + c * (warranted - current_mult)
+    cap = max(pct75 if pct75 is not None else warranted, warranted)
+    bull = bull_choice if bull_choice is not None else min(cap, max(base, warranted))
+    if bull > cap + 1e-9 and not bull_named_argument:
+        raise ValueError("rule 40: bull exit above max(75th pct, warranted) needs a named structural argument")
+    if bull < base - 1e-9:
+        if not bull_named_argument:
+            raise ValueError("C18: the cap computes below the base exit (inverted); "
+                             "the named-structural-argument escape must govern — set it, with the argument printed")
+        bull = max(bull, base)
+    return dict(bear=bear, base=base, bull=bull, cap=cap)
+
+# ---------------------------------------------------------------- 209/209a
+
+def adequacy(bear_iv, floor, analogue, mib, price):
+    """Two-sided bear adequacy test (209/209a). Returns the outcome and the
+    value the bear leg carries forward. Mechanical given the three references;
+    the 'one re-run' of a failing bear is judgment and happens upstream — this
+    is the test applied to the bear as (re-)submitted."""
+    refs = {"floor": floor, "analogue": analogue, "mib": mib}
+    deepest = min(refs.values())
+    shallowest = max(refs.values())
+    if deepest - 1e-9 <= bear_iv <= shallowest + 1e-9:
+        return dict(outcome="stands", bear=bear_iv, deepest=deepest,
+                    shallowest=shallowest, refs=refs, replaced_with=None)
+    if bear_iv < deepest:
+        target_name = min(refs, key=refs.get)
+        return dict(outcome="replaced_deepest", bear=deepest, deepest=deepest,
+                    shallowest=shallowest, refs=refs, replaced_with=target_name)
+    # bear above the shallowest reference
+    if shallowest >= price:  # backstop: shallowest reference below price
+        below = {k: v for k, v in refs.items() if v < price}
+        if not below:
+            return dict(outcome="n_m", bear=None, deepest=deepest,
+                        shallowest=shallowest, refs=refs, replaced_with=None)
+        k = max(below, key=below.get)  # SHALLOWEST reference below price (209a-ii)
+        return dict(outcome="replaced_backstop", bear=below[k], deepest=deepest,
+                    shallowest=shallowest, refs=refs, replaced_with=k)
+    k = max(refs, key=refs.get)
+    return dict(outcome="replaced_shallowest", bear=shallowest, deepest=deepest,
+                shallowest=shallowest, refs=refs, replaced_with=k)
+
+# ---------------------------------------------------------------- F1 core
+
+def _floor_pinned(x, table):
+    return x <= table[0][0] + 1e-12
+
+
+def f1_block(price, locked, hp_prices, divs, probs, cap_bound=False):
+    """PW legs, subscores, asymmetry with 209a(iii) n/m redistribution, cap and
+    floor handling. hp_prices: horizon prices EXCLUDING dividends; divs added
+    here once. Returns every printable object, raw PW values included so the
+    F7 / F7-floor prints can never go dark."""
+    pw6 = sum(probs[k] * (hp_prices[k] + divs - price) / price for k in SCEN)
+    pwiv = sum(probs[k] * locked[k] for k in SCEN)
+    pwiv_ret = pwiv / price - 1
+    hold_s = _interp(pw6, T_HOLD)
+    int_s = _interp(pwiv_ret, T_INT)
+    # v37 / rule 209b (C2, entry #13). The branch test used to be
+    # `bear < price < bull`, which sent BOTH out-of-range sides to n/m. Combined with a
+    # T_ASYM that bottomed out at 0 beneath ratio 0.5, that made F1 discontinuous and
+    # NON-MONOTONE in the locked bull: a bull just above price scored 0 at a 15% weight,
+    # while a bull just below it went n/m and recovered E / 0.85 (POOL: $188.16 -> 3.0,
+    # $187.20 -> 3.5). The sides are now split by CASE, not by "out of range":
+    #   price <= bear  -> n/m + redistribution. Favourable AND unmeasurable; 209a(iii).
+    #   price >  bear  -> defined. The ratio goes negative at and above the bull and
+    #                     T_ASYM (continuous through the origin) floors it at 0.
+    if price > locked["bear"]:
+        ratio = (locked["bull"] - price) / (price - locked["bear"])
+        asym_s = _interp(ratio, T_ASYM)
+        e = E_HOLD * hold_s + E_INT * int_s + E_ASYM * asym_s
+        asym = dict(status="defined", ratio=ratio, subscore=asym_s,
+                    above_bull=price >= locked["bull"])
+    else:
+        e = E_HOLD_NM * hold_s + E_INT_NM * int_s     # 209a(iii); zero-leg prohibited
+        asym = dict(status="n/m", ratio=None, subscore=None,
+                    weights=(round(E_HOLD_NM, 4), round(E_INT_NM, 4)))
+    f1 = min(e, E_CAP) if cap_bound else e
+    return dict(pw6=pw6, pwiv=pwiv, pwiv_ret=pwiv_ret,
+                hold_subscore=hold_s, int_subscore=int_s, asym=asym,
+                e_uncapped=e, f1=round(f1, 1), cap_bound=cap_bound,
+                floor_pinned=dict(hold=_floor_pinned(pw6, T_HOLD),
+                                  int=_floor_pinned(pwiv_ret, T_INT)),
+                floor_manufactured=_floor_pinned(pw6, T_HOLD) and _floor_pinned(pwiv_ret, T_INT))
+
+# ---------------------------------------------------------------- reverse rate
+
+def solve_reverse_rate(inp, scen_base, price, lo=0.005, hi=0.60, tol=1e-6):
+    """Reverse-DCF r*: the rate at which the base path prices at `price`.
+    Diagnostic + the MIB's rate — never fair value."""
+    f = lambda r: dcf(inp, scen_base, r=r)["ps"] - price
+    a, b = max(lo, inp.g + 0.005), hi   # r must sit above terminal g or the perpetuity flips sign
+    fa, fb = f(a), f(b)
+    if fa * fb > 0:
+        raise ValueError("reverse rate not bracketed in [0.5%, 60%]")
+    for _ in range(200):
+        m = (a + b) / 2
+        fm = f(m)
+        if abs(fm) < tol:
+            return m
+        if fa * fm <= 0:
+            b, fb = m, fm
+        else:
+            a, fa = m, fm
+    return (a + b) / 2
+
+# ---------------------------------------------------------------- run + sensitivities
+
+def run(i):
+    """The full downstream chain from one INPUTS dict (schema in the module
+    docstring). Sensitivities re-run this same function with one input swapped —
+    never a hand-scaled shortcut."""
+    lock = group_lock(i["g1_cells"], i["g2_cells"], i.get("weight_steps", []))
+    locked = lock["locked"]
+    # v61 / P4.7. This line used to read `i["probs"] if isinstance(i.get("probs"), dict)
+    # else probabilities(...)`: a caller-supplied dict went straight through, so rule 208's
+    # own distribution test -- which lives at the bottom of probabilities() -- was applied
+    # to the ledger path ONLY. It is now applied to both, through the same function.
+    probs = (assert_distribution(i["probs"], "probs supplied directly to run()")
+             if i.get("probs") is not None else probabilities(i.get("moves", [])))
+    warranted = locked["base"] / i["ntm_today"]["base"]
+    ex = exit_multiples(i["current_mult"], warranted, i["own_trough"],
+                        i["eps_cut"], i["full_scale"], i.get("c", C_DEFAULT),
+                        bull_choice=i.get("bull_choice"),
+                        bull_named_argument=i.get("bull_named_argument", False),
+                        pct75=i.get("pct75"))
+    bear_submitted = i.get("bear_iv_override", locked["bear"])
+    adq = adequacy(bear_submitted, i["references"]["floor"],
+                   i["references"]["analogue"], i["references"]["mib"], i["price"])
+    # --- RULE 209 BACKSTOP: the n/m outcome, handled. ------------------------------------
+    # v61 / P4.6. Both guards below used to read `outcome != "stands" AND bear is not None`,
+    # and the n_m outcome is the ONE outcome that sets bear=None -- so it fell through BOTH:
+    # locked_eff kept the bear the adequacy test had just REJECTED, it was scored, and
+    # rails.note printed "bear stands; no rebuild required" over the top of it. Reachable on
+    # any name whose price sits below all three references (the cheap-stock case), which is
+    # not an exotic input. Rule 209's backstop says what to do and it is not this: "print the
+    # bear as n/m, state that the model located no downside anywhere, and DO NOT COMPUTE THE
+    # HOLDING-PERIOD LEG" -- 60% of E, 70.6% under 209a(iii) redistribution. There is no
+    # admissible score left to return, so the engine refuses, the same way the BOTH RAILS
+    # branch below refuses to score one rail rebuilt and one not.
+    if adq["outcome"] == "n_m":
+        raise ValueError(
+            f"rule 209 backstop: the bear adequacy test returned n/m. The submitted bear "
+            f"({bear_submitted:.4f}) sits above every reference {adq['refs']} and NO reference "
+            f"sits below the price {i['price']:.4f}, so there is no "
+            f"admissible replacement to carry forward. The rule requires the bear to print as "
+            f"`n/m`, the memo to state that the model located no downside anywhere, and the "
+            f"HOLDING-PERIOD LEG NOT to be computed -- so there is no F1 for run() to return. "
+            f"Re-run the bear once (rule 209; judgment, upstream) and resubmit, or deliver the "
+            f"run with the bear as n/m and no holding-period leg. Until v61 this branch was "
+            f"skipped and the engine scored the rejected bear under the note 'bear stands'.")
+    # Every remaining non-"stands" outcome carries a replacement value, so the guards no
+    # longer need the `bear is not None` clause that was hiding n_m.
+    locked_eff = dict(locked)
+    if adq["outcome"] != "stands":
+        locked_eff["bear"] = adq["bear"]
+    # v37 / C8: the mandatory market-implied-bear sensitivity substitutes unconditionally.
+    # Only sensitivities() sets this; a run's own scored chain never does.
+    if i.get("_force_bear") is not None:
+        locked_eff["bear"] = i["_force_bear"]
+    # RULE 73 HORIZON PRICE — and why there is no net-buyback term on this line (v61/P4.24).
+    # `valuation_model.horizon_price` was REMOVED in v61; it was called from nowhere and it
+    # multiplied by (1 + buyback_yield) and added `distributions`, and it LOOKED like the
+    # term this line drops. It is not. `ntm_horizon` is a PER-SHARE metric measured FROM THE
+    # HORIZON DATE (the INPUTS schema at the top of this file; rule 207b's equity bridge is
+    # price / per-share metric; SKILL.md:848's "adjusted for expected share-count change"),
+    # so the horizon share count -- and with it any buyback -- is already inside the metric,
+    # and multiplying by (1 + buyback_yield) would charge it TWICE. Distributions are added
+    # exactly once, in f1_block, whose docstring owns that step. The dead helper is deleted
+    # rather than wired in; the WDC control values (ntm_horizon base 17.06 against ntm_today
+    # 16.84 -- a per-share NTM EPS roll) are the numbers this reading is checked against.
+    hp = {k: i["ntm_horizon"][k] * ex[k] for k in SCEN}
+    # --- RULE 209 "BOTH RAILS", the other half. ------------------------------------
+    # The rule: "the scenario is rebuilt at whatever produced the binding reference and
+    # BOTH the bear intrinsic value and the bear horizon price fall out of that rebuild.
+    # Where the binding reference is a VALUE rather than a price (the structural floor),
+    # the bear horizon price is ADDITIONALLY CAPPED at the drawdown analogue."
+    # Until v39 this function replaced the intrinsic rail and left the horizon rail
+    # untouched, silently scoring one rail rebuilt and one not — and the holding-period
+    # leg the horizon rail feeds is 60% of E, the LARGER channel. BOTH legs of the MUSA
+    # acceptance pair found this independently and neither could act on it.
+    rails = {"rebuilt": False, "note": "bear stands; no rebuild required"}
+    if adq["outcome"] != "stands":          # v61/P4.6: `and adq["bear"] is not None` removed
+        supplied = i.get("bear_horizon_override")
+        if supplied is not None:
+            hp["bear"] = float(supplied)
+            rails = {"rebuilt": True, "note": f"caller supplied a rebuilt bear horizon rail {supplied:.4f}"}
+        elif adq.get("replaced_with") in ("floor", "mib"):
+            cap = i["references"]["analogue"]
+            before = hp["bear"]
+            hp["bear"] = min(hp["bear"], cap)
+            rails = {"rebuilt": True, "capped_at_analogue": cap, "before": before,
+                     "note": f"binding reference {adq['replaced_with']} is a VALUE object — "
+                             f"bear horizon capped at the drawdown analogue {cap:.4f}"}
+        else:
+            raise ValueError(
+                f"rule 209 BOTH RAILS: adequacy replaced the bear intrinsic rail with the "
+                f"{adq.get('replaced_with')} (a PRICE object), so the bear horizon rail must be "
+                f"rebuilt at that reference too. It was not, and the engine will not score one "
+                f"rail rebuilt and one not — the horizon rail feeds 60% of E. Supply "
+                f"`bear_horizon_override`, or state why the rebuild leaves it unchanged.")
+    # ------------------------------------------------------------------------------
+    # v61 / P4.1. This read `i.get("divs_window", 0.0)`. `divs_window` is a REQUIRED input in
+    # this module's own schema (line 33), and the leg it feeds is the holding-period return --
+    # 60% of E, the largest channel in the score. A run that simply omitted the key was scored
+    # as a stock that pays nothing, with no error and nothing in the output to show it:
+    # omitting it against divs_window=2.50 on a $100 stock moves F1 6.4 -> 6.1. A zero
+    # dividend is a FACT about a company and it is stated as 0.0; it is not the absence of the
+    # input. This is now a KeyError exactly like `price`, which was never optional either.
+    core = f1_block(i["price"], locked_eff, hp, i["divs_window"],
+                    probs, cap_bound=i.get("cap_bound", False))
+    out = dict(lock=lock, probs=probs, warranted=warranted, exits=ex,
+               adequacy=adq, horizon_prices=hp, core=core, locked=locked_eff, rails=rails)
+    if i.get("with_sensitivities", True):
+        out["sensitivities"] = sensitivities(i, warranted)
+    return out
+
+
+def sensitivities(i, warranted=None):
+    """The mandatory suite (F7 + F7-floor prints guaranteed by construction):
+    c ladder (+ c = 0 where recognition > 2/3), market-implied bear, rule-213
+    weights at 50/50 and the 60/40 cap, and — where the inputs carry band
+    re-locks — the beta band. Each row is a full re-run of run()."""
+    rows = {}
+    base_i = dict(i, with_sensitivities=False)
+    _srow = lambda r: dict(f1=r["core"]["f1"], pw6=r["core"]["pw6"],
+                           pwiv_ret=r["core"]["pwiv_ret"])
+    # v61 / P4.19. This read `i.get("recognition_share", 0) > 2/3`, so a run that omitted the
+    # key took the default 0, failed the test and DROPPED the mandatory c = 0 row -- silently,
+    # and in exactly the direction that removes a sensitivity rather than adding one. The key
+    # is a rule-205 judgment output and belongs in every inputs.json; C20 made the sibling
+    # band_locked_cells raise for precisely this reasoning, and the reasoning does not stop at
+    # one key. A run with no recognised share states 0.0; it does not stay silent.
+    if "recognition_share" not in i:
+        raise ValueError(
+            "recognition_share is missing: the c = 0 sensitivity row is CONDITIONAL on it "
+            "(> 2/3 prints the row), so an absent key silently decides a MANDATORY print. "
+            "Pass it explicitly -- 0.0 where the run's recognition test found no recognised "
+            "share. Pass with_sensitivities=False for a deliberate sub-run.")
+    ladder = [1/6, 1/3, 1/2] + ([0.0] if i["recognition_share"] > 2/3 else [])
+    for c in ladder:
+        r = run(dict(base_i, c=c))
+        rows[f"c={c:.3f}"] = dict(f1=r["core"]["f1"], pw6=r["core"]["pw6"], pwiv_ret=r["core"]["pwiv_ret"])
+    # v37 / C8 (entry #13). This row used to pass the MIB through `bear_iv_override`, which
+    # run() applies ONLY when the adequacy test FAILS -- so on every name whose bear stands
+    # (the normal case) the mandatory "score at the market-implied bear, whether or not it
+    # bound" print silently returned the BASE row. Both POOL legs found it independently and
+    # both printed the number twice. The row now substitutes the MIB into the bear cells
+    # unconditionally, which is what rule 209 asks for.
+    mib = i["references"]["mib"]
+    r = run(dict(base_i, bear_iv_override=mib, _force_bear=mib))
+    rows["market_implied_bear"] = dict(f1=r["core"]["f1"], pw6=r["core"]["pw6"],
+                                       pwiv_ret=r["core"]["pwiv_ret"], bear_used=mib)
+    # v61 / P4.4. THE "WEIGHTS AT THE 60/40 CAP" ROW WAS NOT AT THE CAP.
+    # It was built as `i.get("weight_steps", []) + [one more step] if i.get("weight_steps")
+    # else []`, and the conditional governs the WHOLE expression -- so a run carrying no
+    # weight steps (the normal case: 213 steps need a cited closed-list defect, and most runs
+    # cite none) computed the cap row from `[]`, i.e. it re-ran 50/50 and printed it twice
+    # under two labels. The mandatory disclosure of what the maximum admissible tilt does to
+    # the score was, on those runs, a copy of the row above it. At the other end the same
+    # expression appended a THIRD step to a run already at the cap, group_lock correctly
+    # refused it, and the except-branch printed "beyond 60/40 cap -- not computable" for the
+    # one point the row exists to show. Both failures come from deriving the cap row from the
+    # run's own ladder instead of from the cap.
+    # The row is now built from an EXPLICIT ladder to the cap: GROUP_W_START -> GROUP_W_CAP is
+    # exactly two GROUP_W_STEP increments, so two steps in one direction land on 60/40 from
+    # any run, at the cap or not. Both ends print, because a run with no cited defect has no
+    # evidenced direction and picking one silently is the defect class this file exists for;
+    # a run WITH steps sees its own direction marked. group_lock can no longer raise on these
+    # ladders, so the try/except that swallowed ValueError is gone with it -- an exception
+    # here is now a real failure and propagates instead of printing a note.
+    _n_to_cap = int(round((GROUP_W_CAP[0] - GROUP_W_START[0]) / GROUP_W_STEP))     # 2 steps
+    _own = {s["against"] for s in i.get("weight_steps", [])}
+    rows["weights_50_50"] = dict(_srow(run(dict(base_i, weight_steps=[]))), weights=(0.50, 0.50))
+    for _against in ("G1", "G2"):
+        _ladder = [dict(against=_against,
+                        defect=f"rule 213 mandatory sensitivity print — weights at the "
+                               f"60/40 cap against {_against} (step {_s + 1} of {_n_to_cap})")
+                   for _s in range(_n_to_cap)]
+        _r = run(dict(base_i, weight_steps=_ladder))
+        rows[f"weights_cap_against_{_against}"] = dict(
+            _srow(_r), weights=_r["lock"]["weights"], against=_against,
+            is_run_direction=(_own == {_against}))
+    # v37 / C20 (entry #13). This used to be `(i.get("band_locked_cells") or {}).items()`,
+    # so a run that simply omitted the key got NO beta-band rows and no error -- one POOL leg
+    # supplied them and the other produced its band OUTSIDE the engine, which under 217(ii)
+    # is an engine-owned quantity. A mandatory sensitivity must not be optional: raise, the
+    # same way exit_targets() raises on a stale others_contrib.
+    band = i.get("band_locked_cells")
+    if not band:
+        raise ValueError(
+            "band_locked_cells is missing: the beta-band sensitivity is MANDATORY and is "
+            "engine-owned (rule 217(ii)). Re-lock the method cells at each band end and pass "
+            "them as {'lo_<b>': {'g1':…,'g2':…}, 'hi_<b>': {…}}. Pass "
+            "with_sensitivities=False for a deliberate sub-run.")
+    for end, cells in band.items():
+        r = run(dict(base_i, g1_cells=cells["g1"], g2_cells=cells["g2"]))
+        rows[f"beta_{end}"] = dict(f1=r["core"]["f1"], pw6=r["core"]["pw6"], pwiv_ret=r["core"]["pwiv_ret"])
+    return rows
+
+# ---------------------------------------------------------------- controls
+
+def selftest():
+    """Certification controls — the WDC pair's published downstream chain
+    (entry #11; spent-name numbers as controls, the rule-203 pattern) plus
+    synthetic in-range behaviour. Called by the conformance gate."""
+    out = []
+
+    # --- WDC route (c): the whole chain, exactly as delivered ---
+    i = dict(
+        price=459.45, divs_window=0.30,
+        g1_cells=dict(bear=78.66, base=158.76, bull=227.91),
+        g2_cells=dict(bear=62.95, base=86.65, bull=109.13),
+        weight_steps=[dict(against="G2", defect="year-1 not tied to guided cash figures with a measured record")],
+        probs=dict(bear=0.20, base=0.55, bull=0.25),
+        ntm_today=dict(bear=9.65, base=16.84, bull=20.54),      # per-share NTM nG EPS
+        ntm_horizon=dict(bear=9.65, base=17.06, bull=20.54),
+        current_mult=27.29, own_trough=3.68, pct75=7.45,
+        eps_cut=0.434, full_scale=0.50, c=1/3,
+        bull_choice=27.29, bull_named_argument=True,
+        references=dict(floor=66.69, analogue=454.30, mib=218.47),
+        cap_bound=False, recognition_share=0.95, with_sensitivities=False)
+    r = run(i)
+    L = r["lock"]["locked"]; F = r["lock"]["fifty_fifty"]
+    def close(a, b, tol): return abs(a - b) <= tol
+    out.append(("engine: WDC-c locked values",
+                close(L["bear"], 71.59, 0.01) and close(L["base"], 126.31, 0.01)
+                and close(L["bull"], 174.46, 0.01) and close(F["base"], 122.70, 0.01),
+                f"{L['bear']:.2f}/{L['base']:.2f}/{L['bull']:.2f} · 50/50 base {F['base']:.2f}"))
+    out.append(("engine: WDC-c warranted + exits",
+                close(r["warranted"], 7.50, 0.005) and close(r["exits"]["bear"], 3.39, 0.01)
+                and close(r["exits"]["base"], 20.69, 0.01) and close(r["exits"]["bull"], 27.29, 0.001),
+                f"warr {r['warranted']:.2f} · exits {r['exits']['bear']:.2f}/{r['exits']['base']:.2f}/{r['exits']['bull']:.2f}"))
+    out.append(("engine: WDC-c adequacy stands",
+                r["adequacy"]["outcome"] == "stands", f"{r['adequacy']['outcome']} (deep 66.69 ≤ 71.59 ≤ 454.30)"))
+    c = r["core"]
+    # v37 re-pin (C2): WDC's price sits far ABOVE its locked bull, so under rule 209b its
+    # asymmetry is DEFINED-and-zero rather than n/m. Every published NUMBER is unchanged --
+    # both PW legs sit on their table floors, so hold_s = int_s = 0 and E = 0 either way --
+    # and only the status label moves. Recorded here rather than quietly re-fitted, the same
+    # way tabletop-1's T1 re-pin was.
+    out.append(("engine: WDC-c PW legs + F1 at the floor",
+                close(c["pw6"], -0.258, 0.002) and close(c["pwiv_ret"], -0.723, 0.002)
+                and c["f1"] == 0.0 and c["floor_manufactured"]
+                and c["asym"]["status"] == "defined" and c["asym"]["above_bull"],
+                f"PW6m {c['pw6']:.1%} · PWIV {c['pwiv_ret']:.1%} · F1 {c['f1']} · floor-manufactured;"
+                f" asym defined-above-bull (v37 209b), numbers unchanged"))
+
+    # --- WDC route (a), corrected floor: the adequacy split reproduces ---
+    a = adequacy(59.52, 75.31, 376.10, 215.47, 459.45)
+    out.append(("engine: WDC-a bear fails below the deepest",
+                a["outcome"] == "replaced_deepest" and close(a["bear"], 75.31, 0.001)
+                and a["replaced_with"] == "floor",
+                f"{a['outcome']} → {a['bear']:.2f} ({a['replaced_with']})"))
+
+    # --- 202c precedence + combination ---
+    b1 = beta_blend(1.646, [1.16, 1.35], override_fired=False,
+                    other_named_estimates=[2.157, 2.103])   # at-lock prints only (tabletop-1)
+    b2 = beta_blend(1.646, [1.16, 1.35], override_fired=True, other_named_estimates=[2.103])
+    out.append(("engine: 202c blend vs override",
+                b1["beta"] == 1.45 and close(b2["beta"], 1.255, 0.006) and b1["band"][1] >= 2.157,
+                f"blend {b1['beta']} · override {b2['beta']} (industry mean 1.255) · band spans 2.16 at-lock"))
+
+    # --- 207b day-count straddle (route-a's WDC weights) ---
+    w = ntm_weights("2026-08-29", "2027-07-02")
+    out.append(("engine: day-count straddle",
+                close(w[0], 0.841, 0.001) and close(w[1], 0.159, 0.001),
+                f"{w[0]:.3f}/{w[1]:.3f} from 2026-08-29 vs FY end 2027-07-02"))
+
+    # --- 197-q glide ---
+    g = glide_quarters(0.45, 0.28)
+    out.append(("engine: 197-q glide", [round(x, 4) for x in g] == [0.4075, 0.3650, 0.3225],
+                "45% → 40.75/36.50/32.25 → 28% next FY"))
+
+    # --- synthetic in-range: standard weights, defined asymmetry ---
+    s = f1_block(100.0, dict(bear=80.0, base=120.0, bull=160.0),
+                 dict(bear=85.0, base=125.0, bull=150.0), 1.0,
+                 dict(bear=0.25, base=0.50, bull=0.25))
+    want = E_HOLD * s["hold_subscore"] + E_INT * s["int_subscore"] + E_ASYM * s["asym"]["subscore"]
+    out.append(("engine: in-range uses 60/25/15", close(s["e_uncapped"], want, 1e-9)
+                and s["asym"]["status"] == "defined", f"asym ratio {s['asym']['ratio']:.2f}, E {s['e_uncapped']:.2f}"))
+
+    # --- v37 / rule 209b: F1 is MONOTONE NON-DECREASING in the locked bull ---
+    # The invariant the POOL pair violated (entry #13, C2). Sweep the bull across the old
+    # dead zone -- from well below price to well above it -- and require the score never to
+    # fall as the bull rises. Under v36 this sweep printed 3.5 at a bull of $187.20 and 3.0
+    # at $188.16: a worse valuation scoring half a point higher.
+    _mono_price, _mono_bear = 188.07, 144.86
+    _mono = []
+    for _b in [150.0, 170.0, 185.0, 187.2, 188.06, 188.07, 188.08, 190.0, 192.0, 200.0, 210.0, 240.0]:
+        _s = f1_block(_mono_price, dict(bear=_mono_bear, base=(_mono_bear + _b) / 2, bull=_b),
+                      dict(bear=147.56, base=185.80, bull=208.64), 1.30,
+                      dict(bear=0.25, base=0.50, bull=0.25))
+        _mono.append((_b, _s["e_uncapped"]))
+    _ok = all(_mono[k][1] <= _mono[k + 1][1] + 1e-9 for k in range(len(_mono) - 1))
+    _worst = min((_mono[k + 1][1] - _mono[k][1]) for k in range(len(_mono) - 1))
+    # Second limb, and the one that catches a revert of the BRANCH test rather than the
+    # table: E must be CONTINUOUS across bull = price. Under v36 the two sides of that
+    # boundary were 3.384 and 2.876 — a 0.508 step, because one side redistributed and the
+    # other did not. A sweep alone would not catch a branch revert; this does.
+    _lo, _hi = (f1_block(_mono_price, dict(bear=_mono_bear, base=170.0, bull=_mono_price - 0.01),
+                         dict(bear=147.56, base=185.80, bull=208.64), 1.30,
+                         dict(bear=0.25, base=0.50, bull=0.25))["e_uncapped"],
+                f1_block(_mono_price, dict(bear=_mono_bear, base=170.0, bull=_mono_price + 0.01),
+                         dict(bear=147.56, base=185.80, bull=208.64), 1.30,
+                         dict(bear=0.25, base=0.50, bull=0.25))["e_uncapped"])
+    _cont = abs(_hi - _lo) < 0.01
+    out.append(("engine: F1 monotone + continuous at bull=price (209b)", _ok and _cont,
+                f"12-pt sweep {_mono[0][0]:.0f}→{_mono[-1][0]:.0f}, worst step {_worst:+.4f};"
+                f" boundary {_lo:.3f}|{_hi:.3f} Δ{abs(_hi - _lo):.4f} (v36: Δ0.508)"))
+
+    # --- v37 / C20: the mandatory beta band cannot be silently skipped ---
+    try:
+        sensitivities(dict(i, with_sensitivities=True))
+        _raised = False
+    except ValueError:
+        _raised = True
+    out.append(("engine: sensitivities demands band_locked_cells", _raised,
+                "a mandatory sensitivity must raise when absent, not return quietly (C20)"))
+
+    # --- 213 cap raises ---
+    try:
+        group_lock(dict(bear=1, base=2, bull=3), dict(bear=1, base=2, bull=3),
+                   [dict(against="G2", defect="a"), dict(against="G2", defect="b"),
+                    dict(against="G2", defect="c")])
+        raised = False
+    except ValueError:
+        raised = True
+    out.append(("engine: 213 cap raises past 60/40", raised, "third increment refused"))
+
+    return out
+
+
+if __name__ == "__main__":
+    ok = True
+    for name, passed, detail in selftest():
+        ok &= passed
+        print(f"  {'PASS' if passed else 'FAIL'}  {name:44s} {detail}")
+    raise SystemExit(0 if ok else 1)

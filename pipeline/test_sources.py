@@ -1,0 +1,452 @@
+"""pipeline/test_sources.py — v45. The registry's guarantee is run-to-run identity."""
+import sys, os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sources as S
+
+P = F = 0
+def ok(c, name, detail=""):
+    global P, F
+    if c: P += 1; print(f"  PASS  {name}")
+    else: F += 1; print(f"  FAIL  {name}  {detail}")
+
+def raises(fn, code, name):
+    try:
+        fn(); ok(False, name, "no raise")
+    except S.Raise as e:
+        ok(e.code == code, name, f"got {e.code} want {code}")
+
+print("\n-- the registry is internally coherent")
+ok(S.audit() == [], "audit finds no problems", str(S.audit()))
+ok(all(len(v) == 5 for v in S.REGISTRY.values()), "every row is fully specified")
+ok(len({f for f in S.REGISTRY}) == len(S.REGISTRY), "no duplicate field names")
+ok(not (S.TERMINAL_ONLY & set(S.REGISTRY)),
+   "no field is both pinned and terminal-only — that ambiguity IS the failover risk")
+
+print("\n-- ONE provider per field, and no fallback")
+ok(isinstance(S.pin("shares_outstanding")["provider"], str), "pin returns a single provider")
+ok(S.pin("shares_outstanding")["provider"] == "edgar",
+   "shares come from EDGAR as-filed, not COMPANY_OVERVIEW")
+ok(S.pin("current_close")["provider"] == "polygon", "current close moved off GLOBAL_QUOTE")
+ok(S.pin("price_history_10y")["provider"] == "stockanalysis",
+   "10y history stays on the only free feed that serves it")
+raises(lambda: S.failed("consensus_estimates", "rate limited"),
+       "sources.provider_failed",
+       "A FAILED PROVIDER RAISES — it never returns an alternative")
+raises(lambda: S.pin("some_new_field"), "sources.unpinned_field",
+       "an unpinned field raises rather than defaulting")
+# v46: guidance_history was the example here until Bigdata gave it a route. `surprise_history_vendor`
+# is now the ONLY field with no public route, which is the whole point of the v46 entry.
+raises(lambda: S.pin("surprise_history_vendor"), "sources.terminal_only",
+       "the one remaining terminal-only field is named as absent, not silently substituted")
+
+print("\n-- twelve_data is pinned to NOTHING, on purpose")
+pinned_providers = {v[0] for v in S.REGISTRY.values()}
+ok("twelve_data" not in pinned_providers,
+   "twelve_data serves no field — its free tier 403s on every endpoint we need")
+ok("twelve_data" in S.PROVIDERS, "but it stays documented, so the gate is recorded")
+
+print("\n-- the price-blind wall is enforced by the plan")
+raises(lambda: S.plan(["shares_outstanding", "current_close"], phase="pre_lock"),
+       "sources.phase_violation",
+       "a POST-LOCK field requested pre-lock RAISES — it is not silently dropped")
+pre = S.plan(["shares_outstanding", "fiscal_calendar", "consensus_estimates"], phase="pre_lock")
+ok(pre["alpha_vantage_calls"] == 1, "pre-lock AV cost counted", str(pre["alpha_vantage_calls"]))
+ok(set(pre["by_provider"]) == {"edgar", "alpha_vantage"}, "grouped by provider")
+raises(lambda: S.plan(["shares_outstanding"], phase="whenever"), "sources.bad_phase",
+       "an unknown phase raises")
+
+print("\n-- the Alpha Vantage budget, which is the only binding quota")
+b = S.route_c_budget()
+ok(b["alpha_vantage_calls"] == 3, "a route-(c) F1 run costs 3 AV calls",
+   str(b["alpha_vantage_calls"]))
+ok(b["names_per_day"] == 8, "8 names/day at 25/day — was 5 before v45's relocation",
+   str(b["names_per_day"]))
+ok(S.PROVIDERS["alpha_vantage"]["cap"] == 25, "the cap is stated, not assumed")
+ok(S.PROVIDERS["polygon"]["unit"] == "minute",
+   "polygon's cap is per MINUTE — a different shape of constraint, not a smaller daily one")
+ok(S.PROVIDERS["edgar"]["cap"] is None and S.PROVIDERS["stockanalysis"]["cap"] is None,
+   "the two providers carrying the most fields have NO quota — that is the design")
+
+print("\n-- every pin carries a reason a reviewer can check")
+ok(all(v[4] and len(v[4]) > 20 for v in S.REGISTRY.values()),
+   "no pin is unexplained — a pin without a reason cannot be reviewed")
+ok("CHOICE" in S.REGISTRY["beta_own"][4] or "not a relocation" in S.REGISTRY["beta_own"][4],
+   "the beta move is declared a CHOICE, not passed off as a relocation")
+
+
+print("\n-- rule 221: the search seam (Bigdata)")
+ok(S.is_search_sourced("guidance_history"), "guidance_history is search-sourced")
+ok(not S.is_search_sourced("shares_outstanding"), "an EDGAR pin is NOT search-sourced")
+c = S.cite("guidance_history", "739A7F5577F0C571F4C70A401EAF2288", chunk=16,
+           url="https://app.bigdata.com/documents/739A7F5577F0C571F4C70A401EAF2288")
+ok(c["document_id"] == "739A7F5577F0C571F4C70A401EAF2288", "citation carries the document id")
+ok(c["reverify"].startswith("bigdata_fetch_document"), "citation names its re-verification route")
+raises(lambda: S.cite("guidance_history", ""), "sources.uncitable",
+       "AN UNCITABLE SEARCH HIT IS NOT EVIDENCE")
+raises(lambda: S.cite("shares_outstanding", "abc"), "sources.not_search_sourced",
+       "a structured pin cannot carry a document citation")
+
+good = {"fields": {"guidance_history": 1, "shares_outstanding": 2},
+        "citations": [dict(field="guidance_history", document_id="X1")]}
+ok(S.audit_citations(good) == [], "a compliant leg audits clean", str(S.audit_citations(good)))
+bad = {"fields": {"guidance_history": 1}, "citations": []}
+ok(len(S.audit_citations(bad)) == 1,
+   "a search-sourced field with NO citation is caught", str(S.audit_citations(bad)))
+ok(S.audit_citations({"fields": {}, "citations": [dict(field="guidance_history")]}),
+   "a citation with no document id is caught")
+ok(S.audit_citations({"fields": {}, "citations": [dict(field="shares_outstanding", document_id="X")]}),
+   "a citation on a structured pin is caught")
+
+print("\n-- v46: six of the seven terminal-only gaps are closed")
+ok(S.TERMINAL_ONLY == {"surprise_history_vendor"},
+   "only ONE field still has no public route", str(S.TERMINAL_ONLY))
+for f in ("guidance_history", "transcript", "segment_history", "public_ownership",
+          "governance_comp", "activism"):
+    ok(S.pin(f)["provider"] == "bigdata", f"{f} now has a route")
+ok(S.PROVIDERS["bigdata"]["unit"] == "pay-as-you-go",
+   "bigdata is METERED, not flat-rate — the cost model differs from every other provider")
+
+
+print("\n-- assessed-and-rejected candidates are RECORDED, not re-litigated")
+for n in ("stock_lake", "clear_street", "stocktwits", "wisesheets", "fmp"):
+    r = S.rejected(n)
+    ok(r["verdict"] == "REJECTED" and len(r["reason"]) > 40, f"{n}: recorded with a reason")
+    ok(n not in {v[0] for v in S.REGISTRY.values()}, f"{n} is pinned to no field")
+raises(lambda: S.rejected("some_new_vendor"), "sources.not_assessed",
+       "an unassessed candidate raises rather than being silently treated as rejected")
+ok("contaminating" in S.rejected("stock_lake")["reason"],
+   "stock_lake's AI-stance tier is recorded as CONTAMINATING, not merely useless")
+ok("PRICE-CORRELATED" in S.rejected("stocktwits")["reason"],
+   "stocktwits is recorded as a post-lock contaminant")
+ok("NOT AN API" in S.rejected("wisesheets")["reason"], "wisesheets is not reachable from here")
+ok("REDUNDANT" in S.PROVIDERS["twelve_data"]["note"],
+   "the Twelve Data MCP connector is recorded as the SAME account, not a second entitlement")
+
+
+print("\n-- v48: the Playwright FactSet route, and route-conditioned pins")
+ok(S.pin_for_route("guidance_history", "c")["provider"] == "bigdata",
+   "route (c) still takes guidance from bigdata")
+ok(S.pin_for_route("guidance_history", "a")["provider"] == "factset_pw",
+   "route (a) takes it from FactSet — BETTER, and declared before the run, not at failure")
+ok(S.pin_for_route("shares_outstanding", "a")["provider"] == "edgar",
+   "a field with no override is identical on every route")
+raises(lambda: S.pin_for_route("guidance_history", "z"), "sources.bad_route",
+       "an unknown route raises")
+ok(S.pin_for_route("surprise_history_vendor", "a")["provider"] == "factset_pw",
+   "THE LAST FIELD WITH NO ROUTE now has one on attended runs")
+raises(lambda: S.pin("surprise_history_vendor"), "sources.terminal_only",
+       "and route (c) still cannot reach it — the override does not leak across routes")
+
+print("\n-- v61 · P5.11: A ROUTE ROW IS A PINNED ROW, NOT A SHORTER ONE")
+_c = S.pin_for_route("short_interest", "c")
+_a = S.pin_for_route("short_interest", "a")
+ok(set(_c) - {"route"} <= set(_a),
+   "P5.11: the route-(a) row carries every field the route-(c) row does — it used to return "
+   "{endpoint, field, overrides, provider, rationale, route} and NOTHING ELSE",
+   str(sorted(set(_c) - set(_a))))
+ok("phase" in _a and _a["phase"] == S.REGISTRY["short_interest"][2] == "pre_lock",
+   "P5.11: pin_for_route(f,'a')['phase'] ANSWERS instead of raising KeyError — with no phase "
+   "on the row, nothing on route (a) could be phase-checked at all", str(_a.get("phase")))
+ok(all("phase" in S.pin_for_route(f, "a") and
+       "alpha_vantage_cost" in S.pin_for_route(f, "a") for f in S.REGISTRY),
+   "P5.11: and EVERY route-(a) row does, not just the un-overridden ones")
+ok(S.pin_for_route("activism", "a")["endpoint"] == "SC 13D/G via `edgar.sched13`",
+   "P5.11: the endpoint is stored, not sliced out of prose at the first dot — that slice "
+   "returned 'SC 13D/G via `edgar', and THAT is the endpoint every route-(a) consumer got",
+   S.pin_for_route("activism", "a")["endpoint"])
+ok(all(str(S.pin_for_route(f, "a")["endpoint"]).count("`") % 2 == 0
+       for f in S.ROUTE_A_OVERRIDES if f in S.REGISTRY),
+   "P5.11: no route endpoint is truncated mid-token — the old slice cut `edgar.sched13` in "
+   "half and left the backquote open",
+   str({f: S.pin_for_route(f, "a")["endpoint"] for f in S.ROUTE_A_OVERRIDES
+        if f in S.REGISTRY and str(S.pin_for_route(f, "a")["endpoint"]).count("`") % 2}))
+_ca = S.pin_for_route("consensus_estimates", "a")
+ok("alpha_vantage_cost" in _ca and _ca["alpha_vantage_cost"] == 0
+   and S.REGISTRY["consensus_estimates"][3] == 1,
+   "P5.11: the AV cost follows the OVERRIDING provider — the pin's own rationale says it "
+   "RETIRES an Alpha Vantage call, so a factset_pw row may not carry one")
+ok("basis" in _ca and _ca["basis"] == S.PROVIDERS["factset_pw"]["basis"],
+   "P5.11: and so does the basis — it describes who serves the field, not who used to")
+_sh = S.pin_for_route("surprise_history_vendor", "a")
+ok("phase" in _sh and _sh["phase"] == "pre_lock",
+   "P5.11: the terminal-only field has a DECLARED phase (TERMINAL_ONLY_PHASE), because it has "
+   "no REGISTRY row to inherit one from and a route row with no phase is the defect")
+
+# The distinction that keeps rule 220 intact.
+a1 = S.pin_for_route("guidance_history", "a")["provider"]
+a2 = S.pin_for_route("guidance_history", "a")["provider"]
+ok(a1 == a2, "TWO RUNS ON THE SAME ROUTE ALWAYS AGREE — a route override is not a failover")
+
+print("\n-- the price-bearing page list (the wall, on the terminal)")
+ok(S.price_bearing("guidance-history"),
+   "guidance-history PRINTS THE LIVE QUOTE in its header — found on the certification run")
+ok(S.price_bearing("navigator/company-security/price-summary/GWW-US"),
+   "a full slug path resolves to its last segment")
+# v48 asserted these carried NO quote. The v49 certification run FALSIFIED both: the banner
+# is in the workstation shell, so every page carries it. The assertions are inverted here
+# rather than deleted, so the old belief stays visible at the place it was wrong.
+ok(S.price_bearing("segments"), "segments DOES carry the quote (v48 said otherwise)")
+ok(S.price_bearing("cash-flow"), "cash-flow DOES carry the quote — the counter-example")
+ok(S.PROVIDERS["factset_pw"]["basis"].startswith("FactSet"), "factset_pw basis recorded")
+ok("NO screenshots" in S.PROVIDERS["factset_pw"]["note"],
+   "the route's defining property — structured text, not pixels — is recorded")
+
+
+print("\n-- v49: the quote banner is GLOBAL, and the stripper must run in code")
+ok(S.price_bearing("cash-flow"),
+   "cash-flow IS price-bearing — proven by counter-example, a pure fundamentals page")
+ok(S.price_bearing("segments"), "so is segments — there is no safe allowlist")
+ok(S.price_bearing("https://my.apps.factset.com/workstation/navigator/"
+                   "company-security/cash-flow/GWW-US"), "a full URL resolves")
+ok(not S.price_bearing("https://www.sec.gov/Archives/edgar/data/277135/x.htm"),
+   "EDGAR is not workstation chrome — the rule does not over-fire")
+
+BANNER = ("Fiscal Years\nW.W. Grainger, Inc. (GWW) $ 1,306.30 Next Rpt Date: 04 Nov '26\n"
+          "PE\n33.16\nShares Out (M)\n47.10\nMkt Cap (M)\n61,527.96\n"
+          "Net cash provided by operating activities\n2,000")
+clean, n = S.strip_quote_banner(BANNER)
+ok(n >= 4, f"stripper removed {n} blocks", str(n))
+ok("1,306.30" not in clean, "the quote is gone")
+ok("47.10" not in clean, "SHARES OUT is gone — `\\b` after `(M)` never matched, so an "
+                         "earlier draft left it")
+ok("61,527.96" not in clean, "MARKET CAP is gone — same bug")
+ok("33.16" not in clean, "the PE VALUE is gone — the label and value are on separate lines, "
+                         "and stripping the label alone leaves an unlabelled figure")
+ok("2,000" in clean and "Net cash" in clean, "the actual fundamentals survive")
+ok(S.assert_clean(clean), "assert_clean passes on stripped text")
+raises(lambda: S.assert_clean(BANNER, "cash-flow"), "sources.price_leak",
+       "assert_clean RAISES on unstripped text — the boundary catches it, like envelope's")
+# v60. THIS BLOCK USED TO ASSERT AGAINST `S.QUOTE_RE`, WHICH `assert_clean` STOPPED CALLING
+# IN v59. The live detector had meanwhile regressed `\s*` to `\s?` — the very bug this test
+# is named for — and 140/140 went on passing over the hole, because the test was pointing at
+# a detector no longer in the path. A test must exercise THE CALLED FUNCTION.
+for _s in ("$1,306.30", "$ 1,306.30", "$  1,306.30", "$\xa0 1,306.30", "$\t1,306.30"):
+    raises(lambda s=_s: S.assert_clean("Latest Price " + s), "sources.price_leak",
+           f"assert_clean catches {_s!r} — FactSet emits nbsp and double spaces, and it was "
+           f"ONE CHARACTER (`\\s?` for `\\s*`) that let two of these through v59")
+ok(S.assert_clean("the company reported revenue of $26.275 billion in the quarter"),
+   "and it still does NOT false-positive on a magnitude in prose")
+ok(not hasattr(S, "QUOTE_RE"),
+   "QUOTE_RE is GONE — a dead detector with a passing test is worse than no test")
+
+print("\n-- v60: the strip/detect PAIR, on the shell leg A actually read")
+SHELL = ("Grainger W W Inc (GWW-US) $ 1,306.30  -4.55 (-0.35%)\nLatest Price\nUSD  1,306.30\n"
+         "Mkt Cap (M)\nUSD 63,410.2\nShares Out (M)\n48.5\nPE\n33.16\nTarget Price\n"
+         "1,425.00\n52 Week High\n1,350.00\nDiv Yield\n0.81\nBeta (5Y Monthly)\n1.06\n")
+_c, _n = S.strip_quote_banner(SHELL)
+ok("1,306.30" not in _c, "the close is gone — the value line may START WITH A LETTER (`USD`), "
+                         "and the v59 continuation required a non-letter, so the label went "
+                         "and the price stayed")
+ok("63,410.2" not in _c, "and the market cap with it — v59 stripped the LABEL `Mkt Cap (M)`, "
+                         "which was the only token assert_clean could have matched, so the "
+                         "strip made the leak INVISIBLE rather than removing it")
+ok("1.06" in _c and "Beta" in _c, "and beta survives — a beta is not a price (v59's own rule)")
+raises(lambda: S.assert_clean("Target Price\n1,425.00"), "sources.derived_price_leak",
+       "an unstripped target price is caught by the detector as well as the stripper")
+raises(lambda: S.assert_clean("Latest Price\nUSD 1,306.30"), "sources.derived_price_leak",
+       "a currency-coded amount with cents is a quote wearing a different hat")
+
+print("\n-- v60: page_masked DEFAULTS TO MASKED (v49's lesson, re-made one function later)")
+ok(S.page_masked("transcripts-events"),
+   "a pre_lock workstation page absent from CERTIFIED_SLUGS is masked — it returned False")
+ok(S.page_masked("ownership"), "and a SLUG_TRAP alias resolves first — it returned False")
+ok(not S.page_masked("https://data.sec.gov/api/companyfacts"),
+   "and the exemption is a WRITTEN list of non-workstation hosts, not an omission")
+
+print("\n-- v60: the discount-rate stack's INPUTS, not just its outputs")
+for _f in ("beta_own", "price_history_10y", "benchmark_history_10y", "short_interest"):
+    ok(S.REGISTRY[_f][2] == "pre_lock",
+       f"{_f} plans pre-lock — v59 moved beta_own and left the two series it is COMPUTED "
+       f"FROM at post_lock, so plan(pre_lock) still raised on its own inputs")
+for _f in ("current_close", "multiple_percentile"):
+    ok(S.REGISTRY[_f][2] == "post_lock",
+       f"{_f} is still post-lock — it is a PRICE-DERIVED QUANTITY, which is the real test")
+_d = ["2026-06-28", "2026-06-29", "2026-07-31", "2026-08-03", "2026-08-28"]
+_dd, _vv, _held = S.truncate_series(_d, [10, 11, 12, 13, 14])
+ok(_dd[-1] == "2026-07-31" and len(_held) == 2,
+   "truncate_series cuts a pre-lock price series at the PRIOR MONTH-END and HOLDS the tail "
+   "aside — a 10-year close series' last bar IS the quote, so it may not simply be re-phased")
+raises(lambda: S.truncate_series(["2026-08-01"], [1, 2]), "sources.series_misaligned",
+       "and a zip of two independently parsed lists is refused, never silently truncated")
+
+print("\n-- certified slugs")
+ok(len(S.CERTIFIED_SLUGS) >= 5, f"{len(S.CERTIFIED_SLUGS)} slugs certified on GWW")
+for sl in ("guidance-history", "surprise-history", "segments", "price-summary", "cash-flow"):
+    ok(sl in S.CERTIFIED_SLUGS and len(S.CERTIFIED_SLUGS[sl]) > 25,
+       f"{sl} certified with a description of what it returns")
+ok("R-squared" in S.CERTIFIED_SLUGS["price-summary"],
+   "price-summary records that it carries beta AND R-squared — the whole discount-rate input")
+
+
+print("\n-- v50: route (a) is off every metered and quota-limited provider")
+METERED = {"alpha_vantage", "bigdata", "polygon", "twelve_data", "composio_search"}
+a = {f: S.pin_for_route(f, "a")["provider"] for f in S.REGISTRY}
+c = {f: S.pin_for_route(f, "c")["provider"] for f in S.REGISTRY}
+left = sorted(f for f, p in a.items() if p in METERED)
+# v50 asserted exactly one metered field remained (`short_interest`). v51 closed it on
+# FactSet's `ownership-summary`. Updated in place rather than deleted, so the step is visible.
+ok(left == [], f"ZERO metered fields left on route (a) — v50 had one: {left}", str(left))
+ok("alpha_vantage" not in a.values(),
+   "ALPHA VANTAGE IS GONE FROM ROUTE (a) — the 25/day cap does not bind an attended run")
+ok("bigdata" not in a.values(), "BIGDATA IS GONE FROM ROUTE (a) — no metered spend")
+ok(a["estimate_revisions"] == "factset_pw" and c["estimate_revisions"] == "alpha_vantage",
+   "revisions: FactSet on (a), Alpha Vantage on (c) — five years monthly vs one 30-day count")
+ok(a["activism"] == "edgar" and a["governance_comp"] == "edgar",
+   "activism and governance move to EDGAR — Bigdata's own hits linked to sec.gov anyway")
+ok(a["multiple_percentile"] == "factset_pw",
+   "the multiple percentile is the REAL one on (a) — estimate-history carries monthly P/E, "
+   "where route (c) must substitute a PRICE percentile and label it")
+
+print("\n-- and route (c) is untouched, because FactSet cannot serve it")
+ok(c["guidance_history"] == "bigdata" and c["consensus_estimates"] == "alpha_vantage",
+   "route (c) keeps its public stack — an UNATTENDED run has no terminal by definition")
+ok(S.route_c_budget()["names_per_day"] == 8,
+   "route (c) is still 8 names/day, Alpha-Vantage-capped", str(S.route_c_budget()))
+ok(a != c, "THE TWO ROUTES DIFFER ON PURPOSE — that is the route override, not a failover")
+
+
+print("\n-- v51: route (a) reaches ZERO third-party providers")
+a = {f: S.pin_for_route(f, "a")["provider"] for f in S.REGISTRY}
+METERED2 = {"alpha_vantage", "bigdata", "polygon", "twelve_data", "composio_search"}
+ok(not (set(a.values()) & METERED2),
+   "NO metered or quota-limited provider on route (a)", str(sorted(set(a.values()))))
+ok(a["short_interest"] == "factset_pw",
+   "short interest closes on ownership-summary — `3.0 Days/2.13% of Float`")
+ok("3.03" in S.ROUTE_A_OVERRIDES["short_interest"][2],          # [2] is the WHY since v61
+   "and the pin RECORDS the cross-check against Polygon's 3.03 days-to-cover")
+# v51 listed five providers. v53 adds `ken_french` — restored, not new: valuation.md §5 has
+# always named it as the second industry-beta leg; the registry had simply dropped it.
+ok(set(a.values()) == {"factset_pw", "edgar", "damodaran", "ken_french", "treasury",
+                       "stockanalysis"},
+   "route (a) = FactSet + EDGAR + Damodaran + KEN FRENCH + Treasury + the public price feed",
+   str(sorted(set(a.values()))))
+
+print("\n-- the silent slug trap")
+ok(S.resolve_slug("ownership") == "ownership-summary", "`ownership` maps to the real slug")
+ok(S.resolve_slug("short-interest") == "ownership-summary", "so does `short-interest`")
+ok(S.resolve_slug("cash-flow") == "cash-flow", "a correct slug passes through untouched")
+raises(lambda: S.assert_right_report("Company/Security - Snapshot - FactSet", "ownership"),
+       "sources.slug_trap",
+       "A WRONG SLUG DOES NOT 404 — it renders `snapshot` fully. The guard catches it")
+raises(lambda: S.assert_right_report("Google", "cash-flow"), "sources.not_a_report",
+       "a non-workstation page raises")
+ok(S.assert_right_report("Company/Security - Company Summary - FactSet", "ownership-summary"),
+   "the right report passes")
+ok(S.assert_right_report("Company/Security - Snapshot - FactSet", "snapshot"),
+   "and snapshot itself is still reachable when it IS what was asked for")
+ok("estimate-history" in S.CERTIFIED_SLUGS and "ownership-summary" in S.CERTIFIED_SLUGS,
+   "seven slugs now certified")
+
+
+print("\n-- v52: Capital IQ is NOT redundant — valuation.md §5.4")
+one, two = S.beta_providers(False), S.beta_providers(True)
+ok(one["degraded"] is True, "single-provider beta is a DECLARED DEGRADATION, not a clean win")
+ok(two["degraded"] is False, "two providers satisfies §5.4's cross-provider average")
+ok("ASSUMED" in one["band"], "with one provider the ±0.15 band is an ASSUMPTION")
+ok("measured provider spread" in two["band"], "with two it is a MEASURED spread")
+ok(S.SECOND_TERMINAL == "capital_iq", "the second terminal is named")
+ok("not\n                     \"redundant" in one["note"] or "not " in one["note"],
+   "and the note says plainly that Capital IQ is not redundant")
+ok("SINGLE-PROVIDER" in S.ROUTE_A_OVERRIDES["beta_own"][2],     # [2] is the WHY since v61
+   "the beta pin itself records that it is single-provider by default — v50 did not")
+
+
+print("\n-- v53: Kenneth French restored, and C10 reconciles registry against RULEBOOK")
+ok("beta_industry_ff" in S.REGISTRY, "the Ken French industry leg is PINNED — v45 dropped it")
+ok(S.pin("beta_industry_ff")["provider"] == "ken_french", "to its own provider")
+ok(S.pin("beta_industry")["provider"] == "damodaran", "Damodaran remains the other leg")
+ok(S.composite_legs("beta_industry") == ["beta_industry", "beta_industry_ff"],
+   "the industry leg is a COMPOSITE OF TWO public sources, per valuation.md §5")
+ok("AS PUBLISHED" in S.REGISTRY["beta_industry_ff"][1],
+   "and French is taken AS PUBLISHED, never relevered — v37/C9, it has no industry D/E")
+ok("RELEVERED" in S.REGISTRY["beta_industry"][1], "while Damodaran IS relevered per 202b")
+ok(S.PROVIDERS["ken_french"]["cap"] is None, "free, cached, no quota")
+ok(S.audit_composites() == [], "C10 clean", str(S.audit_composites()))
+
+# C10 must actually FIRE when a leg goes missing — the check that would have caught v45.
+import copy
+saved = S.REGISTRY.pop("beta_industry_ff")
+probs = S.audit_composites()
+S.REGISTRY["beta_industry_ff"] = saved
+ok(len(probs) >= 1 and "DOES NOT PIN IT" in probs[0],
+   "C10 FIRES on a dropped leg — this is the check that would have caught v45", str(probs))
+ok(S.audit_composites() == [], "and is clean again once restored")
+ok(S.composite_legs("shares_outstanding") == ["shares_outstanding"],
+   "a non-composite field returns itself")
+ok(S.COMPOSITES["beta_own"].get("second_provider") == "capital_iq",
+   "beta_own's composite records Capital IQ as the second provider (v52)")
+
+
+print("\n-- v57: the workstation label/value reader, pinned by TWO LIVE renderings")
+WM_SI  = "SHORT INTEREST\n3.1 DAYS / 1.5% FLOAT\t\nFLOAT\n99.8%"
+GWW_SI = "Float (%)93.77Short Interest   3.0 Days/2.13% of FloatCurrent Valuation"
+w = S.read_short_interest_page(WM_SI)
+g = S.read_short_interest_page(GWW_SI)
+ok(w["days_to_cover"] == 3.1 and w["pct_of_float"] == 1.5,
+   "WM: UPPERCASE label, value on the NEXT line, `/ 1.5% FLOAT`", str(w))
+ok(g["days_to_cover"] == 3.0 and g["pct_of_float"] == 2.13,
+   "GWW: mixed case, SAME line, `/2.13% of Float`", str(g))
+ok(True, "…the same field, two renderings, one hour apart on the same report")
+raises(lambda: S.read_short_interest_page("nothing here"), "sources.no_short_interest",
+       "an absent label raises")
+raises(lambda: S.read_short_interest_page("SHORT INTEREST\nn/a"),
+       "sources.short_interest_unparsed",
+       "A LABEL WITH NO PARSABLE NUMBER IS A PARSER FAILURE, not a name without short "
+       "interest — the two must not look alike")
+ok(S.read_labelled("SHARES OS\n399,715,184", "SHARES OS") == "399,715,184",
+   "read_labelled takes the NEXT line when the label line is bare")
+ok(S.read_labelled("Latest Price 1,306.30", "Latest Price") == "1,306.30",
+   "and the same line when it is not")
+ok(S.read_labelled("short interest\n3.1 DAYS", "SHORT INTEREST") is not None,
+   "matching is case-insensitive BY NECESSITY — a case-sensitive reader silently reports "
+   "'unavailable' on every uppercase page")
+ok(S.read_labelled("nope", "SHORT INTEREST") is None, "and returns None when truly absent")
+
+print("\n-- v61 · P5.12 / P4.3: the two short-interest readers, checked AGAINST EACH OTHER")
+# WHY THESE LIVE IN test_sources.py. The claim is a CROSS-MODULE one: `sources` documents the
+# contract ("It never returns a partial silently") and `receptivity` broke it, so the test that
+# holds them together belongs where both are in scope — the same argument crossrules.py makes
+# for running two halves of the spec against each other rather than each against itself.
+import receptivity as R
+_si_rows = [{"settlement_date": "2026-07-31", "short_interest": 1_200_000}]   # no days_to_cover
+try:
+    _got = R.read_short_interest({"data": {"results": _si_rows}})
+    ok(False, "P5.12: a Polygon row with no days_to_cover and no adv_shares RAISES instead of "
+              "returning days_to_cover=None inside an otherwise complete dict", str(_got))
+except R.Raise as _e:
+    ok(_e.code == "receptivity.no_days_to_cover",
+       "P5.12: a Polygon row with no days_to_cover and no adv_shares RAISES instead of "
+       "returning days_to_cover=None inside an otherwise complete dict", _e.code)
+ok(R.read_short_interest({"data": {"results": _si_rows}},
+                         adv_shares=400_000)["days_to_cover"] == 3.0,
+   "P5.12: and it still derives days-to-cover when adv_shares IS supplied — the raise is "
+   "about absence, not about the arithmetic")
+ok("never returns a partial silently" in " ".join(S.read_short_interest_page.__doc__.split()),
+   "P5.12: sources' sibling reader still documents the contract receptivity now keeps")
+
+_fy = {"payload": {"estimates": [
+    {"horizon": "fiscal year", "date": "2024-12-31", "eps_estimate_analyst_count": 20,
+     "eps_estimate_revision_up_trailing_30_days": 9,
+     "eps_estimate_revision_down_trailing_30_days": 1},
+    {"horizon": "fiscal year", "date": "2026-12-31", "eps_estimate_analyst_count": 20,
+     "eps_estimate_revision_up_trailing_30_days": 1,
+     "eps_estimate_revision_down_trailing_30_days": 9}]}}
+try:
+    _got = R.read_revisions(_fy)
+    ok(False, "P4.3: read_revisions with no as_of RAISES — the wall clock used to SELECT THE "
+              "FISCAL-YEAR ROW, so a 2024 backtest read 2026-12-31 and breadth -0.80 where its "
+              "own year says +0.80", str(_got.get("fy_end")) + " " + str(_got.get("breadth")))
+except R.Raise as _e:
+    ok(_e.code == "receptivity.as_of_required",
+       "P4.3: read_revisions with no as_of RAISES — the wall clock used to SELECT THE "
+       "FISCAL-YEAR ROW, so a 2024 backtest read 2026-12-31 and breadth -0.80 where its own "
+       "year says +0.80", _e.code)
+_b24 = R.read_revisions(_fy, as_of="2024-06-30")
+ok(_b24["fy_end"] == "2024-12-31" and _b24["breadth"] == 0.8,
+   "P4.3: with the as-of date supplied the 2024 backtest reads ITS OWN fiscal year, +0.80",
+   f"{_b24['fy_end']} {_b24['breadth']}")
+ok(R.read_revisions(_fy, as_of="2026-06-30")["breadth"] == -0.8,
+   "P4.3: and the 2026 run still reads 2026 — the date is an input now, not the clock")
+
+print(f"\n  test_sources: {P}/{P+F}")
+sys.exit(1 if F else 0)

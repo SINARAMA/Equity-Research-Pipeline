@@ -1,0 +1,834 @@
+"""
+pipeline/consensus.py — the non-guider anchor's data layer (rule 197c).
+
+WHY THIS EXISTS. Rule 197 anchors year 1 on company guidance and discounts it by that
+company's measured guide-record bias. Roughly a third of the >=$10bn US-GAAP universe
+issues no guidance at all (GOOGL, COST, JPM, PGR, O, ROL, WSO, JBHT, RLI, UFPT ...), and
+for those names the rulebook fell through to a flat TTM anchor with no bias correction --
+a structurally weaker construction, applied silently. 197c keeps rule 197's SHAPE and
+swaps the forecaster:
+
+      guider                       non-guider (197c)
+      ------                       -----------------
+      anchor  = company guidance   anchor  = consensus, summed from QUARTERLY estimates
+      bias    = the guide record    bias    = the SURPRISE record (estimate vs actual)
+      width   = guide dispersion    width   = analyst dispersion / revision spread
+
+Consensus ESTIMATES are admissible pre-lock; the analyst-view quarantine covers targets
+and ratings, which are conclusions. Estimates are data about expectations
+(references/data-sources.md:460, references/research.md).
+
+THE FOUR VERIFICATIONS, AND WHY EACH ONE IS HERE. Every one was found in the first two
+names checked, which is the whole argument for select-then-verify over trust:
+
+  V1  THE ANNUAL FIELD IS NOT TRUSTWORTHY. GOOGL FY2026 annual 20.6043 against its own
+      quarterly sum 11.9080 -- a 42% gap, and the annual figure had jumped from 14.2607
+      thirty days earlier with no matching revision count. ROL agrees to 2.2%. So the
+      anchor is built from the SUM OF QUARTERS and the annual field is demoted to a
+      cross-check that RAISES on disagreement. Never the reverse.
+
+  V2  THE ESTIMATE HISTORY MIXES SPLIT CONVENTIONS. GOOGL 2022-03-31 q-estimate 25.96
+      against 2022-06-30 q-estimate 1.30, across the July 2022 20:1. Identical defect
+      class to per_share.convention_break, and the same instrument fixes it: filed-date
+      lattice, never a ratio.
+
+  V3  THE ANNUAL ARRAY CARRIES A YTD STUB AS ITS NEWEST ROW. ROL's newest annualEarnings
+      row is fiscalDateEnding 2026-06-30 -> 0.56, which is exactly H1 (0.24 + 0.32) on a
+      December filer. A naive "latest annual EPS" read gets HALF A YEAR. Same class as
+      FIX B (future-dated facts).
+
+  V4  THE BIAS TERM HAS A RESOLUTION FLOOR. ROL's EPS is carried to two decimals on a
+      $0.20-0.35 base, so surprisePercentage reads exactly 0.0 in more than half of ~120
+      quarters. That is ROUNDING, NOT PRECISION. The measured bias therefore cannot
+      resolve below roughly +/-1.5-2% on a low-EPS name -- the same order as the bias it
+      is trying to measure. bias_and_resolution() returns its own resolution alongside
+      the estimate and REFUSES to assert a bias it cannot see.
+
+CACHING IS PART OF THE DESIGN, NOT AN OPTIMISATION. Alpha Vantage's free tier is 25
+requests/day and 197c needs two endpoints per name, which naively caps the universe at
+12 names/day. But the data is very nearly static: the surprise record is APPEND-ONLY and
+changes exactly four times a year per name, immediately after that name reports. So the
+cache refreshes on REPORT EVENTS, not on a clock. At steady state a 250-name universe
+costs ~4 refreshes/day plus one bulk EARNINGS_CALENDAR call to know who reported --
+comfortably inside the free tier. The cost is the one-time BACKFILL, which is a
+scheduling problem, not a rate-limit problem.
+"""
+import json, os, calendar as _calendar, datetime as _dt
+from statistics import mean, pstdev
+
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from primitives import SourcingRaise, require_as_of
+
+CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state", "consensus_cache")
+ANNUAL_TOL = 0.10          # V1: quarterly sum vs annual field
+STUB_TOL = 0.02            # V3: a YTD stub matches the partial-year sum this closely
+BIAS_WINDOW = 8            # quarters. RULE C3's cap, and 197c says "same capped window".
+# This read 12 until the 2026-08-30 tabletop pair, where BOTH blind analysts independently
+# read 8 out of the rulebook while the code used 12 and its own comment claimed the two
+# matched. The rulebook governs and the cap has a stated reason — "so it cannot pool
+# regimes". It is not cosmetic: on JBHT the correction moves the measured surprise bias
+# from -0.18% (unassertable) to +5.63% (assertable), a 5.6% change in the year-1 anchor,
+# because 2024's three consecutive misses were being pooled with the 2025-26 beat run.
+# Note the resolution floor does NOT improve with a longer window — it is tick/scale, not
+# a standard error — so a wider window buys nothing and pools regimes.
+MIN_SURPRISES = 6          # 6 of 8; SKILL.md: "fewer than 6 estimate/actual pairs"
+
+
+def _d(s):
+    return _dt.date.fromisoformat(s[:10])
+
+
+def _f(x):
+    try:
+        v = float(x)
+        return v
+    except (TypeError, ValueError):
+        return None
+
+
+def _as_of_date(as_of, where):
+    """The as-of date as a datetime.date. REQUIRED — see primitives.require_as_of (P4.3).
+
+    Two functions in this module opened with `as_of = as_of or _dt.date.today()`, so a
+    backtest that forgot to pass one was silently rebased onto the wall clock and read
+    consensus rows and reported quarters the analysis date could not have seen. Nothing
+    printed. The default is gone; a missing date now raises with `asof.required`.
+    """
+    require_as_of(as_of, where)
+    if isinstance(as_of, _dt.datetime):
+        return as_of.date()
+    if isinstance(as_of, _dt.date):
+        return as_of
+    return _d(str(as_of))
+
+
+# ------------------------------------------------------------------ cache
+
+def cache_path(symbol, endpoint):
+    return os.path.join(CACHE_DIR, f"{symbol.upper()}.{endpoint}.json")
+
+
+def load_cached(symbol, endpoint):
+    p = cache_path(symbol, endpoint)
+    if not os.path.exists(p):
+        return None
+    return json.load(open(p))
+
+
+def check_earnings_integrity(payload):
+    """V5 — a cached EARNINGS payload must be self-consistent BEFORE anything trusts it.
+
+    WHY. Alpha Vantage prints FOUR facts per quarter — estimatedEPS, reportedEPS,
+    surprise, surprisePercentage — and the last two are derivable from the first two.
+    That redundancy is a free write-time check, and it is the same instrument as the
+    per-share accounting identity: a WITHIN-ROW identity where all the facts move
+    together, never a ratio between rows (lesson 2). It catches vendor corruption and
+    transport/transcription damage at the cache boundary, which is the only place a bad
+    number can still be stopped cheaply — after this point the bias term, the anchor and
+    every downstream score inherit it silently.
+
+    RESOLUTION IS DERIVED, NOT ASSUMED (lesson 3). The tolerance on each row is that
+    row's own printed tick: a difference of two rounded numbers carries up to one full
+    tick of the coarser one. Asserting tighter than that would flag the vendor's
+    rounding as corruption.
+
+    Returns a list of failures; empty means the payload is internally consistent.
+    """
+    fails = []
+    for r in payload.get("quarterlyEarnings") or []:
+        est, act = _f(r.get("estimatedEPS")), _f(r.get("reportedEPS"))
+        sur, pct = _f(r.get("surprise")), _f(r.get("surprisePercentage"))
+        if est is None or act is None:
+            continue
+        def _tick(x):
+            s = str(x)
+            return 10 ** (-(len(s.split(".")[1]) if "." in s else 0))
+        t_est, t_act = _tick(r.get("estimatedEPS")), _tick(r.get("reportedEPS"))
+        per = r.get("fiscalDateEnding")
+        if sur is not None:
+            t_sur = _tick(r.get("surprise"))
+            # HALF a tick each, not a full one. A difference of rounded numbers carries at
+            # most half the rounding of each term it is built from; asserting a full tick
+            # would be twice as loose as the arithmetic allows and would wave through an
+            # error exactly the size of the coarsest field's last digit — which is the most
+            # likely transcription error there is.
+            tol = 0.5 * (t_est + t_act + t_sur) + 1e-9
+            if abs((act - est) - sur) > tol:
+                fails.append(dict(period=per, field="surprise", printed=sur,
+                                  implied=round(act - est, 6), tol=round(tol, 6)))
+            if pct is not None and est:
+                implied = sur / abs(est) * 100.0
+                t_pct = _tick(r.get("surprisePercentage"))
+                tol_pct = (0.5 * t_sur / abs(est)
+                           + abs(sur) * 0.5 * t_est / (est * est)) * 100.0 + 0.5 * t_pct + 1e-9
+                if abs(implied - pct) > tol_pct:
+                    fails.append(dict(period=per, field="surprisePercentage", printed=pct,
+                                      implied=round(implied, 4), tol=round(tol_pct, 4)))
+    return fails
+
+
+def store(symbol, endpoint, payload, provenance=None, verify=True):
+    """Write a vendor payload into the cache, refusing an internally inconsistent one.
+
+    `provenance` records anything done to the payload between the wire and the disk —
+    notably truncation of a very long history — so that a later reader can tell a short
+    cache from a short record. Nothing is ever silently dropped.
+    """
+    if verify and endpoint == "EARNINGS":
+        bad = check_earnings_integrity(payload)
+        if bad:
+            raise SourcingRaise(
+                f"{symbol}: EARNINGS payload fails its own arithmetic in {len(bad)} row(s) "
+                f"— first {bad[0]} — refusing to cache",
+                "STRUCTURAL", "consensus", code="consensus.cache_integrity")
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    rec = dict(symbol=symbol.upper(), endpoint=endpoint,
+               fetched_at=_dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
+               payload=payload)
+    if provenance:
+        rec["provenance"] = provenance
+    json.dump(rec, open(cache_path(symbol, endpoint), "w"), indent=1)
+    return rec
+
+
+def needs_refresh(symbol, last_report_date):
+    """A cached surprise record is stale only once the name has REPORTED again.
+
+    This is the whole rate-limit answer: refresh on events, not on a clock.
+    Returns (bool, reason) so the scheduler can be audited.
+    """
+    rec = load_cached(symbol, "EARNINGS")
+    if rec is None:
+        return True, "no cached record — backfill"
+    rows = rec["payload"].get("quarterlyEarnings") or []
+    if not rows:
+        return True, "cached record carries no quarters"
+    newest = max(_d(r["reportedDate"]) for r in rows if r.get("reportedDate"))
+    if last_report_date is None:
+        return False, f"cached through {newest}; no newer report known"
+    if _d(str(last_report_date)) > newest:
+        return True, f"reported {last_report_date}, cache holds {newest}"
+    return False, f"cached through {newest} — current"
+
+
+# ------------------------------------------------ the fiscal calendar (V6)
+
+def _last_day(year, month):
+    return _dt.date(year, month, _calendar.monthrange(year, month)[1])
+
+
+def fy_end_month(annual_rows, date_key="fiscalDateEnding"):
+    """The month a filer's fiscal year ends in — the MODE across its annual rows.
+
+    Select, then verify: the mode is the selection, and every rule below re-checks the
+    row it lands on. The mode is used rather than the newest row precisely because the
+    newest row is the one most likely to be a YTD stub (V3) and therefore off-cycle.
+    """
+    months = [int(str(r.get(date_key))[5:7]) for r in annual_rows
+              if r.get(date_key) and str(r[date_key])[5:7].isdigit()]
+    if not months:
+        raise SourcingRaise("no annual rows carry a period end — cannot locate the fiscal year",
+                            "STRUCTURAL", "consensus", code="consensus.fy_month_unknown")
+    return max(set(months), key=months.count)
+
+
+def fy_containing(d, month):
+    """The fiscal-year END DATE of the fiscal year that contains date `d`.
+
+    THIS IS THE FIX FOR THE CALENDAR-YEAR ASSUMPTION. Every grouping in this module used
+    to key a quarter to a fiscal year by the first four characters of its date, which is
+    the calendar year. That is correct for a December filer and WRONG for every other
+    one, and it fails SILENTLY: on COST (August FY) it summed FY27-Q1 with FY26-Q2..Q4
+    and the annual cross-check still passed at 1.5%, so a 2.9% error in the year-1 anchor
+    arrived stamped 'verified'. A check that agrees while the inputs beneath it disagree
+    is the exact failure species this project has failed three acceptance tests on.
+    """
+    d = _d(str(d))
+    end = _last_day(d.year, month)
+    return end if d <= end else _last_day(d.year + 1, month)
+
+
+FY_END_TOL_DAYS = 7            # a 52/53-week year end drifts up to a week either side
+FY_QUARTER_SPAN_DAYS = 300     # a fiscal year's FIRST quarter ends 273-280d before its end
+
+
+def quarters_of_fy(qdates, fy_end, month=None):
+    """The quarter end dates belonging to the fiscal year ending `fy_end`.
+
+    IT MATCHED ON `_last_day` EQUALITY, WHICH NO 52/53-WEEK FILER CAN EVER SATISFY (P5.10).
+    Every candidate quarter was mapped through fy_containing() onto a CALENDAR MONTH END and
+    then compared for EXACT EQUALITY against the recorded fiscal year end. For a December
+    filer the two are the same date and the rule worked; for a 52/53-week filer they are
+    never the same date, and the failure is total rather than partial —
+    anchor_from_quarters with fy_label 2026-12-26 and quarters ending 2026-03-28 ..
+    2026-12-26 selected NOTHING and raised `consensus.quarters_insufficient: selection
+    yielded 0 quarterly consensus points`, so the non-guider anchor was BLOCKED for that
+    whole class of issuer. primitives.py's RC5 note counts 11 of 33 harvest names as
+    non-calendar filers whose MM-DD drifts year to year (TSCO 1228, JNJ 0103), which is
+    also why no fixed MM-DD field can be substituted for this: JNJ's year end crosses the
+    January boundary and the month anchor is then a MONTH away, not a week.
+
+    THE RECORDED FISCAL YEAR END IS THE AUTHORITY NOW, not a calendar month derived from
+    it. A quarter belongs to the year ending `fy_end` when it ends no more than
+    FY_END_TOL_DAYS after that date (the 53rd week's drift) and no more than
+    FY_QUARTER_SPAN_DAYS before it. Those bounds separate cleanly: the year's own first
+    quarter ends 273-280 days back and the PREVIOUS year's end is 364-366 days back, a
+    64-day margin, so no widening of the tolerance is being traded against correctness.
+    `month` is still accepted for compatibility and is deliberately NOT consulted —
+    reading a calendar month instead of the filer's own reported end IS the defect.
+    (fy_containing() itself is unchanged and still returns a month end. drop_ytd_stubs()
+    keeps using it because it maps BOTH sides of its comparison through the same function,
+    so the drift cancels there; here only one side was mapped, which is why only here it
+    could never match.)
+    """
+    fy = _d(str(fy_end))
+    lo = fy - _dt.timedelta(days=FY_QUARTER_SPAN_DAYS)
+    hi = fy + _dt.timedelta(days=FY_END_TOL_DAYS)
+    return sorted(k for k in qdates if lo < _d(str(k)) <= hi)
+
+
+def current_fiscal_year(payload, as_of):
+    """Which fiscal year is 'year 1' for a non-guider — decided by the calendar, not taste.
+
+    The vendor labels each annual estimate row by its fiscal-year END date, so the answer
+    is a lookup: the first FY row ending on or after the AS-OF DATE. `days_remaining` comes
+    back with it because a fiscal year about to close is not a forward year, and the caller
+    must not be able to ignore that silently — see year1_anchor().
+
+    P4.3: this opened `as_of = as_of or _dt.date.today()`, so a backtest that did not pass
+    a date chose "year 1" against the wall clock — on a 2021 as-of that is the 2026 fiscal
+    year, and every days_remaining and MIN_FY_REMAINING verdict built on it. The parameter
+    is REQUIRED now and None raises rather than defaulting.
+    """
+    as_of = _as_of_date(as_of, "consensus.current_fiscal_year")
+    norm = from_alpha_vantage(payload) if "estimates" in payload else payload
+    fys = sorted({str(r["horizon"])[:10] for r in norm["annualEstimates"] if r.get("horizon")})
+    ahead = [f for f in fys if _d(f) >= as_of]
+    if not ahead:
+        raise SourcingRaise(
+            f"every annual consensus row ends before {as_of} — no forward fiscal year to anchor",
+            "STRUCTURAL", "consensus", code="consensus.no_forward_fy")
+    fy = ahead[0]
+    return dict(fy_end=fy, days_remaining=(_d(fy) - as_of).days, next_fy=ahead[1] if len(ahead) > 1 else None,
+                note=f"FY ending {fy}, {(_d(fy) - as_of).days}d remaining")
+
+
+MIN_FY_REMAINING = 90          # half the six-month horizon
+
+
+ANCHOR_SPLIT_TOL = 0.05    # V7; see the calibration note below
+
+
+def year1_anchor(payload, earnings, as_of):
+    """The 197c year-1 anchor, end to end — and V7, the check that decides whether it exists.
+
+    THE NEARLY-CLOSED YEAR. On 2026-08-30 COST's FY2026 has ONE DAY left. Anchoring a
+    six-month view on it puts five and a half of those months outside the year the anchor
+    covers. The obvious repair — roll to the next fiscal year — is NOT AVAILABLE from the
+    data: the vendor publishes roughly two quarters ahead, so FY2027 has one quarterly
+    estimate, not four, and V1 forbids anchoring on the annual field instead. So this
+    RAISES rather than guessing, and the construction that resolves it has to match how
+    rule 197 treats a nearly-closed year for GUIDERS or the two branches diverge on names
+    that differ only in whether the company happens to issue guidance.
+
+    V7 — THE TWO ADMISSIBLE CONSTRUCTIONS MUST AGREE. By the time year 1 is anchored, some
+    of its quarters have already REPORTED, and the vendor does not backfill a reported
+    quarter's estimate row with the actual. That leaves exactly two defensible ways to
+    build the year, and they are not the same number:
+
+        est-only    sum the four quarterly ESTIMATES. One basis throughout (adjusted
+                    consensus), but stale for every quarter already reported.
+        actual+est  actuals for the reported quarters, estimates for the rest. Current,
+                    but the vendor's `reportedEPS` is GAAP while `estimatedEPS` is
+                    adjusted, so it can mix two bases. VERIFIED, not inferred: Alpha
+                    Vantage's GOOGL reportedEPS equals us-gaap:EarningsPerShareDiluted
+                    from the filings digit for digit — 2.81 / 2.31 / 2.87 / 5.11 / 9.11
+                    for 2025-03-31 through 2026-06-30.
+
+    On ROL, WSO, JBHT and COST the two land within 1.4-3.0% of each other and the choice
+    does not matter. On GOOGL they are 72.7% apart, because two GAAP quarters carrying
+    large unrealised equity gains (2026-03-31 +102%, 2026-06-30 +216% "surprises") sit
+    inside the year. There the choice between two defensible constructions moves year 1 by
+    a factor of 1.7 — and a score built on a number that arbitrary is exactly the
+    manufactured convergence this project has failed three acceptance tests on. So it
+    RAISES: not because either construction is wrong, but because the data does not decide
+    between them.
+
+    Note what V7 does that V1 could not. V1 compares the quarterly sum to the vendor's
+    annual field, and on GOOGL it fires — but for the wrong reason, blaming the annual
+    field. The annual field tracks the actual+est construction to 0.18% on GOOGL, 0.19% on
+    JBHT and 0.80% on ROL: it is rebuilt from actuals plus forward estimates, and it is
+    the est-only sum that is stale. V1 was reading the right disagreement off the wrong
+    pair of numbers.
+
+    CALIBRATION, STATED. ANCHOR_SPLIT_TOL = 5% sits above the four clean observations
+    (1.4, 1.7, 2.9, 3.0%) and an order of magnitude below the defect (72.7%). n = 5 names.
+    It is a threshold on real but thin evidence and must be re-fitted as the corpus grows;
+    the gap itself is always returned so the calibration can be audited from run logs
+    rather than re-derived.
+
+    P4.3: `as_of = as_of or _dt.date.today()` stood here too, and this is the function that
+    decides which quarters count as REPORTED — so a backtest without a date substituted
+    actuals the analysis date could not have known and then certified the two constructions
+    against each other on that basis. Both `earnings` and `as_of` are REQUIRED now; pass
+    `earnings=None` explicitly to skip V7. Ordering `earnings` before `as_of` is not
+    cosmetic: it keeps every existing positional call site meaning what it meant, so a
+    caller that forgets the date fails loudly instead of silently binding a surprise
+    payload to `as_of`.
+    """
+    as_of = _as_of_date(as_of, "consensus.year1_anchor")
+    cf = current_fiscal_year(payload, as_of)
+    if cf["days_remaining"] < MIN_FY_REMAINING:
+        raise SourcingRaise(
+            f"year-1 fiscal year ends {cf['fy_end']}, {cf['days_remaining']}d away "
+            f"(< {MIN_FY_REMAINING}d, half the six-month horizon), and the next fiscal year "
+            f"cannot be summed from four quarterly estimates — no defensible year-1 anchor",
+            "STRUCTURAL", "consensus", code="consensus.fy_nearly_closed")
+    # V1's cross-check is DEFERRED past V7 deliberately. On GOOGL both fire, and V1's
+    # message blames the annual field while V7 names the actual cause; whichever runs
+    # first is the diagnosis a reader acts on, so the more informative one runs first.
+    a = fiscal_year_anchor(payload, cf["fy_end"], cross_check=False)
+    a["days_remaining"] = cf["days_remaining"]
+    a["basis"] = "est-only"
+    if earnings is None:
+        a["v7"] = "not run — no surprise record supplied"
+        _v1(a)
+        return a
+
+    act = {}
+    for r in earnings.get("quarterlyEarnings") or []:
+        v, rd = _f(r.get("reportedEPS")), r.get("reportedDate")
+        if v is not None and rd and str(rd)[:10] <= str(as_of):
+            act[str(r["fiscalDateEnding"])[:10]] = v
+    per_q = dict(zip(a["quarters"], a["per_quarter"]))
+    hybrid, comp = 0.0, []
+    for k in a["quarters"]:
+        if k in act:
+            hybrid += act[k]; comp.append((k, "actual", act[k], per_q[k]))
+        else:
+            hybrid += per_q[k]; comp.append((k, "estimate", per_q[k], None))
+    gap = abs(hybrid - a["anchor"]) / abs(a["anchor"]) if a["anchor"] else float("inf")
+    a.update(hybrid=hybrid, composition=comp, construction_gap=gap,
+             reported_quarters=[k for k, w, *_ in comp if w == "actual"])
+    if gap > ANCHOR_SPLIT_TOL:
+        moved = [(k, e, v) for k, w, v, e in comp if w == "actual"
+                 and e and abs(v - e) / abs(e) > ANCHOR_SPLIT_TOL]
+        raise SourcingRaise(
+            f"the two admissible year-1 constructions disagree by {gap:.1%} "
+            f"(tolerance {ANCHOR_SPLIT_TOL:.0%}): summing four quarterly estimates gives "
+            f"{a['anchor']:.4f}, substituting actuals for the {len(a['reported_quarters'])} "
+            f"already-reported quarters gives {hybrid:.4f}. Driven by "
+            f"{', '.join(f'{k} est {e:.4f} vs actual {v:.4f}' for k, e, v in moved) or 'no single quarter'}"
+            f" — the vendor's reportedEPS is GAAP where its estimates are adjusted, so the "
+            f"gap is a basis conflict, not a beat. The data does not choose the anchor",
+            "STRUCTURAL", "consensus", code="consensus.anchor_construction_split")
+    a["v7"] = f"constructions agree to {gap:.2%} (est-only {a['anchor']:.4f} / actual+est {hybrid:.4f})"
+    _v1(a)
+    return a
+
+
+def _v1(a):
+    """V1 applied after V7, against the anchor actually chosen."""
+    if a.get("gap") is not None and a["gap"] > ANNUAL_TOL:
+        raise SourcingRaise(
+            f"FY{a['fy']}: consensus annual field {a['annual_cross']:.4f} disagrees with the "
+            f"sum of its own four quarters {a['anchor']:.4f} by {a['gap']:.1%} — the annual "
+            f"figure is not reconcilable and must not anchor",
+            "STRUCTURAL", "consensus", code="consensus.annual_vs_quarters")
+
+
+# ------------------------------------------------- V1 · annual vs quarterly sum
+
+def anchor_from_quarters(estimates, fy_label=None, as_of=None):
+    """The year-1 anchor: the SUM OF QUARTERLY consensus EPS, with the annual field
+    used only to cross-check. Raises where the two disagree beyond ANNUAL_TOL."""
+    q = estimates.get("quarterlyEstimates") or estimates.get("quarterly") or []
+    a = estimates.get("annualEstimates") or estimates.get("annual") or []
+
+    # THE SAME FALSY-ZERO DEFECT AS THE CROSS-CHECK BELOW, ONE STEP EARLIER (P5.2). The
+    # value was picked with `r.get(a) or r.get(b) or ...`, and `or` cannot tell "this field
+    # is absent" from "this field is 0.0" — so an annual or quarterly consensus row printed
+    # as exactly zero was not merely mis-selected, it was DROPPED FROM THE PAYLOAD
+    # ENTIRELY. That is how {2017-12-31: 4.90, 2026-12-31: 0.0} arrived at the cross-check
+    # below looking like a payload with no FY2026 row at all, which the old `or` there then
+    # answered by substituting 2017. Fields are chosen by PRESENCE now, first one that
+    # parses wins, and a legitimate 0.0 survives to be checked like any other number.
+    _VKEYS = ("epsEstimateAverage", "eps_estimate_average", "estimatedEPS", "eps")
+
+    def horizon(rows):
+        out = {}
+        for r in rows:
+            h = r.get("horizon") or r.get("fiscalDateEnding") or r.get("date")
+            v = next((x for x in (_f(r[k]) for k in _VKEYS if k in r) if x is not None), None)
+            if h and v is not None:
+                out.setdefault(str(h)[:10], v)
+        return out
+
+    qs, ann = horizon(q), horizon(a)
+    if len(qs) < 4:
+        raise SourcingRaise(
+            f"only {len(qs)} quarterly consensus points — cannot sum a full forward year",
+            "STRUCTURAL", "consensus", code="consensus.quarters_insufficient")
+
+    if fy_label is not None:
+        keys = quarters_of_fy(qs, fy_label)
+    elif as_of is not None:
+        keys = sorted(k for k in qs if _d(k) >= _d(str(as_of)))[:4]
+    elif len(qs) == 4:
+        keys = sorted(qs)
+    else:
+        # `sorted(qs)[:4]` used to stand here — the four OLDEST rows in the payload.
+        # Harmless while the cache held only forward estimates (ROL's compact payload),
+        # silently catastrophic the moment a payload carries history: WSO and COST both
+        # reach back to 2017, so the "year-1 anchor" would have been built from 2017.
+        # With more than four quarters on the table the selection is not implied by the
+        # data, so it is REFUSED rather than guessed.
+        raise SourcingRaise(
+            f"{len(qs)} quarterly consensus points supplied with neither a fiscal year "
+            f"nor an as-of date — which four make up year 1 is not implied by the data",
+            "STRUCTURAL", "consensus", code="consensus.quarter_selection_ambiguous")
+    if len(keys) != 4:
+        raise SourcingRaise(
+            f"selection yielded {len(keys)} quarterly consensus points, not 4 ({keys})",
+            "STRUCTURAL", "consensus", code="consensus.quarters_insufficient")
+
+    total = sum(qs[k] for k in keys)
+
+    # `cross = ann.get(akey) or ann[sorted(ann)[0]]` STOOD HERE, AND IT SUBSTITUTED THE
+    # OLDEST ANNUAL ROW IN THE PAYLOAD WHENEVER THE RIGHT ONE WAS ABSENT — OR LEGITIMATELY
+    # ZERO (P5.2). `or` cannot tell "no such row" from "that row is 0.0", and both fell
+    # through to `sorted(ann)[0]`, which is the EARLIEST fiscal year the payload carries.
+    # The module's own note thirty lines up records that WSO and COST payloads reach back to
+    # 2017, so the substitution is not hypothetical: four FY2026 quarters at 1.20 (sum 4.80)
+    # against annual rows {2017-12-31: 4.90, 2026-12-31: 0.0} produced annual_cross 4.90, a
+    # gap of 2.08%, and V1 PASSED — the FY2026 anchor reconciled against 2017 and stamped
+    # verified. That is the same species as the calendar-year bug fy_containing() was
+    # written for: a cross-check that agrees while the things beneath it disagree.
+    #
+    # The row is taken by KEY now and by nothing else, and a missing key RAISES. V1 is a
+    # correctness gate, and a gate that borrows another year's number to have something to
+    # compare against is worse than no gate, because it reports a pass.
+    cross = None
+    if ann:
+        # With a fiscal year named, that IS the key. Without one, `keys` is the set this
+        # function selected and its LAST member is the fiscal year end those four quarters
+        # run to — which the previous line re-derived through fy_containing() and a modal
+        # month, reintroducing the calendar-month assumption on a value it already had.
+        akey = str(fy_label)[:10] if fy_label else str(keys[-1])
+        if akey not in ann:
+            raise SourcingRaise(
+                f"the payload carries annual consensus rows for {sorted(ann)} but none for "
+                f"{akey}, the fiscal year end these four quarters {keys} run to — V1's "
+                f"cross-check cannot be run and another year's row may not stand in for it "
+                f"(the oldest row used to, silently). Supply the annual row for {akey}, or "
+                f"pass no annual array at all if this selection is a next-twelve-months set "
+                f"rather than a fiscal year",
+                "STRUCTURAL", "consensus", code="consensus.annual_row_missing")
+        cross = ann[akey]
+    if cross is not None and total:
+        gap = abs(cross - total) / abs(total)
+        if gap > ANNUAL_TOL:
+            raise SourcingRaise(
+                f"consensus annual field {cross:.4f} disagrees with the sum of its own "
+                f"four quarters {total:.4f} by {gap:.1%} (tolerance {ANNUAL_TOL:.0%}) — "
+                f"the vendor's annual figure is not reconcilable and must not anchor",
+                "STRUCTURAL", "consensus", code="consensus.annual_vs_quarters")
+    return dict(anchor=total, quarters=keys, per_quarter=[qs[k] for k in keys],
+                annual_cross=cross,
+                gap=None if cross is None or not total else abs(cross - total) / abs(total))
+
+
+# ---------------------------------------------------- V2 · split conventions
+
+def normalize_estimate_history(rows, split_effectives, date_key="fiscalDateEnding",
+                               value_keys=("estimatedEPS", "reportedEPS")):
+    """Rescale per-share history onto the CURRENT convention using tagged split factors
+    and the period date — never a ratio between consecutive periods, which cannot
+    distinguish a split from a real earnings move (the CAT/FAST lesson).
+
+    split_effectives: [(EX_DATE, factor)] — EXACTLY TWO ELEMENTS PER ENTRY, factor > 1 for
+    a forward split.
+
+    THE PARAMETER WAS NAMED `split_events` AND ACCEPTED ANY TUPLE SHAPE, WHICH MADE THE
+    ONE OBVIOUS INTEGRATION IN THE PACKAGE A TRAP (P5.13). The only producer of split
+    facts here is `primitives.split_events`, and it returns (CONTEXT_END, factor,
+    first_filed) — its first element is the END OF THE CONTEXT THE SPLIT WAS DISCLOSED IN,
+    not the ex-date, and the two differ by up to a full fiscal period.
+    `primitives.per_share_normalized` says so at its own rescale site in as many words:
+    "Compare against the split fact's FIRST FILING, not its context end." Wiring the two
+    together — which the shared name invited, and which the old `[(e[0], e[1]) if len(e)
+    == 2 else (e[0], e[1]) for e in ...]` comprehension quietly accepted, both arms being
+    identical — would have rescaled EVERY estimate row between the true ex-date and that
+    context end by the FULL factor, silently, in the surprise record the year-1 bias is
+    measured on.
+
+    THE CONSUMER IS THE SIDE THAT CHANGED, because the producer cannot be fixed: an
+    ex-date is not in companyfacts. `primitives.split_events` reports what the issuer
+    tagged, and the ex-date is recovered from the PRICE GAP by
+    `primitives.locate_and_adjust_splits`, whose `applied[i]["ex_date"]` is the value this
+    function wants. So the parameter is renamed off the collision, and a 3-tuple — the
+    exact shape `primitives.split_events` emits — is now REFUSED by shape, with the
+    conversion named in the message. The trap cannot be walked into by accident any more;
+    it has to be argued past.
+    """
+    if not split_effectives:
+        return rows, []
+    ev = []
+    for e in split_effectives:
+        e = tuple(e)
+        if len(e) != 2:
+            raise SourcingRaise(
+                f"normalize_estimate_history was handed a {len(e)}-element split entry "
+                f"{e!r}; this argument is [(EX_DATE, factor)] and nothing else. "
+                f"`primitives.split_events` returns (CONTEXT_END, factor, first_filed) and "
+                f"its first element is the split fact's CONTEXT END, which can precede the "
+                f"ex-date by a full fiscal period — rescaling on it multiplies every "
+                f"estimate row in between by the whole factor. Recover the ex-date from the "
+                f"price gap with primitives.locate_and_adjust_splits(...)['splits'][i]"
+                f"['ex_date'] and pass (ex_date, factor) pairs",
+                "STRUCTURAL", "consensus", code="consensus.split_effective_date_required")
+        ev.append((str(e[0])[:10], float(e[1])))
+    ev.sort()
+    out, touched = [], []
+    for r in rows:
+        r = dict(r)
+        d = r.get(date_key)
+        if not d:
+            out.append(r); continue
+        factor = 1.0
+        for eff, f in ev:
+            if str(d)[:10] < eff:
+                factor *= f
+        if factor != 1.0:
+            for k in value_keys:
+                v = _f(r.get(k))
+                if v is not None:
+                    r[k] = v / factor
+            touched.append((d, factor))
+        out.append(r)
+    return out, touched
+
+
+# --------------------------------------------------------- V3 · YTD stubs
+
+def drop_ytd_stubs(annual_rows, quarterly_rows, value_key="reportedEPS",
+                   date_key="fiscalDateEnding", month=None):
+    """Remove rows from an 'annual' array that are actually year-to-date partials.
+
+    ROL's newest annualEarnings row is 2026-06-30 -> 0.56, which equals Q1+Q2
+    (0.24+0.32) on a December filer. Test: does the row equal the sum of the quarters
+    that share its fiscal year and end on or before it, with FEWER than four of them?
+    """
+    qs = {}
+    for r in quarterly_rows:
+        d, v = r.get(date_key), _f(r.get(value_key))
+        if d and v is not None:
+            qs[str(d)[:10]] = v
+    m = month or fy_end_month(annual_rows, date_key)
+    kept, dropped = [], []
+    for r in annual_rows:
+        d, v = r.get(date_key), _f(r.get(value_key))
+        if not d or v is None:
+            kept.append(r); continue
+        d = str(d)[:10]
+        fy = fy_containing(d, m)
+        same = sorted(k for k in qs if fy_containing(k, m) == fy and k <= d)
+        if 0 < len(same) < 4:
+            partial = sum(qs[k] for k in same)
+            if v != 0 and abs(partial - v) / abs(v) <= STUB_TOL:
+                # TWO ROOT CAUSES, ONE OLD CODE. Splitting them is the difference between
+                # "the vendor has not finished the year" and "the vendor has LOST a quarter
+                # and silently reported the short sum as the full year". Both must leave the
+                # annual array; only the second is a data defect, and only the second says
+                # anything about the quarterly record the bias term is measured on.
+                partial_year = d < str(fy)
+                dropped.append(dict(
+                    period=d, value=v, quarters=len(same), matches_sum=round(partial, 6),
+                    fy_end=str(fy),
+                    reason="annual.ytd_stub" if partial_year else "annual.quarter_missing",
+                    detail=(f"period ends {4 - len(same)} quarter(s) before the fiscal year "
+                            f"end {fy} — a year-to-date partial") if partial_year else
+                           (f"row IS the fiscal year end {fy}, but only {len(same)} quarters "
+                            f"({', '.join(same)}) exist in the record and they sum to it — the "
+                            f"vendor's annual figure inherits its own missing quarter and is "
+                            f"understated by one")))
+                continue
+        kept.append(r)
+    return kept, dropped
+
+
+# ------------------------------------------------- V4 · bias with resolution
+
+def bias_and_resolution(quarterly_rows, as_of, window=BIAS_WINDOW):
+    """The non-guider analogue of rule 197's measured guide bias.
+
+    Returns the mean surprise AND the resolution floor implied by the vendor's decimal
+    granularity. Where the measured bias is smaller than what the rounding can resolve,
+    `assertable` is False and the anchor takes NO bias correction — stated, not silent.
+
+    (a) IT TOOK NO AS-OF DATE AND FILTERED NOTHING ON `reportedDate` (P5.6). The rows were
+    sorted by `fiscalDateEnding` and the newest `window` taken, so every quarter in the
+    payload was pooled regardless of when the market learned it: on eight quarters whose
+    last four were reported between 2026-04 and 2027-01, a backtest dated 2026-03-01
+    measured a bias of +19.50% out of pure hindsight and handed it to the year-1 anchor as
+    the discount. Its sibling year1_anchor() has filtered its actuals on
+    `reportedDate <= as_of` since V7 was written; this function simply never did, and the
+    two therefore disagreed about what the analysis date could see. `as_of` is REQUIRED
+    now. A row carrying no `reportedDate` cannot be placed against it at all, so it RAISES
+    rather than being quietly kept (which leaks the future) or quietly dropped (which thins
+    the record without saying so) — the surprise record is what the bias term IS.
+
+    (b) MIN_SURPRISES WAS CHECKED AGAINST `rows` WHILE THE BIAS WAS COMPUTED ON `errs`
+    (P5.6). The `est == 0` rows are dropped INSIDE the loop below — after the gate — so six
+    rows of which five carry estimatedEPS 0 cleared the "6 of 8" floor and then produced
+    n = 1: bias +30.0%, dispersion exactly 0.0, assertable True. A bias asserted, and a
+    zero dispersion published, FROM ONE QUARTER, with the floor that exists to prevent
+    exactly that reporting satisfied. The floor runs after the loop now and counts the
+    pairs the bias is actually measured on.
+    """
+    cutoff = _as_of_date(as_of, "consensus.bias_and_resolution")
+    rows = [r for r in quarterly_rows
+            if _f(r.get("estimatedEPS")) is not None and _f(r.get("reportedEPS")) is not None]
+    undated = [str(r.get("fiscalDateEnding")) for r in rows if not r.get("reportedDate")]
+    if undated:
+        raise SourcingRaise(
+            f"{len(undated)} surprise row(s) carry no reportedDate (e.g. {undated[:3]}), so "
+            f"they cannot be placed against the as-of date {cutoff} — a surprise exists only "
+            f"once the quarter has been REPORTED, and a row that cannot be dated is neither "
+            f"kept nor dropped here. Supply reportedDate on every row, or drop the undated "
+            f"ones upstream and say so in the record",
+            "STRUCTURAL", "consensus", code="consensus.surprise_row_undated")
+    rows = [r for r in rows if _d(str(r["reportedDate"])) <= cutoff]
+    rows.sort(key=lambda r: str(r.get("fiscalDateEnding")), reverse=True)
+    rows = rows[:window]
+
+    errs, ticks = [], []
+    for r in rows:
+        est, act = _f(r["estimatedEPS"]), _f(r["reportedEPS"])
+        if est == 0:
+            continue
+        errs.append((act - est) / abs(est))
+        # granularity: the smallest decimal step the vendor actually prints for this name
+        for x in (r["estimatedEPS"], r["reportedEPS"]):
+            s = str(x)
+            ticks.append(len(s.split(".")[1]) if "." in s else 0)
+    if not errs:
+        raise SourcingRaise(
+            f"every estimate in the {window}-quarter window reported on or before {cutoff} "
+            f"is zero — no measurable bias",
+            "STRUCTURAL", "consensus", code="consensus.surprise_record_thin")
+    if len(errs) < MIN_SURPRISES:
+        raise SourcingRaise(
+            f"only {len(errs)} usable estimate/actual pairs in the last {window} quarters "
+            f"reported on or before {cutoff} (minimum {MIN_SURPRISES}) — {len(rows)} row(s) "
+            f"fell in the window but {len(rows) - len(errs)} carry estimatedEPS 0 and hold no "
+            f"measurable surprise. No bias record to measure",
+            "STRUCTURAL", "consensus", code="consensus.surprise_record_thin")
+
+    decimals = min(ticks) if ticks else 2
+    tick = 10 ** (-decimals)
+    scale = mean(abs(_f(r["estimatedEPS"])) for r in rows if _f(r["estimatedEPS"]))
+    resolution = (tick / 2) / scale if scale else float("inf")
+
+    m, sd = mean(errs), (pstdev(errs) if len(errs) > 1 else 0.0)
+    zero_share = sum(1 for e in errs if e == 0) / len(errs)
+    return dict(bias=m, dispersion=sd, n=len(errs), window=window, as_of=str(cutoff),
+                rows_in_window=len(rows),
+                resolution=resolution, decimals=decimals, zero_share=zero_share,
+                assertable=abs(m) > resolution,
+                note=("bias exceeds the vendor's rounding resolution"
+                      if abs(m) > resolution else
+                      f"measured bias {m:+.2%} is INSIDE the rounding resolution "
+                      f"+/-{resolution:.2%} — NOT asserted; anchor takes no bias correction"))
+
+
+# ------------------------------------------------------- the refresh scheduler
+
+def refresh_plan(universe, report_dates, budget=25, calendar_calls=1):
+    """Which names actually need a call today, and what that costs.
+
+    THE RATE LIMIT IS A BACKFILL PROBLEM, NOT A STEADY-STATE ONE, and this function is
+    the proof. Alpha Vantage's free tier is 25 requests/day; 197c needs two endpoints per
+    name, so a naive fetch-per-run caps the universe at 12 names/day. But the surprise
+    record is APPEND-ONLY -- it changes exactly four times a year per name, immediately
+    after that name reports -- and forward estimates drift slowly enough that the 7/30/
+    60/90-day revision fields say whether a refresh is even warranted. So the cache
+    refreshes on REPORT EVENTS.
+
+    One bulk EARNINGS_CALENDAR call per day supplies every name's next report date for
+    the whole market, which is what makes event-driven refresh possible at all.
+
+    Steady state, 250 names:  250 x 4 reports/yr / 365 = ~2.7 names/day
+                              x 2 endpoints             = ~5.5 calls/day
+                              + 1 bulk calendar call    = ~6.5 of 25.  Comfortable.
+    Backfill, 250 names:      500 calls = 20 days at 25/day, or one afternoon on a paid
+                              key. It is a scheduling problem and it happens once.
+    """
+    due, current = [], []
+    for sym in universe:
+        stale, why = needs_refresh(sym, report_dates.get(sym))
+        (due if stale else current).append((sym, why))
+    capacity = max(0, budget - calendar_calls) // 2
+    return dict(due=[s for s, _ in due], current=[s for s, _ in current],
+                reasons=dict(due + current),
+                calls_needed=len(due) * 2 + calendar_calls,
+                capacity_names=capacity,
+                within_budget=len(due) <= capacity,
+                deferred=[s for s, _ in due[capacity:]])
+
+
+# ------------------------------------------------------------ vendor adapter
+
+def from_alpha_vantage(payload):
+    """Normalize Alpha Vantage's EARNINGS_ESTIMATES shape.
+
+    It returns ONE flat `estimates` array discriminated by a `horizon` string
+    ("fiscal year" / "fiscal quarter") rather than separate arrays, and the FY row and
+    its own four quarters sit side by side in the same list -- which is exactly why V1
+    is possible and exactly why it is necessary.
+    """
+    q, a = [], []
+    for r in payload.get("estimates", []):
+        row = {"horizon": r.get("date"),
+               "epsEstimateAverage": _f(r.get("eps_estimate_average")),
+               "analysts": _f(r.get("eps_estimate_analyst_count")),
+               "avg_30d_ago": _f(r.get("eps_estimate_average_30_days_ago")),
+               "rev_up_30d": _f(r.get("eps_estimate_revision_up_trailing_30_days")),
+               "rev_down_30d": _f(r.get("eps_estimate_revision_down_trailing_30_days"))}
+        (a if "year" in str(r.get("horizon", "")).lower() else q).append(row)
+    return {"quarterlyEstimates": q, "annualEstimates": a}
+
+
+def fiscal_year_anchor(payload, fy_end, cross_check=True):
+    """The 197c anchor for a named fiscal year: sum that FY's four quarterly estimates,
+    cross-check against the vendor's own annual row for the same year."""
+    norm = from_alpha_vantage(payload) if "estimates" in payload else payload
+    q = {str(r["horizon"])[:10]: r["epsEstimateAverage"] for r in norm["quarterlyEstimates"]
+         if r["epsEstimateAverage"] is not None}
+    fy_end = str(fy_end)[:10]
+    yr = fy_end[:4]
+    keys = quarters_of_fy(q, fy_end)
+    if len(keys) != 4:
+        raise SourcingRaise(
+            f"FY ending {fy_end} has {len(keys)} quarterly consensus points, not 4 "
+            f"({keys}) — cannot sum the year",
+            "STRUCTURAL", "consensus", code="consensus.quarters_insufficient")
+    span = (_d(fy_end) - _d(keys[0])).days
+    if not 240 <= span <= 300:
+        raise SourcingRaise(
+            f"FY ending {fy_end}: its four quarters span {span}d ({keys[0]}..{fy_end}), "
+            f"outside 240-300d — the set is not one fiscal year",
+            "STRUCTURAL", "consensus", code="consensus.quarters_not_contiguous")
+    total = sum(q[k] for k in keys)
+    cross = next((r["epsEstimateAverage"] for r in norm["annualEstimates"]
+                  if str(r["horizon"])[:10] == fy_end), None)
+    gap = None if cross is None or not total else abs(cross - total) / abs(total)
+    if cross_check and gap is not None and gap > ANNUAL_TOL:
+        raise SourcingRaise(
+            f"FY{yr}: consensus annual field {cross:.4f} disagrees with the sum of its own "
+            f"four quarters {total:.4f} by {gap:.1%} — the annual figure is not "
+            f"reconcilable and must not anchor",
+            "STRUCTURAL", "consensus", code="consensus.annual_vs_quarters")
+    return dict(anchor=total, fy=yr, fy_end=fy_end, quarters=keys,
+                per_quarter=[q[k] for k in keys], annual_cross=cross, gap=gap)

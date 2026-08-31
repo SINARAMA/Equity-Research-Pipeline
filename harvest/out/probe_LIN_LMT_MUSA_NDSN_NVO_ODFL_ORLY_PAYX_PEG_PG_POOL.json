@@ -1,0 +1,958 @@
+[
+ {
+  "ticker": "LIN",
+  "cik": 1707925,
+  "checks": [
+   {
+    "check": "identity",
+    "status": "RAISE",
+    "class": "STRUCTURAL",
+    "detail": "CIK 1707925 ('LINDE PLC') filed an 8-K12B \u2014 this is a SUCCESSOR REGISTRANT, not the operating history. Earliest filing 2017-06-01. Resolve the predecessor CIK before sourcing anything."
+   },
+   {
+    "check": "taxonomy",
+    "status": "PASS",
+    "detail": "us-gaap"
+   },
+   {
+    "check": "calendar",
+    "status": "PASS",
+    "detail": "calendar \u00b7 last 2025-12-31 \u00b7 next FY end 2026-12-31 (207b straddle arg)"
+   },
+   {
+    "check": "coverage",
+    "status": "PASS",
+    "detail": "10/10 stitched clean \u00b7 latest 2026-06-30"
+   },
+   {
+    "check": "quarterly_ebit",
+    "status": "PASS",
+    "detail": "38q (32 tagged, 6 derived, 20 cross-checked, 1 restated) \u00b7 REPORTED"
+   },
+   {
+    "check": "quarterly_rev",
+    "status": "PASS",
+    "detail": "38 revenue quarters (6 derived)"
+   },
+   {
+    "check": "fy_margins_10y",
+    "status": "PASS",
+    "detail": "10 FYs stitched \u00b7 10-yr mean margin 20.992%"
+   },
+   {
+    "check": "ttm_margin",
+    "status": "PASS",
+    "detail": "TTM margin 26.455% (2025-09-30..2026-06-30)"
+   },
+   {
+    "check": "price_series",
+    "status": "PASS",
+    "detail": "2513 closes 2016-08-30..2026-08-28 \u00b7 last 489.51"
+   },
+   {
+    "check": "corporate_action",
+    "status": "PASS",
+    "detail": "2 >10% days, no share-count step \u2014 severance not triggered"
+   },
+   {
+    "check": "per_share_convention",
+    "status": "PASS",
+    "detail": "one convention \u00b7 4 mixed periods found, 0 rescaled by filed-date, factors none"
+   },
+   {
+    "check": "episodes",
+    "status": "PASS",
+    "detail": "9 episodes, 9 completed"
+   },
+   {
+    "check": "results_8k",
+    "status": "PASS",
+    "detail": "31 results 8-Ks, latest 2026-07-31"
+   },
+   {
+    "check": "exhibit_fetch",
+    "status": "PASS",
+    "detail": "EX-99.1 lin_ex991.htm \u00b7 10108 chars \u00b7 verified"
+   },
+   {
+    "check": "guidance_present",
+    "status": "PASS",
+    "detail": "guidance language present (the VALUE is a JUDGMENT/extraction ask, not this layer)"
+   },
+   {
+    "check": "dividends",
+    "status": "PASS",
+    "detail": "dividend payer \u00b7 5 item-7.01 8-Ks to enumerate ex-dates from"
+   }
+  ]
+ },
+ {
+  "ticker": "LMT",
+  "cik": 936468,
+  "checks": [
+   {
+    "check": "identity",
+    "status": "PASS",
+    "detail": "CIK 936468 \u00b7 LOCKHEED MARTIN CORP \u00b7 10-K \u00b7 FYend 1231"
+   },
+   {
+    "check": "taxonomy",
+    "status": "PASS",
+    "detail": "us-gaap"
+   },
+   {
+    "check": "calendar",
+    "status": "PASS",
+    "detail": "calendar \u00b7 last 2025-12-31 \u00b7 next FY end 2026-12-31 (207b straddle arg)"
+   },
+   {
+    "check": "coverage",
+    "status": "PASS",
+    "detail": "10/10 stitched clean \u00b7 latest 2026-07-20"
+   },
+   {
+    "check": "quarterly_ebit",
+    "status": "PASS",
+    "detail": "85q (76 tagged, 9 derived, 47 cross-checked, 9 restated) \u00b7 REPORTED"
+   },
+   {
+    "check": "quarterly_rev",
+    "status": "PASS",
+    "detail": "38 revenue quarters (5 derived)"
+   },
+   {
+    "check": "fy_margins_10y",
+    "status": "PASS",
+    "detail": "10 FYs stitched \u00b7 10-yr mean margin 12.612%"
+   },
+   {
+    "check": "ttm_margin",
+    "status": "PASS",
+    "detail": "TTM margin 11.885% (2025-09-28..2026-06-28)"
+   },
+   {
+    "check": "price_series",
+    "status": "PASS",
+    "detail": "2513 closes 2016-08-30..2026-08-28 \u00b7 last 563.85"
+   },
+   {
+    "check": "corporate_action",
+    "status": "PASS",
+    "detail": "7 >10% days, no share-count step \u2014 severance not triggered"
+   },
+   {
+    "check": "per_share_convention",
+    "status": "PASS",
+    "detail": "one convention \u00b7 1 mixed periods found, 0 rescaled by filed-date, factors none"
+   },
+   {
+    "check": "episodes",
+    "status": "PASS",
+    "detail": "8 episodes, 7 completed"
+   },
+   {
+    "check": "results_8k",
+    "status": "PASS",
+    "detail": "43 results 8-Ks, latest 2026-07-23"
+   },
+   {
+    "check": "exhibit_fetch",
+    "status": "PASS",
+    "detail": "EX-99.1 ex991q22026.htm \u00b7 40817 chars \u00b7 verified"
+   },
+   {
+    "check": "guidance_present",
+    "status": "PASS",
+    "detail": "guidance language present (the VALUE is a JUDGMENT/extraction ask, not this layer)"
+   },
+   {
+    "check": "dividends",
+    "status": "PASS",
+    "detail": "dividend payer \u00b7 6 item-7.01 8-Ks to enumerate ex-dates from"
+   }
+  ]
+ },
+ {
+  "ticker": "MUSA",
+  "cik": 1573516,
+  "checks": [
+   {
+    "check": "identity",
+    "status": "PASS",
+    "detail": "CIK 1573516 \u00b7 Murphy USA Inc. \u00b7 10-K \u00b7 FYend 1231"
+   },
+   {
+    "check": "taxonomy",
+    "status": "PASS",
+    "detail": "us-gaap"
+   },
+   {
+    "check": "calendar",
+    "status": "PASS",
+    "detail": "calendar \u00b7 last 2025-12-31 \u00b7 next FY end 2026-12-31 (207b straddle arg)"
+   },
+   {
+    "check": "coverage",
+    "status": "PASS",
+    "detail": "10/10 stitched clean \u00b7 latest 2026-06-30"
+   },
+   {
+    "check": "quarterly_ebit",
+    "status": "PASS",
+    "detail": "56q (42 tagged, 14 derived, 27 cross-checked, 2 restated) \u00b7 REPORTED"
+   },
+   {
+    "check": "quarterly_rev",
+    "status": "PASS",
+    "detail": "58 revenue quarters (6 derived)"
+   },
+   {
+    "check": "fy_margins_10y",
+    "status": "PASS",
+    "detail": "15 FYs stitched \u00b7 10-yr mean margin 3.352%"
+   },
+   {
+    "check": "ttm_margin",
+    "status": "PASS",
+    "detail": "TTM margin 4.290% (2025-09-30..2026-06-30)"
+   },
+   {
+    "check": "price_series",
+    "status": "PASS",
+    "detail": "2513 closes 2016-08-30..2026-08-28 \u00b7 last 503.19"
+   },
+   {
+    "check": "corporate_action",
+    "status": "PASS",
+    "detail": "9 >10% days, no share-count step \u2014 severance not triggered"
+   },
+   {
+    "check": "per_share_convention",
+    "status": "PASS",
+    "detail": "one convention \u00b7 0 mixed periods found, 0 rescaled by filed-date, factors none"
+   },
+   {
+    "check": "episodes",
+    "status": "PASS",
+    "detail": "14 episodes, 14 completed"
+   },
+   {
+    "check": "results_8k",
+    "status": "PASS",
+    "detail": "34 results 8-Ks, latest 2026-08-05"
+   },
+   {
+    "check": "exhibit_fetch",
+    "status": "PASS",
+    "detail": "EX-99.1 exh991_06302026er.htm \u00b7 37086 chars \u00b7 verified"
+   },
+   {
+    "check": "guidance_present",
+    "status": "PASS",
+    "detail": "guidance language present (the VALUE is a JUDGMENT/extraction ask, not this layer)"
+   },
+   {
+    "check": "dividends",
+    "status": "PASS",
+    "detail": "dividend payer \u00b7 6 item-7.01 8-Ks to enumerate ex-dates from"
+   }
+  ]
+ },
+ {
+  "ticker": "NDSN",
+  "cik": 72331,
+  "checks": [
+   {
+    "check": "identity",
+    "status": "PASS",
+    "detail": "CIK 72331 \u00b7 NORDSON CORP \u00b7 10-K \u00b7 FYend 1031"
+   },
+   {
+    "check": "taxonomy",
+    "status": "PASS",
+    "detail": "us-gaap"
+   },
+   {
+    "check": "calendar",
+    "status": "PASS",
+    "detail": "fixed non-calendar \u00b7 last 2025-10-31 \u00b7 next FY end 2026-10-31 (207b straddle arg)"
+   },
+   {
+    "check": "coverage",
+    "status": "PASS",
+    "detail": "10/10 stitched clean \u00b7 latest 2026-08-18"
+   },
+   {
+    "check": "quarterly_ebit",
+    "status": "PASS",
+    "detail": "69q (52 tagged, 17 derived, 34 cross-checked, 0 restated) \u00b7 REPORTED"
+   },
+   {
+    "check": "quarterly_rev",
+    "status": "PASS",
+    "detail": "69 revenue quarters (6 derived)"
+   },
+   {
+    "check": "fy_margins_10y",
+    "status": "PASS",
+    "detail": "19 FYs stitched \u00b7 10-yr mean margin 23.412%"
+   },
+   {
+    "check": "ttm_margin",
+    "status": "PASS",
+    "detail": "TTM margin 26.880% (2025-10-31..2026-07-31)"
+   },
+   {
+    "check": "price_series",
+    "status": "PASS",
+    "detail": "2513 closes 2016-08-30..2026-08-28 \u00b7 last 324.59"
+   },
+   {
+    "check": "corporate_action",
+    "status": "PASS",
+    "detail": "8 >10% days, no share-count step \u2014 severance not triggered"
+   },
+   {
+    "check": "per_share_convention",
+    "status": "PASS",
+    "detail": "one convention \u00b7 6 mixed periods found, 0 rescaled by filed-date, factors none"
+   },
+   {
+    "check": "episodes",
+    "status": "PASS",
+    "detail": "9 episodes, 9 completed"
+   },
+   {
+    "check": "results_8k",
+    "status": "PASS",
+    "detail": "45 results 8-Ks, latest 2026-08-19"
+   },
+   {
+    "check": "exhibit_fetch",
+    "status": "PASS",
+    "detail": "EX-99.1 ndsn-q320268kxex991.htm \u00b7 23683 chars \u00b7 verified"
+   },
+   {
+    "check": "guidance_present",
+    "status": "PASS",
+    "detail": "guidance language present (the VALUE is a JUDGMENT/extraction ask, not this layer)"
+   },
+   {
+    "check": "dividends",
+    "status": "PASS",
+    "detail": "dividend payer \u00b7 6 item-7.01 8-Ks to enumerate ex-dates from"
+   }
+  ]
+ },
+ {
+  "ticker": "NVO",
+  "cik": 353278,
+  "checks": [
+   {
+    "check": "identity",
+    "status": "PASS",
+    "detail": "CIK 353278 \u00b7 NOVO NORDISK A S \u00b7 20-F \u00b7 FYend 1231"
+   },
+   {
+    "check": "taxonomy",
+    "status": "RAISE",
+    "class": "STRUCTURAL",
+    "detail": "taxonomy is ifrs-full \u2014 rule 215 path, every concept maps differently"
+   },
+   {
+    "check": "calendar",
+    "status": "PASS",
+    "detail": "calendar \u00b7 last 2025-12-31 \u00b7 next FY end 2026-12-31 (207b straddle arg)"
+   },
+   {
+    "check": "coverage",
+    "status": "RAISE",
+    "class": "STRUCTURAL",
+    "detail": "1/10 concepts unresolved after stitching: [('capex', \"no candidate tag for 'capex' in any taxonomy (tried ['Paymen\")]"
+   },
+   {
+    "check": "quarterly_ebit",
+    "status": "RAISE",
+    "class": "STRUCTURAL",
+    "detail": "only 0 quarters after derivation"
+   },
+   {
+    "check": "quarterly_rev",
+    "status": "RAISE",
+    "class": "STRUCTURAL",
+    "detail": "only 0 revenue quarters after derivation"
+   },
+   {
+    "check": "fy_margins_10y",
+    "status": "PASS",
+    "detail": "11 FYs stitched \u00b7 10-yr mean margin 42.865%"
+   },
+   {
+    "check": "ttm_margin",
+    "status": "RAISE",
+    "class": "STRUCTURAL",
+    "detail": "only 0 quarters with both series"
+   },
+   {
+    "check": "price_series",
+    "status": "PASS",
+    "detail": "2513 closes 2016-08-30..2026-08-28 \u00b7 last 45.61"
+   },
+   {
+    "check": "corporate_action",
+    "status": "PASS",
+    "detail": "7 >10% days, no share-count step \u2014 severance not triggered"
+   },
+   {
+    "check": "per_share_convention",
+    "status": "RAISE",
+    "class": "STRUCTURAL",
+    "detail": "no EarningsPerShareDiluted facts"
+   },
+   {
+    "check": "episodes",
+    "status": "PASS",
+    "detail": "12 episodes, 11 completed"
+   },
+   {
+    "check": "results_8k",
+    "status": "RAISE",
+    "class": "STRUCTURAL",
+    "detail": "only 0 results 8-Ks (item 2.02) in the recent index \u2014 the guide record window cannot be assembled from the recent feed alone"
+   },
+   {
+    "check": "exhibit_fetch",
+    "status": "RAISE",
+    "class": "ENV",
+    "detail": "IndexError: list index out of range"
+   },
+   {
+    "check": "guidance_present",
+    "status": "RAISE",
+    "class": "ENV",
+    "detail": "non-guider: rule 197c governs and its consensus record is not cached (estimates=False, surprises=False). A fetch is required \u2014 this is a CACHE MISS, not a judgment call."
+   },
+   {
+    "check": "dividends",
+    "status": "PASS",
+    "detail": "no dividend concept tagged \u2014 non-payer, dividend column is zero (not an exception)"
+   }
+  ]
+ },
+ {
+  "ticker": "ODFL",
+  "cik": 878927,
+  "checks": [
+   {
+    "check": "identity",
+    "status": "PASS",
+    "detail": "CIK 878927 \u00b7 OLD DOMINION FREIGHT LINE, INC. \u00b7 10-K \u00b7 FYend 1231"
+   },
+   {
+    "check": "taxonomy",
+    "status": "PASS",
+    "detail": "us-gaap"
+   },
+   {
+    "check": "calendar",
+    "status": "PASS",
+    "detail": "calendar \u00b7 last 2025-12-31 \u00b7 next FY end 2026-12-31 (207b straddle arg)"
+   },
+   {
+    "check": "coverage",
+    "status": "PASS",
+    "detail": "10/10 stitched clean \u00b7 latest 2026-07-31"
+   },
+   {
+    "check": "quarterly_ebit",
+    "status": "PASS",
+    "detail": "69q (62 tagged, 7 derived, 44 cross-checked, 0 restated) \u00b7 REPORTED"
+   },
+   {
+    "check": "quarterly_rev",
+    "status": "PASS",
+    "detail": "69 revenue quarters (7 derived)"
+   },
+   {
+    "check": "fy_margins_10y",
+    "status": "PASS",
+    "detail": "18 FYs stitched \u00b7 10-yr mean margin 23.120%"
+   },
+   {
+    "check": "ttm_margin",
+    "status": "PASS",
+    "detail": "TTM margin 25.841% (2025-09-30..2026-06-30)"
+   },
+   {
+    "check": "price_series",
+    "status": "PASS",
+    "detail": "2513 closes 2016-08-30..2026-08-28 \u00b7 last 198.63"
+   },
+   {
+    "check": "corporate_action",
+    "status": "PASS",
+    "detail": "8 >10% days, no share-count step \u2014 severance not triggered"
+   },
+   {
+    "check": "per_share_convention",
+    "status": "PASS",
+    "detail": "one convention \u00b7 23 mixed periods found, 88 rescaled by filed-date, factors [1.5, 2.0]"
+   },
+   {
+    "check": "episodes",
+    "status": "PASS",
+    "detail": "11 episodes, 10 completed"
+   },
+   {
+    "check": "results_8k",
+    "status": "PASS",
+    "detail": "59 results 8-Ks, latest 2026-07-29"
+   },
+   {
+    "check": "exhibit_fetch",
+    "status": "PASS",
+    "detail": "EX-99.1 odfl-ex99_1.htm \u00b7 25039 chars \u00b7 verified"
+   },
+   {
+    "check": "guidance_present",
+    "status": "PASS",
+    "detail": "guidance language present (the VALUE is a JUDGMENT/extraction ask, not this layer)"
+   },
+   {
+    "check": "dividends",
+    "status": "PASS",
+    "detail": "dividend payer \u00b7 6 item-7.01 8-Ks to enumerate ex-dates from"
+   }
+  ]
+ },
+ {
+  "ticker": "ORLY",
+  "cik": 898173,
+  "checks": [
+   {
+    "check": "identity",
+    "status": "PASS",
+    "detail": "CIK 898173 \u00b7 O REILLY AUTOMOTIVE INC \u00b7 10-K \u00b7 FYend 1231"
+   },
+   {
+    "check": "taxonomy",
+    "status": "PASS",
+    "detail": "us-gaap"
+   },
+   {
+    "check": "calendar",
+    "status": "PASS",
+    "detail": "calendar \u00b7 last 2025-12-31 \u00b7 next FY end 2026-12-31 (207b straddle arg)"
+   },
+   {
+    "check": "coverage",
+    "status": "PASS",
+    "detail": "10/10 stitched clean \u00b7 latest 2026-08-11"
+   },
+   {
+    "check": "quarterly_ebit",
+    "status": "PASS",
+    "detail": "70q (68 tagged, 2 derived, 50 cross-checked, 0 restated) \u00b7 REPORTED"
+   },
+   {
+    "check": "quarterly_rev",
+    "status": "PASS",
+    "detail": "70 revenue quarters (2 derived)"
+   },
+   {
+    "check": "fy_margins_10y",
+    "status": "PASS",
+    "detail": "18 FYs stitched \u00b7 10-yr mean margin 19.926%"
+   },
+   {
+    "check": "ttm_margin",
+    "status": "PASS",
+    "detail": "TTM margin 19.556% (2025-09-30..2026-06-30)"
+   },
+   {
+    "check": "price_series",
+    "status": "PASS",
+    "detail": "2513 closes 2016-08-30..2026-08-28 \u00b7 last 88.50"
+   },
+   {
+    "check": "corporate_action",
+    "status": "PASS",
+    "detail": "7 >10% days, no share-count step \u2014 severance not triggered"
+   },
+   {
+    "check": "per_share_convention",
+    "status": "PASS",
+    "detail": "one convention \u00b7 7 mixed periods found, 108 rescaled by filed-date, factors [15.0]"
+   },
+   {
+    "check": "episodes",
+    "status": "PASS",
+    "detail": "14 episodes, 13 completed"
+   },
+   {
+    "check": "results_8k",
+    "status": "PASS",
+    "detail": "34 results 8-Ks, latest 2026-07-29"
+   },
+   {
+    "check": "exhibit_fetch",
+    "status": "PASS",
+    "detail": "EX-99.1 orly-20260729xex99d1.htm \u00b7 30873 chars \u00b7 verified"
+   },
+   {
+    "check": "guidance_present",
+    "status": "PASS",
+    "detail": "guidance language present (the VALUE is a JUDGMENT/extraction ask, not this layer)"
+   },
+   {
+    "check": "dividends",
+    "status": "PASS",
+    "detail": "no dividend concept tagged \u2014 non-payer, dividend column is zero (not an exception)"
+   }
+  ]
+ },
+ {
+  "ticker": "PAYX",
+  "cik": 723531,
+  "checks": [
+   {
+    "check": "identity",
+    "status": "PASS",
+    "detail": "CIK 723531 \u00b7 PAYCHEX INC \u00b7 10-K \u00b7 FYend 0531"
+   },
+   {
+    "check": "taxonomy",
+    "status": "PASS",
+    "detail": "us-gaap"
+   },
+   {
+    "check": "calendar",
+    "status": "PASS",
+    "detail": "fixed non-calendar \u00b7 last 2026-05-31 \u00b7 next FY end 2027-05-31 (207b straddle arg)"
+   },
+   {
+    "check": "coverage",
+    "status": "PASS",
+    "detail": "10/10 stitched clean \u00b7 latest 2026-06-30"
+   },
+   {
+    "check": "quarterly_ebit",
+    "status": "PASS",
+    "detail": "72q (65 tagged, 7 derived, 47 cross-checked, 1 restated) \u00b7 REPORTED"
+   },
+   {
+    "check": "quarterly_rev",
+    "status": "PASS",
+    "detail": "36 revenue quarters (6 derived)"
+   },
+   {
+    "check": "fy_margins_10y",
+    "status": "PASS",
+    "detail": "10 FYs stitched \u00b7 10-yr mean margin 39.486%"
+   },
+   {
+    "check": "ttm_margin",
+    "status": "PASS",
+    "detail": "TTM margin 39.842% (2025-08-31..2026-05-31)"
+   },
+   {
+    "check": "price_series",
+    "status": "PASS",
+    "detail": "2513 closes 2016-08-30..2026-08-28 \u00b7 last 127.04"
+   },
+   {
+    "check": "corporate_action",
+    "status": "PASS",
+    "detail": "4 >10% days, no share-count step \u2014 severance not triggered"
+   },
+   {
+    "check": "per_share_convention",
+    "status": "PASS",
+    "detail": "one convention \u00b7 1 mixed periods found, 0 rescaled by filed-date, factors none"
+   },
+   {
+    "check": "episodes",
+    "status": "PASS",
+    "detail": "9 episodes, 8 completed"
+   },
+   {
+    "check": "results_8k",
+    "status": "PASS",
+    "detail": "56 results 8-Ks, latest 2026-06-24"
+   },
+   {
+    "check": "exhibit_fetch",
+    "status": "PASS",
+    "detail": "EX-99.1 payx-ex99_1.htm \u00b7 39059 chars \u00b7 verified"
+   },
+   {
+    "check": "guidance_present",
+    "status": "PASS",
+    "detail": "guidance language present (the VALUE is a JUDGMENT/extraction ask, not this layer)"
+   },
+   {
+    "check": "dividends",
+    "status": "PASS",
+    "detail": "dividend payer \u00b7 6 item-7.01 8-Ks to enumerate ex-dates from"
+   }
+  ]
+ },
+ {
+  "ticker": "PEG",
+  "cik": 788784,
+  "checks": [
+   {
+    "check": "identity",
+    "status": "PASS",
+    "detail": "CIK 788784 \u00b7 PUBLIC SERVICE ENTERPRISE GROUP INC \u00b7 10-K \u00b7 FYend 1231"
+   },
+   {
+    "check": "taxonomy",
+    "status": "PASS",
+    "detail": "us-gaap"
+   },
+   {
+    "check": "calendar",
+    "status": "PASS",
+    "detail": "calendar \u00b7 last 2025-12-31 \u00b7 next FY end 2026-12-31 (207b straddle arg)"
+   },
+   {
+    "check": "coverage",
+    "status": "PASS",
+    "detail": "10/10 stitched clean \u00b7 latest 2026-07-24"
+   },
+   {
+    "check": "quarterly_ebit",
+    "status": "PASS",
+    "detail": "77q (70 tagged, 7 derived, 47 cross-checked, 3 restated) \u00b7 REPORTED"
+   },
+   {
+    "check": "quarterly_rev",
+    "status": "PASS",
+    "detail": "77 revenue quarters (7 derived)"
+   },
+   {
+    "check": "fy_margins_10y",
+    "status": "PASS",
+    "detail": "21 FYs stitched \u00b7 10-yr mean margin 18.560%"
+   },
+   {
+    "check": "ttm_margin",
+    "status": "PASS",
+    "detail": "TTM margin 23.136% (2025-09-30..2026-06-30)"
+   },
+   {
+    "check": "price_series",
+    "status": "PASS",
+    "detail": "2513 closes 2016-08-30..2026-08-28 \u00b7 last 73.19"
+   },
+   {
+    "check": "corporate_action",
+    "status": "PASS",
+    "detail": "2 >10% days, no share-count step \u2014 severance not triggered"
+   },
+   {
+    "check": "per_share_convention",
+    "status": "PASS",
+    "detail": "one convention \u00b7 1 mixed periods found, 0 rescaled by filed-date, factors none"
+   },
+   {
+    "check": "episodes",
+    "status": "PASS",
+    "detail": "10 episodes, 9 completed"
+   },
+   {
+    "check": "results_8k",
+    "status": "PASS",
+    "detail": "43 results 8-Ks, latest 2026-08-04"
+   },
+   {
+    "check": "exhibit_fetch",
+    "status": "PASS",
+    "detail": "EX-99.1 d101695dex991.htm \u00b7 27207 chars \u00b7 verified"
+   },
+   {
+    "check": "guidance_present",
+    "status": "PASS",
+    "detail": "guidance language present (the VALUE is a JUDGMENT/extraction ask, not this layer)"
+   },
+   {
+    "check": "dividends",
+    "status": "PASS",
+    "detail": "dividend payer \u00b7 6 item-7.01 8-Ks to enumerate ex-dates from"
+   }
+  ]
+ },
+ {
+  "ticker": "PG",
+  "cik": 80424,
+  "checks": [
+   {
+    "check": "identity",
+    "status": "PASS",
+    "detail": "CIK 80424 \u00b7 PROCTER & GAMBLE Co \u00b7 10-K \u00b7 FYend 0630"
+   },
+   {
+    "check": "taxonomy",
+    "status": "PASS",
+    "detail": "us-gaap"
+   },
+   {
+    "check": "calendar",
+    "status": "PASS",
+    "detail": "fixed non-calendar \u00b7 last 2026-06-30 \u00b7 next FY end 2027-06-30 (207b straddle arg)"
+   },
+   {
+    "check": "coverage",
+    "status": "PASS",
+    "detail": "10/10 stitched clean \u00b7 latest 2026-07-31"
+   },
+   {
+    "check": "quarterly_ebit",
+    "status": "PASS",
+    "detail": "72q (66 tagged, 6 derived, 48 cross-checked, 14 restated) \u00b7 REPORTED"
+   },
+   {
+    "check": "quarterly_rev",
+    "status": "PASS",
+    "detail": "36 revenue quarters (6 derived)"
+   },
+   {
+    "check": "fy_margins_10y",
+    "status": "PASS",
+    "detail": "13 FYs stitched \u00b7 10-yr mean margin 20.838%"
+   },
+   {
+    "check": "ttm_margin",
+    "status": "PASS",
+    "detail": "TTM margin 22.690% (2025-09-30..2026-06-30)"
+   },
+   {
+    "check": "price_series",
+    "status": "PASS",
+    "detail": "2513 closes 2016-08-30..2026-08-28 \u00b7 last 143.78"
+   },
+   {
+    "check": "corporate_action",
+    "status": "PASS",
+    "detail": "1 >10% days, no share-count step \u2014 severance not triggered"
+   },
+   {
+    "check": "per_share_convention",
+    "status": "PASS",
+    "detail": "one convention \u00b7 0 mixed periods found, 0 rescaled by filed-date, factors none"
+   },
+   {
+    "check": "episodes",
+    "status": "PASS",
+    "detail": "9 episodes, 8 completed"
+   },
+   {
+    "check": "results_8k",
+    "status": "PASS",
+    "detail": "18 results 8-Ks, latest 2026-07-29"
+   },
+   {
+    "check": "exhibit_fetch",
+    "status": "PASS",
+    "detail": "EX-99.1 fy2526q4amj8-kexhibit991.htm \u00b7 44442 chars \u00b7 verified"
+   },
+   {
+    "check": "guidance_present",
+    "status": "PASS",
+    "detail": "guidance language present (the VALUE is a JUDGMENT/extraction ask, not this layer)"
+   },
+   {
+    "check": "dividends",
+    "status": "PASS",
+    "detail": "dividend payer \u00b7 6 item-7.01 8-Ks to enumerate ex-dates from"
+   }
+  ]
+ },
+ {
+  "ticker": "POOL",
+  "cik": 945841,
+  "checks": [
+   {
+    "check": "identity",
+    "status": "PASS",
+    "detail": "CIK 945841 \u00b7 POOL CORP \u00b7 10-K \u00b7 FYend 1231"
+   },
+   {
+    "check": "taxonomy",
+    "status": "PASS",
+    "detail": "us-gaap"
+   },
+   {
+    "check": "calendar",
+    "status": "PASS",
+    "detail": "calendar \u00b7 last 2025-12-31 \u00b7 next FY end 2026-12-31 (207b straddle arg)"
+   },
+   {
+    "check": "coverage",
+    "status": "PASS",
+    "detail": "10/10 stitched clean \u00b7 latest 2026-04-23"
+   },
+   {
+    "check": "quarterly_ebit",
+    "status": "PASS",
+    "detail": "68q (51 tagged, 17 derived, 33 cross-checked, 0 restated) \u00b7 REPORTED"
+   },
+   {
+    "check": "quarterly_rev",
+    "status": "PASS",
+    "detail": "69 revenue quarters (3 derived)"
+   },
+   {
+    "check": "fy_margins_10y",
+    "status": "PASS",
+    "detail": "18 FYs stitched \u00b7 10-yr mean margin 12.146%"
+   },
+   {
+    "check": "ttm_margin",
+    "status": "PASS",
+    "detail": "TTM margin 10.928% (2025-06-30..2026-03-31)"
+   },
+   {
+    "check": "price_series",
+    "status": "PASS",
+    "detail": "2513 closes 2016-08-30..2026-08-28 \u00b7 last 188.07"
+   },
+   {
+    "check": "corporate_action",
+    "status": "PASS",
+    "detail": "8 >10% days, no share-count step \u2014 severance not triggered"
+   },
+   {
+    "check": "per_share_convention",
+    "status": "PASS",
+    "detail": "one convention \u00b7 0 mixed periods found, 0 rescaled by filed-date, factors none"
+   },
+   {
+    "check": "episodes",
+    "status": "PASS",
+    "detail": "8 episodes, 7 completed"
+   },
+   {
+    "check": "results_8k",
+    "status": "PASS",
+    "detail": "57 results 8-Ks, latest 2026-07-23"
+   },
+   {
+    "check": "exhibit_fetch",
+    "status": "PASS",
+    "detail": "EX-99.1 pool-ex99_1.htm \u00b7 30246 chars \u00b7 verified"
+   },
+   {
+    "check": "guidance_present",
+    "status": "PASS",
+    "detail": "guidance language present (the VALUE is a JUDGMENT/extraction ask, not this layer)"
+   },
+   {
+    "check": "dividends",
+    "status": "PASS",
+    "detail": "dividend payer \u00b7 6 item-7.01 8-Ks to enumerate ex-dates from"
+   }
+  ]
+ }
+]

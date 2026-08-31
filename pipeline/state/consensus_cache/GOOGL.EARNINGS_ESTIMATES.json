@@ -1,0 +1,475 @@
+{
+ "symbol": "GOOGL",
+ "endpoint": "EARNINGS_ESTIMATES",
+ "fetched_at": "2026-08-30T05:54:45+00:00",
+ "payload": {
+  "symbol": "GOOGL",
+  "estimates": [
+   {
+    "date": "2027-12-31",
+    "horizon": "fiscal year",
+    "eps_estimate_average": "14.8373",
+    "eps_estimate_high": "17.2139",
+    "eps_estimate_low": "13.5000",
+    "eps_estimate_analyst_count": "55.0000",
+    "eps_estimate_average_30_days_ago": "14.7092",
+    "eps_estimate_revision_up_trailing_30_days": "33.0000",
+    "eps_estimate_revision_down_trailing_30_days": "12.0000"
+   },
+   {
+    "date": "2026-12-31",
+    "horizon": "fiscal year",
+    "eps_estimate_average": "20.6043",
+    "eps_estimate_high": "21.9200",
+    "eps_estimate_low": "19.7000",
+    "eps_estimate_analyst_count": "53.0000",
+    "eps_estimate_average_30_days_ago": "14.2607",
+    "eps_estimate_revision_up_trailing_30_days": "47.0000",
+    "eps_estimate_revision_down_trailing_30_days": "0.0000"
+   },
+   {
+    "date": "2026-12-31",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "3.3391",
+    "eps_estimate_high": "4.0923",
+    "eps_estimate_low": "2.9900",
+    "eps_estimate_analyst_count": "39.0000",
+    "eps_estimate_average_30_days_ago": "3.3098",
+    "eps_estimate_revision_up_trailing_30_days": "18.0000",
+    "eps_estimate_revision_down_trailing_30_days": "15.0000"
+   },
+   {
+    "date": "2026-09-30",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "3.0078",
+    "eps_estimate_high": "3.6800",
+    "eps_estimate_low": "2.6400",
+    "eps_estimate_analyst_count": "42.0000",
+    "eps_estimate_average_30_days_ago": "3.0141",
+    "eps_estimate_revision_up_trailing_30_days": "19.0000",
+    "eps_estimate_revision_down_trailing_30_days": "15.0000"
+   },
+   {
+    "date": "2026-06-30",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "2.8905",
+    "eps_estimate_high": "3.6000",
+    "eps_estimate_low": "2.5900",
+    "eps_estimate_analyst_count": "42.0000",
+    "eps_estimate_average_30_days_ago": "2.8700",
+    "eps_estimate_revision_up_trailing_30_days": "1.0000",
+    "eps_estimate_revision_down_trailing_30_days": "4.0000"
+   },
+   {
+    "date": "2026-03-31",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "2.6706",
+    "eps_estimate_high": "4.7500",
+    "eps_estimate_low": "2.3400",
+    "eps_estimate_analyst_count": "46.0000",
+    "eps_estimate_average_30_days_ago": "2.6038",
+    "eps_estimate_revision_up_trailing_30_days": "9.0000",
+    "eps_estimate_revision_down_trailing_30_days": "5.0000"
+   },
+   {
+    "date": "2025-12-31",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "2.6352",
+    "eps_estimate_high": "3.0100",
+    "eps_estimate_low": "2.4600",
+    "eps_estimate_analyst_count": "47.0000",
+    "eps_estimate_average_30_days_ago": "2.6287",
+    "eps_estimate_revision_up_trailing_30_days": "10.0000",
+    "eps_estimate_revision_down_trailing_30_days": "4.0000"
+   },
+   {
+    "date": "2025-09-30",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "2.2620",
+    "eps_estimate_high": "2.4800",
+    "eps_estimate_low": "1.9719",
+    "eps_estimate_analyst_count": "48.0000",
+    "eps_estimate_average_30_days_ago": "2.3173",
+    "eps_estimate_revision_up_trailing_30_days": "7.0000",
+    "eps_estimate_revision_down_trailing_30_days": "11.0000"
+   },
+   {
+    "date": "2025-06-30",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "2.1852",
+    "eps_estimate_high": "2.4200",
+    "eps_estimate_low": "2.0000",
+    "eps_estimate_analyst_count": "46.0000",
+    "eps_estimate_average_30_days_ago": "2.1641",
+    "eps_estimate_revision_up_trailing_30_days": "16.0000",
+    "eps_estimate_revision_down_trailing_30_days": "0.0000"
+   },
+   {
+    "date": "2025-03-31",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "2.0058",
+    "eps_estimate_high": "2.3700",
+    "eps_estimate_low": "1.9000",
+    "eps_estimate_analyst_count": "42.0000",
+    "eps_estimate_average_30_days_ago": "2.0208",
+    "eps_estimate_revision_up_trailing_30_days": "2.0000",
+    "eps_estimate_revision_down_trailing_30_days": "11.0000"
+   },
+   {
+    "date": "2024-12-31",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "2.1250",
+    "eps_estimate_high": "2.4200",
+    "eps_estimate_low": "1.8400",
+    "eps_estimate_analyst_count": "45.0000",
+    "eps_estimate_average_30_days_ago": "2.1140",
+    "eps_estimate_revision_up_trailing_30_days": "11.0000",
+    "eps_estimate_revision_down_trailing_30_days": "6.0000"
+   },
+   {
+    "date": "2024-09-30",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "1.8400",
+    "eps_estimate_high": "1.9800",
+    "eps_estimate_low": "1.6400",
+    "eps_estimate_analyst_count": "41.0000",
+    "eps_estimate_average_30_days_ago": "1.8300",
+    "eps_estimate_revision_up_trailing_30_days": "9.0000",
+    "eps_estimate_revision_down_trailing_30_days": "1.0000"
+   },
+   {
+    "date": "2024-06-30",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "1.8400",
+    "eps_estimate_high": "2.0100",
+    "eps_estimate_low": "1.6600",
+    "eps_estimate_analyst_count": "38.0000",
+    "eps_estimate_average_30_days_ago": "1.8400",
+    "eps_estimate_revision_up_trailing_30_days": "10.0000",
+    "eps_estimate_revision_down_trailing_30_days": "0.0000"
+   },
+   {
+    "date": "2024-03-31",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "1.5100",
+    "eps_estimate_high": "1.6600",
+    "eps_estimate_low": "1.3500",
+    "eps_estimate_analyst_count": "40.0000",
+    "eps_estimate_average_30_days_ago": "1.5100",
+    "eps_estimate_revision_up_trailing_30_days": "7.0000",
+    "eps_estimate_revision_down_trailing_30_days": "0.0000"
+   },
+   {
+    "date": "2023-12-31",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "1.5900",
+    "eps_estimate_high": "1.7500",
+    "eps_estimate_low": "1.4500",
+    "eps_estimate_analyst_count": "39.0000",
+    "eps_estimate_average_30_days_ago": "1.5900",
+    "eps_estimate_revision_up_trailing_30_days": "5.0000",
+    "eps_estimate_revision_down_trailing_30_days": "1.0000"
+   },
+   {
+    "date": "2023-09-30",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "1.4500",
+    "eps_estimate_high": "1.5500",
+    "eps_estimate_low": "1.2700",
+    "eps_estimate_analyst_count": "37.0000",
+    "eps_estimate_average_30_days_ago": "1.4400",
+    "eps_estimate_revision_up_trailing_30_days": "9.0000",
+    "eps_estimate_revision_down_trailing_30_days": "0.0000"
+   },
+   {
+    "date": "2023-06-30",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "1.3400",
+    "eps_estimate_high": "1.5000",
+    "eps_estimate_low": "1.0600",
+    "eps_estimate_analyst_count": "37.0000",
+    "eps_estimate_average_30_days_ago": "1.3400",
+    "eps_estimate_revision_up_trailing_30_days": "7.0000",
+    "eps_estimate_revision_down_trailing_30_days": "0.0000"
+   },
+   {
+    "date": "2023-03-31",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "1.0700",
+    "eps_estimate_high": "1.2100",
+    "eps_estimate_low": "0.8700",
+    "eps_estimate_analyst_count": "36.0000",
+    "eps_estimate_average_30_days_ago": "1.0600",
+    "eps_estimate_revision_up_trailing_30_days": "3.0000",
+    "eps_estimate_revision_down_trailing_30_days": "3.0000"
+   },
+   {
+    "date": "2022-12-31",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "1.1800",
+    "eps_estimate_high": "1.3400",
+    "eps_estimate_low": "0.9500",
+    "eps_estimate_analyst_count": "37.0000",
+    "eps_estimate_average_30_days_ago": "1.1900",
+    "eps_estimate_revision_up_trailing_30_days": "2.0000",
+    "eps_estimate_revision_down_trailing_30_days": "4.0000"
+   },
+   {
+    "date": "2022-09-30",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "1.2500",
+    "eps_estimate_high": "1.5000",
+    "eps_estimate_low": "1.0600",
+    "eps_estimate_analyst_count": "36.0000",
+    "eps_estimate_average_30_days_ago": "1.2700",
+    "eps_estimate_revision_up_trailing_30_days": "3.0000",
+    "eps_estimate_revision_down_trailing_30_days": "1.0000"
+   },
+   {
+    "date": "2022-06-30",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "1.3000",
+    "eps_estimate_high": "1.5400",
+    "eps_estimate_low": "1.1200",
+    "eps_estimate_analyst_count": "34.0000",
+    "eps_estimate_average_30_days_ago": "26.4500",
+    "eps_estimate_revision_up_trailing_30_days": "0.0000",
+    "eps_estimate_revision_down_trailing_30_days": "3.0000"
+   },
+   {
+    "date": "2022-03-31",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "25.9600",
+    "eps_estimate_high": "31.6600",
+    "eps_estimate_low": "22.9400",
+    "eps_estimate_analyst_count": "34.0000",
+    "eps_estimate_average_30_days_ago": "25.8300",
+    "eps_estimate_revision_up_trailing_30_days": "6.0000",
+    "eps_estimate_revision_down_trailing_30_days": "1.0000"
+   },
+   {
+    "date": "2021-12-31",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "27.1600",
+    "eps_estimate_high": "31.0000",
+    "eps_estimate_low": "22.9800",
+    "eps_estimate_analyst_count": "32.0000",
+    "eps_estimate_average_30_days_ago": "27.1600",
+    "eps_estimate_revision_up_trailing_30_days": "0.0000",
+    "eps_estimate_revision_down_trailing_30_days": "0.0000"
+   },
+   {
+    "date": "2021-09-30",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "23.4800",
+    "eps_estimate_high": "30.6700",
+    "eps_estimate_low": "19.5000",
+    "eps_estimate_analyst_count": "32.0000",
+    "eps_estimate_average_30_days_ago": "23.4000",
+    "eps_estimate_revision_up_trailing_30_days": "5.0000",
+    "eps_estimate_revision_down_trailing_30_days": null
+   },
+   {
+    "date": "2021-06-30",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "19.2100",
+    "eps_estimate_high": "24.4300",
+    "eps_estimate_low": "12.7100",
+    "eps_estimate_analyst_count": "32.0000",
+    "eps_estimate_average_30_days_ago": "19.2100",
+    "eps_estimate_revision_up_trailing_30_days": "1.0000",
+    "eps_estimate_revision_down_trailing_30_days": null
+   },
+   {
+    "date": "2021-03-31",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "15.8200",
+    "eps_estimate_high": "19.4400",
+    "eps_estimate_low": "13.3300",
+    "eps_estimate_analyst_count": "32.0000",
+    "eps_estimate_average_30_days_ago": "15.8500",
+    "eps_estimate_revision_up_trailing_30_days": "8.0000",
+    "eps_estimate_revision_down_trailing_30_days": null
+   },
+   {
+    "date": "2020-12-31",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "15.9000",
+    "eps_estimate_high": "18.8200",
+    "eps_estimate_low": "13.8300",
+    "eps_estimate_analyst_count": "33.0000",
+    "eps_estimate_average_30_days_ago": "15.6300",
+    "eps_estimate_revision_up_trailing_30_days": "7.0000",
+    "eps_estimate_revision_down_trailing_30_days": null
+   },
+   {
+    "date": "2020-09-30",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "11.2900",
+    "eps_estimate_high": "14.6700",
+    "eps_estimate_low": "9.4300",
+    "eps_estimate_analyst_count": "34.0000",
+    "eps_estimate_average_30_days_ago": "11.1800",
+    "eps_estimate_revision_up_trailing_30_days": "10.0000",
+    "eps_estimate_revision_down_trailing_30_days": null
+   },
+   {
+    "date": "2020-06-30",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "8.2100",
+    "eps_estimate_high": "10.2400",
+    "eps_estimate_low": "5.7300",
+    "eps_estimate_analyst_count": "33.0000",
+    "eps_estimate_average_30_days_ago": "8.1100",
+    "eps_estimate_revision_up_trailing_30_days": "11.0000",
+    "eps_estimate_revision_down_trailing_30_days": null
+   },
+   {
+    "date": "2020-03-31",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "11.0600",
+    "eps_estimate_high": "14.4600",
+    "eps_estimate_low": "8.7800",
+    "eps_estimate_analyst_count": "36.0000",
+    "eps_estimate_average_30_days_ago": "12.1400",
+    "eps_estimate_revision_up_trailing_30_days": "1.0000",
+    "eps_estimate_revision_down_trailing_30_days": null
+   },
+   {
+    "date": "2019-12-31",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "12.5300",
+    "eps_estimate_high": "13.8000",
+    "eps_estimate_low": "10.9000",
+    "eps_estimate_analyst_count": "40.0000",
+    "eps_estimate_average_30_days_ago": "12.5300",
+    "eps_estimate_revision_up_trailing_30_days": "2.0000",
+    "eps_estimate_revision_down_trailing_30_days": null
+   },
+   {
+    "date": "2019-09-30",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "12.4200",
+    "eps_estimate_high": "15.0700",
+    "eps_estimate_low": "10.8300",
+    "eps_estimate_analyst_count": "37.0000",
+    "eps_estimate_average_30_days_ago": "12.4500",
+    "eps_estimate_revision_up_trailing_30_days": "3.0000",
+    "eps_estimate_revision_down_trailing_30_days": null
+   },
+   {
+    "date": "2019-06-30",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "11.3000",
+    "eps_estimate_high": "13.3800",
+    "eps_estimate_low": "10.2800",
+    "eps_estimate_analyst_count": "37.0000",
+    "eps_estimate_average_30_days_ago": "11.2500",
+    "eps_estimate_revision_up_trailing_30_days": "4.0000",
+    "eps_estimate_revision_down_trailing_30_days": null
+   },
+   {
+    "date": "2019-03-31",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "10.5600",
+    "eps_estimate_high": "11.8000",
+    "eps_estimate_low": "9.3200",
+    "eps_estimate_analyst_count": "32.0000",
+    "eps_estimate_average_30_days_ago": "10.5900",
+    "eps_estimate_revision_up_trailing_30_days": "2.0000",
+    "eps_estimate_revision_down_trailing_30_days": null
+   },
+   {
+    "date": "2018-12-31",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "10.8200",
+    "eps_estimate_high": "12.1300",
+    "eps_estimate_low": "9.2800",
+    "eps_estimate_analyst_count": "34.0000",
+    "eps_estimate_average_30_days_ago": "10.9700",
+    "eps_estimate_revision_up_trailing_30_days": "1.0000",
+    "eps_estimate_revision_down_trailing_30_days": null
+   },
+   {
+    "date": "2018-09-30",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "10.4200",
+    "eps_estimate_high": "11.9000",
+    "eps_estimate_low": "9.2000",
+    "eps_estimate_analyst_count": "35.0000",
+    "eps_estimate_average_30_days_ago": "10.4600",
+    "eps_estimate_revision_up_trailing_30_days": "1.0000",
+    "eps_estimate_revision_down_trailing_30_days": null
+   },
+   {
+    "date": "2018-06-30",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "9.9000",
+    "eps_estimate_high": "10.6700",
+    "eps_estimate_low": "8.9700",
+    "eps_estimate_analyst_count": "36.0000",
+    "eps_estimate_average_30_days_ago": "9.9300",
+    "eps_estimate_revision_up_trailing_30_days": "2.0000",
+    "eps_estimate_revision_down_trailing_30_days": null
+   },
+   {
+    "date": "2018-03-31",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "9.3100",
+    "eps_estimate_high": "10.0700",
+    "eps_estimate_low": "8.2400",
+    "eps_estimate_analyst_count": "36.0000",
+    "eps_estimate_average_30_days_ago": "9.3300",
+    "eps_estimate_revision_up_trailing_30_days": "1.0000",
+    "eps_estimate_revision_down_trailing_30_days": null
+   },
+   {
+    "date": "2017-12-31",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "9.9800",
+    "eps_estimate_high": "10.9200",
+    "eps_estimate_low": "9.0000",
+    "eps_estimate_analyst_count": "36.0000",
+    "eps_estimate_average_30_days_ago": "9.9900",
+    "eps_estimate_revision_up_trailing_30_days": "4.0000",
+    "eps_estimate_revision_down_trailing_30_days": null
+   },
+   {
+    "date": "2017-09-30",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "8.3300",
+    "eps_estimate_high": "9.0700",
+    "eps_estimate_low": "7.4900",
+    "eps_estimate_analyst_count": "37.0000",
+    "eps_estimate_average_30_days_ago": "8.3200",
+    "eps_estimate_revision_up_trailing_30_days": "8.0000",
+    "eps_estimate_revision_down_trailing_30_days": null
+   },
+   {
+    "date": "2017-06-30",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "8.2500",
+    "eps_estimate_high": "8.6900",
+    "eps_estimate_low": "7.5400",
+    "eps_estimate_analyst_count": "19.0000",
+    "eps_estimate_average_30_days_ago": "8.2500",
+    "eps_estimate_revision_up_trailing_30_days": "2.0000",
+    "eps_estimate_revision_down_trailing_30_days": null
+   }
+  ]
+ },
+ "provenance": {
+  "fields_dropped": [
+   "eps_estimate_average_7/60/90_days_ago",
+   "eps_estimate_revision_*_trailing_7_days",
+   "revenue_estimate_*"
+  ],
+  "rows_stored": 41,
+  "rows_truncated": "none",
+  "vendor_defects_observed": [
+   "FY2026 annual 20.6043 vs the sum of its own four quarters 11.9080 (V1)",
+   "FY2026 annual jumped from 14.2607 to 20.6043 in 30 days on 47 up-revisions",
+   "the 2022-06-30 quarter carries eps_estimate_average 1.3000 (post 20:1) alongside eps_estimate_average_30_days_ago 26.4500 (pre 20:1) \u2014 the July 2022 split convention breaks WITHIN a single row, not just between rows"
+  ]
+ }
+}

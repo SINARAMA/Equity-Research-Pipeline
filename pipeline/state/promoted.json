@@ -1,0 +1,17 @@
+{
+ "tag.none_found": {
+  "resolution": "Merge EXTRA_CANDIDATES into the list stitch() iterates, appended after xbrl.CONCEPTS so list order still sets priority.",
+  "evidence": "EXTRA_CANDIDATES was DEAD CODE \u2014 defined and never read. 7 names. Replay: +4 coverage gains, 0 regressions.",
+  "promoted_at": "2026-08-30T04:34:06+00:00"
+ },
+ "tag.series_stale": {
+  "resolution": "Sort candidates by (is_stale, candidate_index, latest), where stale = the filer's own latest reported period minus the candidate's latest fact exceeds STALE_DAYS. A stale candidate may still fill periods the live one cannot reach, but never anchors.",
+  "evidence": "The variant guard fired backwards: CHE anchored on the dead VITAS SEGMENT tag ($1,531M FY2024) and rejected consolidated Revenues ($2,431M) \u2014 a 59% error in a scored input. 5 names. Replay: +7 gains (CHE x4, LMT, WM, TMUS), 0 regressions.",
+  "promoted_at": "2026-08-30T04:34:06+00:00"
+ },
+ "split_events.dedup": {
+  "resolution": "Key the split dedup by (context_end, factor) and carry the split fact's EARLIEST filed date, not its context end.",
+  "evidence": "Dedup by factor alone returned min(ends), collapsing FAST's 2011/2019/2025 2:1 splits to one. Verified: split_events(FAST) now returns all three.",
+  "promoted_at": "2026-08-30T04:34:06+00:00"
+ }
+}

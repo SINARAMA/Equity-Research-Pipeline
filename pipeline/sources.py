@@ -1,0 +1,1005 @@
+"""
+pipeline/sources.py — THE PINNED PROVIDER REGISTRY (rule 220, v45).
+
+THE PROBLEM THIS SOLVES IS NOT QUOTA. IT IS RUN-TO-RUN IDENTITY.
+
+If a field comes from Alpha Vantage on Monday and from Polygon on Tuesday because the first
+one was rate-limited, then two runs of the same name are not comparable, and the acceptance
+test -- whose entire premise is that two independent legs on the same day should agree --
+is measuring vendor drift instead of the skill. **A silent failover is the single most
+dangerous thing a multi-provider setup can do**, and it is dangerous in exactly the way that
+is hardest to see: it produces plausible numbers.
+
+So: EVERY FIELD HAS EXACTLY ONE PROVIDER, NAMED HERE, IN CODE. A pinned provider that fails
+RAISES with the field name. It does NOT fall back. Changing a pin is a release, with a
+CHANGELOG line and a C1 regression entry -- never a runtime decision.
+
+--------------------------------------------------------------------------------------------
+WHAT THE FREE TIERS ACTUALLY SERVE, probed 2026-08-30 rather than assumed.
+
+*(I assumed once already this session -- that Twelve Data's revision endpoints were free --
+and was wrong. Every row below is a live call.)*
+
+  ALPHA VANTAGE   25 requests/DAY. The binding constraint on the whole system, by a wide
+                  margin, and the only quota that has ever forced a scheduling decision.
+  POLYGON         5 requests/MIN, no daily cap. Daily bars limited to a TWO-YEAR ROLLING
+                  WINDOW -- a request from 2016-01-01 returned its oldest bar at exactly
+                  today minus two years. Serves SHORT INTEREST, which nothing else free does.
+                  NOTE: `POLYGON_GET_STOCKS_CUSTOM_BARS` returns 401 "API Key was not
+                  provided" through this integration; `POLYGON_GET_AGGREGATES` works. Use
+                  the latter.
+  TWELVE DATA     800/day, 8/min -- and USELESS TO US. Every endpoint we would want is
+                  plan-gated on the free `basic` tier: /statistics, /profile, /splits,
+                  /dividends, /earnings, /income_statement, /eps_revisions, /eps_trend all
+                  return 403. It is pinned to NOTHING and is kept connected only because a
+                  live connection costs nothing and documents the gate.
+  COMPOSIO_SEARCH No authentication, no published cap. Weekly price series to MAX.
+  EDGAR           No quota. AS-FILED. Requires a contact address in the User-Agent or
+                  www.sec.gov returns 403.
+  stockanalysis.com  No quota. Ten years of daily closes, which no free API serves.
+
+--------------------------------------------------------------------------------------------
+THE STRUCTURAL FINDING, and it is the opposite of "spread the load".
+
+There is no three-way spread available: Twelve Data serves nothing we need, and Polygon's
+two-year window cannot carry the ten-year drawdown history. **The real headroom is not in
+moving fields BETWEEN vendors. It is in moving fields OFF vendors entirely, onto EDGAR and
+the public feeds, which have no quota at all AND are as-filed rather than vendor-derived.**
+
+That is why `COMPANY_OVERVIEW` is the centrepiece of the v45 relocation. It was carrying
+three fields -- shares, fiscal calendar, beta -- and it is also the single worst
+price-blind-wall hazard in the system: rule 202 has to say "print six fields, never the
+payload" precisely because the response smuggles price, market cap, PE and the analyst
+target into a PRE-LOCK call. Moving shares and the fiscal calendar to EDGAR does not just
+save a call against a 25/day cap. **It deletes a contamination hazard, and replaces a
+vendor's derived field with the number the company actually filed.**
+"""
+
+RAISE = "sources."
+
+
+class Raise(Exception):
+    """A named refusal. Never caught to try another provider -- that is the whole point."""
+    def __init__(self, code, detail=""):
+        self.code, self.detail = RAISE + code, detail
+        super().__init__(f"{self.code}: {detail}")
+
+
+# ---------------------------------------------------------------- provider capabilities
+PROVIDERS = {
+    "edgar":      dict(cap=None, unit="none", basis="as-filed XBRL", note="contact UA required"),
+    "stockanalysis": dict(cap=None, unit="none", basis="raw close", note="10y daily; field='c'"),
+    "alpha_vantage": dict(cap=25, unit="day", basis="vendor-standardised",
+                          note="THE binding constraint"),
+    "polygon":    dict(cap=5, unit="minute", basis="consolidated tape",
+                       note="daily bars only 2y back"),
+    "composio_search": dict(cap=None, unit="none", basis="vendor quote",
+                            note="weekly series; no auth"),
+    "twelve_data": dict(cap=800, unit="day", basis="vendor-standardised",
+                        note="FREE TIER SERVES NOTHING WE NEED — pinned to no field. Reached "
+                             "TWICE, by two different routes (Composio toolkit and the Twelve "
+                             "Data MCP connector): SAME ACCOUNT, same 800/day, same 403s. The "
+                             "MCP connector is REDUNDANT, not a second entitlement. Do not "
+                             "re-test it."),
+    "bigdata": dict(cap=None, unit="pay-as-you-go", basis="SEARCH over PRIMARY documents",
+                    note="metered, ~26 units per full workup; SELECTION is a search, so "
+                         "rule 221 governs — cite the document id, never re-run the search"),
+    "factset_pw": dict(cap=None, unit="none", basis="FactSet workstation, DOM text",
+                       note="PLAYWRIGHT-DRIVEN, certified 2026-08-30. Reports read via "
+                            "same-origin iframe innerText — structured text, NO screenshots. "
+                            "Attended routes (a)/(b) only: needs the owner's machine awake and "
+                            "one manual sign-in per profile."),
+    "damodaran":  dict(cap=None, unit="none", basis="published dataset", note="annual vintage"),
+    "ken_french": dict(cap=None, unit="none", basis="CRSP 49-industry portfolios",
+                       note="Tuck/Dartmouth, value- AND equal-weighted, daily from 1926, two "
+                            "cached zip fetches, no quota. `macro.ff_industry_beta()`. The beta "
+                            "is COMPUTED, so its window and R-squared are ours to state."),
+    "treasury":   dict(cap=None, unit="none", basis="official", note="daily feed"),
+    "terminal":   dict(cap=None, unit="none", basis="vendor export",
+                       note="routes (a)/(b) only; absent on route (c)"),
+}
+
+# ---------------------------------------------------------------- the pins
+# field -> (provider, endpoint, phase, av_cost, why this provider and not another)
+REGISTRY = {
+  # ---- fundamentals. EDGAR is as-filed; every vendor here would be a standardisation.
+  "fundamentals_quarterly": ("edgar", "companyfacts", "pre_lock", 0,
+      "as-filed beats every vendor standardisation. `primitives.quarterly` already owns it."),
+  "fundamentals_annual": ("edgar", "companyfacts", "pre_lock", 0,
+      "as-filed, same source as the quarterly rows so the annual cross-check compares "
+      "like with like — a vendor annual against an as-filed quarterly would make "
+      "`primitives` disagree with itself."),
+  "shares_outstanding": ("edgar", "dei:EntityCommonStockSharesOutstanding", "pre_lock", 0,
+      "MOVED v45 off COMPANY_OVERVIEW. `envelope.py` has always read it here, so the two "
+      "were already disagreeing about where shares come from."),
+  "fiscal_calendar": ("edgar", "companyfacts fy/end", "pre_lock", 0,
+      "MOVED v45 off COMPANY_OVERVIEW. The fiscal-calendar defect family (v38.1's +2.89% "
+      "anchor error) came from inferring the calendar rather than reading it as filed."),
+  "insider_form4": ("edgar", "form4s", "pre_lock", 0, "no vendor carries Form 4 as filed"),
+  "filings_8k": ("edgar", "latest_results_8k", "pre_lock", 0, "the guide's primary source"),
+
+  # ---- prices. Ten years is the requirement and only the public feed serves it.
+  # PHASE CHANGED v60, AND THIS IS A PINNED CONSTRUCTION MOVING, SO IT IS STATED LOUDLY.
+  # v59 moved `beta_own` to pre_lock and left THE TWO SERIES IT IS COMPUTED FROM at post_lock,
+  # so `plan(pre_lock)` still raised on the inputs to the field it had just unblocked -- the
+  # same defect one layer down, and the one that cost leg B an hour on WM.
+  # But a 10-year daily close series IS the price: its last bar is today's quote, so this is
+  # NOT the beta case (a beta is not a price) and it may not simply be re-phased.
+  # THE CONSTRUCTION: the pre-lock read is TRUNCATED AT THE PRIOR MONTH-END via
+  # `sources.truncate_series()`, and the trailing partial month is HELD ASIDE exactly as
+  # `strip_quote_banner` holds the banner aside, released only by the lock line. Rule 202a's
+  # beta is a FIVE-YEAR MONTHLY regression and rule 202c's >3x market-cap check is a
+  # month-scale test; neither uses the trailing partial month, so nothing is lost and the
+  # wall is intact by construction rather than by discipline.
+  "price_history_10y": ("stockanalysis", "history?range=10Y&period=Daily — PRE-LOCK READS ARE "
+      "TRUNCATED AT THE PRIOR MONTH-END by `sources.truncate_series` (v60)", "pre_lock", 0,
+      "POLYGON FREE CANNOT DO THIS — its daily bars stop at two years, verified. "
+      "Alpha Vantage's series endpoints are premium-gated. Certified on TMUS and PEG, "
+      "field='c' reproduced every dated figure from the terminal exports; field='a' none."),
+  "benchmark_history_10y": ("stockanalysis", "history SPY/QQQ — SAME TRUNCATION as the own "
+      "series, or the regression is run on mismatched windows", "pre_lock", 0,
+      "same feed, same basis"),
+  "current_close": ("polygon", "POLYGON_GET_PREVIOUS_CLOSE", "post_lock", 0,
+      "MOVED v45 off GLOBAL_QUOTE. Verified against two independent sources on GWW: "
+      "Polygon $1306.30 = COMPOSIO_SEARCH_FINANCE $1306.30 = the acceptance pair's close."),
+
+  # v61 · P5.9. `envelope.envelope_test` reads SHARES AND A CLOSE AT PHASE 0 ON EVERY ROUTE --
+  # its own docstring says so, and 217b makes the call mandatory -- while the only close this
+  # registry pinned was `current_close`, POST-LOCK. So the module's claim and the registry
+  # contradicted each other: `plan(["shares_outstanding", "current_close"], "pre_lock")` RAISES
+  # phase_violation, which is precisely why `close=None` reached `envelope_test` at all. The
+  # `None` branch was reachable BECAUSE the second input was unobtainable at Phase 0.
+  #
+  # THE WALL DOES NOT MOVE. `current_close` stays POST-LOCK: it is genuinely price-derived and
+  # any consumer may print it. What is admissible pre-lock is a NARROWER, SEPARATELY NAMED
+  # field -- the trailing bar that `truncate_series` ALREADY HOLDS ASIDE from the 10-year
+  # series, released into `envelope.envelope_test` and nothing else, a function that returns a
+  # verdict and never a level and whose `assert_no_level` is the gate on the way out. Same
+  # construction as the held-aside quote banner: the quantity enters a bounded computation and
+  # is discarded inside it. A general pre-lock close would be the wall coming down; a named
+  # one-consumer pin is the exemption written where rule 220 says exemptions are written.
+  "envelope_close": ("stockanalysis", "history?range=10Y&period=Daily — THE HELD-ASIDE "
+      "TRAILING BAR from `sources.truncate_series`, released ONLY into `envelope.envelope_test`",
+      "pre_lock", 0,
+      "ZERO MARGINAL CALL: the 10-year series is already fetched pre-lock on every route, and "
+      "the tail `truncate_series` withholds IS this number. It is NOT `current_close` under "
+      "another name -- that field stays post-lock and unrestricted; this one is admissible "
+      "pre-lock ONLY as the argument to a function that cannot return a level."),
+
+  # ---- rule 200's `c` axis (217c, v44)
+  # PHASE CHANGED v60. `receptivity.plan()` emitted `short_interest` PRE-LOCK on both routes
+  # while the registry pinned it POST-LOCK, so two calls both mandated by 217b assigned the
+  # same field opposite phases and `sources.plan(["short_interest"], "pre_lock")` raised on a
+  # field the mandated plan had just asked for. Short interest is a POSITIONING quantity, not
+  # a price-derived one -- v59's own distinction. Route (a) reads it from `ownership-summary`,
+  # which prints consensus and a target price: that page needs MASKING, not deferral.
+  "short_interest": ("polygon", "POLYGON_GET_SHORT_INTEREST", "pre_lock", 0,
+      "the ONLY free source for this. 24 semi-monthly periods with days-to-cover."),
+  "multiple_percentile": ("composio_search", "COMPOSIO_SEARCH_FINANCE", "post_lock", 0,
+      "POST-LOCK ONLY — it returns a price. `receptivity.plan` omits it pre-lock."),
+  "estimate_revisions": ("alpha_vantage", "EARNINGS_ESTIMATES", "pre_lock", 0,
+      "ZERO MARGINAL COST — 200b already makes this call and consensus.py caches it. "
+      "The counts were in the cache all along."),
+
+  # ---- the consensus anchor (197c). No free alternative exists; Twelve Data 403s.
+  "consensus_estimates": ("alpha_vantage", "EARNINGS_ESTIMATES", "pre_lock", 1,
+      "no free alternative — twelve_data /eps_* and /earnings all 403 on basic"),
+  "earnings_surprise": ("alpha_vantage", "EARNINGS", "pre_lock", 1,
+      "no free alternative — twelve_data /earnings is 403 on basic. Append-only, so "
+      "`refresh_plan` recaches it on report events rather than per run."),
+  "report_calendar": ("alpha_vantage", "EARNINGS_CALENDAR", "pre_lock", 0,
+      "ONE BULK CALL PER DAY for the whole market, amortised across every name"),
+  "splits": ("alpha_vantage", "SPLITS", "pre_lock", 1,
+      "twelve_data /splits is 403 on basic. Kept here, but `primitives.per_share_identity` "
+      "is the load-bearing split test and needs no vendor at all."),
+
+  # ---- the gaps that were terminal-only until v46. Bigdata indexes PRIMARY documents --
+  # its DEF 14A hits link to sec.gov/Archives, its transcripts carry a stable document id --
+  # so the SELECTION is a search and the CONTENT is re-fetchable. Rule 221 governs the seam.
+  "guidance_history": ("bigdata", "bigdata_search TRANSCRIPT/EARNINGS_CALL", "pre_lock", 0,
+      "THE HIGHEST-LEVERAGE GAP, and no vendor sells it structured under $50. Bigdata does "
+      "not sell it structured either — it returns the CALL, verbatim and dated, and the "
+      "guide-vs-actual record is built from that. GWW: FY25 guide $39.00-41.50 (Jan-25), "
+      "revised $39.00-39.75 (Oct-25), actual $39.48 (Feb-26)."),
+  "transcript": ("bigdata", "bigdata_search TRANSCRIPT + bigdata_fetch_document", "pre_lock", 0,
+      "Quartr transcripts, quarterly, with a stable document id per call."),
+  "segment_history": ("bigdata", "tearsheet revenue_segmentation", "pre_lock", 0,
+      "five fiscal years, product AND geographic, as reported."),
+  "public_ownership": ("bigdata", "tearsheet fund_trends_history", "post_lock", 0,
+      "53 periods of holder stats plus the top-20 holder table."),
+  "governance_comp": ("bigdata", "bigdata_search FILING/SEC_DEF_14A", "post_lock", 0,
+      "hits link to sec.gov/Archives — the citation is the as-filed proxy, not a restatement."),
+  "activism": ("bigdata", "bigdata_search FILING", "post_lock", 0,
+      "SC 13D/G through the same filings index; `edgar.sched13` remains the free cross-check."),
+
+  # ---- discount rate
+  "beta_own": ("stockanalysis", "computed from the 10y series", "pre_lock", 0,
+      "MOVED v45 off COMPANY_OVERVIEW — and this one is a CHOICE, not a relocation: a "
+      "regression we run is not the same number as a vendor's 5y-monthly beta. Priced and "
+      "declared in the changelog; the vendor beta is printed beside it for one release."),
+  # ⚠ THE INDUSTRY LEG IS A COMPOSITE OF TWO PUBLIC SOURCES, NOT ONE.
+  # `valuation.md` §5 names both, and v37/C9 pins how they combine: FRENCH PUBLISHES A LEVERED
+  # portfolio beta and no industry D/E, so there is nothing to unlever it with -- take the FF
+  # figure AS PUBLISHED and relever only Damodaran, which publishes an unlevered beta with a
+  # stated capital structure. The composite therefore mixes one relevered and one as-published
+  # figure, and the run must say so. 218z row 12 pins the VW/EW basis at the $10bn boundary.
+  #
+  # v45 pinned `beta_industry` to Damodaran alone and never recorded French. That is the SECOND
+  # time this registry silently narrowed a beta rule -- see `beta_own` in v52 -- and both had
+  # the same cause: THE REGISTRY WAS BUILT FROM THE SOURCING LAYER'S VIEW AND ONLY EVER
+  # CHECKED AGAINST ITSELF, never against `valuation.md`. C10 is the fix.
+  "beta_industry": ("damodaran", "datafile/Betas.html — cash-corrected UNLEVERED column, "
+      "annual January vintage, RELEVERED per 202b. ONE OF TWO LEGS; see beta_industry_ff.",
+      "pre_lock", 0,
+      "publishes an unlevered beta with a stated capital structure, which is what makes "
+      "relevering possible at all."),
+  "beta_industry_ff": ("ken_french", "`macro.ff_industry_beta(name, years)` — the 49-industry "
+      "portfolio, value- and equal-weighted. TAKEN AS PUBLISHED, NEVER RELEVERED (v37/C9): "
+      "French publishes a LEVERED beta and no industry D/E, so 'relever each per 202b' is "
+      "UNSATISFIABLE for it. The POOL legs split here — one unlevered it at Damodaran's D/E "
+      "and relevered (composite 0.8127), the other took it as published (0.8336).",
+      "pre_lock", 0,
+      "a regression on ONE portfolio, daily from 1926, so the window and R-squared are ours "
+      "to state rather than a vendor's undisclosed choice. Free, cached, no quota."),
+  "erp": ("damodaran", "home page implied ERP", "pre_lock", 0,
+      "the trailing-12-month adjusted-payout variant, dated and paired with the spot "
+      "10-yr; a historical-average ERP would silently change the discount rate."),
+  "risk_free": ("treasury", "daily yield curve feed", "pre_lock", 0,
+      "the official daily curve, dated to the analysis date; FRED DGS10 is the same "
+      "series one publication step later and is not used, to keep one basis."),
+}
+
+# Fields that ONLY a terminal can serve. Naming them is how route (c) knows what it lacks.
+# v46: six of the original seven moved to `bigdata` above. What remains here is what STILL
+# has no public route -- and it is now one field, not seven.
+TERMINAL_ONLY = {"surprise_history_vendor"}
+
+
+def pin(field):
+    """The one provider for a field. Raises rather than guessing."""
+    if field in TERMINAL_ONLY:
+        raise Raise("terminal_only", f"{field} has no public-source route; route (c) omits it")
+    if field not in REGISTRY:
+        raise Raise("unpinned_field",
+                    f"{field} has no pinned provider. Add one in the same release that "
+                    f"introduces the field — an unpinned field is how a silent failover starts.")
+    p, endpoint, phase, cost, why = REGISTRY[field]
+    return dict(field=field, provider=p, endpoint=endpoint, phase=phase,
+                alpha_vantage_cost=cost, basis=PROVIDERS[p]["basis"], rationale=why)
+
+
+def plan(fields, phase="post_lock"):
+    """The calls a run must make, grouped by provider, with the AV budget totalled.
+
+    A pre-lock plan silently DROPS nothing: a post-lock field requested pre-lock RAISES,
+    because quietly omitting it is how a run ends up with a hole it never notices."""
+    if phase not in ("pre_lock", "post_lock"):
+        raise Raise("bad_phase", phase)
+    out, av = {}, 0
+    for f in fields:
+        row = pin(f)
+        if row["phase"] == "post_lock" and phase == "pre_lock":
+            raise Raise("phase_violation",
+                        f"{f} is POST-LOCK ({row['provider']}) and was requested pre-lock")
+        out.setdefault(row["provider"], []).append(row)
+        av += row["alpha_vantage_cost"]
+    return dict(by_provider=out, alpha_vantage_calls=av,
+                within_budget=av <= PROVIDERS["alpha_vantage"]["cap"])
+
+
+def failed(field, detail=""):
+    """What a run calls when a pinned provider does not answer.
+
+    IT RAISES. It does not return an alternative. If Alpha Vantage is rate-limited the run
+    stops and says so; it does not quietly ask Polygon, because a number sourced differently
+    from the run beside it is worse than no number at all."""
+    row = pin(field)
+    raise Raise("provider_failed",
+                f"{field} is pinned to {row['provider']} ({row['endpoint']}) and it failed"
+                f"{': ' + detail if detail else ''}. NO FALLBACK — re-run when the provider "
+                f"recovers, or change the pin in a release.")
+
+
+def audit():
+    """C9's backing check. Every field has exactly one provider; every provider is known."""
+    problems = []
+    for f, (p, ep, ph, cost, why) in REGISTRY.items():
+        if p not in PROVIDERS:
+            problems.append(f"{f}: unknown provider {p}")
+        if ph not in ("pre_lock", "post_lock"):
+            problems.append(f"{f}: bad phase {ph}")
+        if cost and p != "alpha_vantage":
+            problems.append(f"{f}: non-AV provider carries an AV cost")
+        if not why:
+            problems.append(f"{f}: no rationale — a pin without a reason cannot be reviewed")
+    overlap = TERMINAL_ONLY & set(REGISTRY)
+    if overlap:
+        problems.append(f"fields both pinned and terminal-only: {sorted(overlap)}")
+    # THE GAP THIS CLOSES: audit() iterated REGISTRY only, so `factset_pw` sat in
+    # ROUTE_A_OVERRIDES unregistered and the audit still reported PASS. Same vacuity family as
+    # v43's C5 -- a check that does not look at a thing cannot fail on it.
+    for f, (prov, endpoint, why) in ROUTE_A_OVERRIDES.items():
+        if prov not in PROVIDERS:
+            problems.append(f"route override {f}: unknown provider {prov}")
+        # v61 · P5.11. The endpoint used to be SLICED OUT OF `why` at the first dot, so there
+        # was nothing to audit and no way for the audit to notice that the slice had truncated
+        # `activism` mid-token. An endpoint that is its own element can be checked for being
+        # present at all, which is the least this audit can do about it.
+        if not endpoint or not str(endpoint).strip():
+            problems.append(f"route override {f}: no endpoint — a pin whose endpoint is "
+                            f"recovered from prose is how a truncated one reached a caller")
+        if not why or len(why) < 20:
+            problems.append(f"route override {f}: no rationale")
+        if f not in REGISTRY and f not in TERMINAL_ONLY:
+            problems.append(f"route override {f}: overrides a field that is neither pinned "
+                            f"nor terminal-only")
+    return problems
+
+
+def route_c_budget():
+    """The Alpha Vantage cost of one route-(c) F1 run, which is the number that matters."""
+    fields = [f for f, v in REGISTRY.items() if v[2] == "pre_lock"] + \
+             ["current_close", "short_interest", "multiple_percentile", "price_history_10y"]
+    p = plan(sorted(set(fields)), phase="post_lock")
+    return dict(alpha_vantage_calls=p["alpha_vantage_calls"],
+                names_per_day=(PROVIDERS["alpha_vantage"]["cap"] // p["alpha_vantage_calls"]
+                               if p["alpha_vantage_calls"] else None),
+                providers={k: len(v) for k, v in p["by_provider"].items()})
+
+
+# ---------------------------------------------------------------- rule 221 · the search seam
+#
+# A SEARCH RANKING IS NOT REPRODUCIBLE. A structured endpoint returns the same row today and
+# tomorrow; a relevance-ranked search does not. If leg A and leg B each search "GWW guidance"
+# and get different chunks, the acceptance pair is measuring SEARCH VARIANCE, not the skill --
+# the same failure shape as a silent provider failover, arriving through a different door.
+#
+# But the CONTENT behind a Bigdata hit is a fixed primary document: its DEF 14A hits link to
+# sec.gov/Archives, and every chunk carries a stable `document_id` that `bigdata_fetch_document`
+# re-fetches verbatim. So the seam splits exactly along this project's own doctrine:
+#
+#     THE SEARCH SELECTS.  THE DOCUMENT VERIFIES.
+#
+# Rule 221 therefore: a run searches ONCE, records every document id it relied on in its own
+# `inputs.json`, and cites `document_id` + chunk for every number taken from that content.
+# Re-verification re-fetches the document by id. A RUN MAY NEVER RE-RUN A SEARCH TO JUSTIFY A
+# NUMBER AFTER THE FACT -- it cites the document it actually read, or it has no citation.
+
+SEARCH_PROVIDERS = {"bigdata"}
+
+
+# ---------------------------------------------------------------- route-conditioned pins
+#
+# Route (a) is ATTENDED -- the owner's machine is awake and FactSet is reachable. Route (c) is
+# UNATTENDED and public-only. The same field therefore has a different best source depending on
+# the route, and that is NOT the failover rule 220 forbids: a failover picks a provider because
+# the first one FAILED, at runtime, invisibly. A route override is declared BEFORE the run
+# starts, is the same for every run on that route, and is written here rather than decided.
+#
+# The test that separates them: could two runs of the SAME name on the SAME route disagree
+# about the provider? Under a failover, yes. Under a route override, never.
+# v61 · P5.11. THE VALUE WAS `(provider, why)`, AND `pin_for_route` RECOVERED THE ENDPOINT FROM
+# THE PROSE with `why.split(".")[0]` -- a sentence splitter pointed at strings that carry dots
+# for other reasons. `activism` came back as 'SC 13D/G via `edgar', truncated mid-token, and
+# that fragment is what every route-(a) consumer was handed as the endpoint -- the string an
+# operator reads when a pin has to be reported. (`failed()` itself calls `pin()` and not
+# `pin_for_route()`, so on route (a) it still names the route-(c) endpoint; that is a separate
+# question and is not silently changed here.) An endpoint is a thing, not the first sentence
+# of its justification, so IT IS NOW ITS OWN
+# ELEMENT: (provider, ENDPOINT, why). The endpoint strings are the ones the slug-keyed checks
+# already matched inside the prose, so C13's page map is unchanged by the move.
+ROUTE_A_OVERRIDES = {
+    "guidance_history": ("factset_pw", "guidance-history",
+        "guidance-history — dated guide table, 10 metrics per guide date, PLUS FactSet's own "
+        "precomputed 3-yr accuracy line. Route (c) derives this by hand from transcripts."),
+    "surprise_history_vendor": ("factset_pw", "surprise-history",
+        "surprise-history — 21 fiscal years of Actual vs Mean with Surp %, estimate counts and "
+        "guide range. THE FIELD THAT HAD NO ROUTE AT ALL."),
+    "segment_history": ("factset_pw", "segments",
+        "segments — 10 years by business, % of total and growth, with restatement breaks "
+        "visible."),
+    "consensus_estimates": ("factset_pw", "estimate-history",
+        "estimate-history — monthly consensus with Mean, Num of Est, Low, High, Std Dev. "
+        "RETIRES an Alpha Vantage call."),
+    "estimate_revisions": ("factset_pw", "estimate-history",
+        "estimate-history — `Num Up` / `Num Down` per month, FIVE YEARS DEEP, against Alpha "
+        "Vantage's single trailing-30-day count."),
+    "earnings_surprise": ("factset_pw", "surprise-history",
+        "surprise-history — RETIRES an Alpha Vantage call, and gives 21 years where rule C3's "
+        "window needs 8 quarters."),
+    # ⚠ SINGLE-PROVIDER BY DEFAULT, AND THAT IS A DECLARED DEGRADATION, NOT A CLEAN WIN.
+    # `valuation.md` §5.4: "Where a second terminal is connected, take the own-regression and
+    # industry legs from BOTH providers, average, and name both. One provider -> use it alone
+    # and SAY SO." And the ±0.15 sensitivity band widens to "cover the provider spread" where
+    # two providers disagree by more than that.
+    #
+    # So Capital IQ is NOT redundant. It is a structural input to the beta: it supplies the
+    # second leg of the average, and the SPREAD BETWEEN THE TWO SIZES THE BAND. With FactSet
+    # alone the band is a fixed ±0.15 ASSUMPTION rather than a measured disagreement -- and the
+    # band is what the memo prints as the plausible range around the discount rate.
+    #
+    # v50 pinned this to factset_pw without recording that, which silently narrowed a rule to
+    # its degraded branch. `beta_providers()` below makes the state explicit and printable.
+    "beta_own": ("factset_pw", "price-summary [MASKED pre-lock read]",
+        "price-summary [MASKED pre-lock read] — beta RAW/ADJUSTED/UNLEVERED x 90d/52w/3y/5y "
+        "with R-squared and sigma. SINGLE-PROVIDER unless Capital IQ is also connected; "
+        "valuation.md §5.4 requires the cross-provider average where a second terminal is "
+        "available, and the provider spread sizes the ±0.15 band."),
+    "public_ownership": ("factset_pw", "ownership report",
+        "ownership report — replaces the Bigdata tearsheet."),
+    "transcript": ("factset_pw", "transcripts-events",
+        "transcripts-events — the corrected transcript, DOM text."),
+    "current_close": ("factset_pw", "price-summary",
+        "price-summary — `Latest Price`, POST-LOCK. Retires the Polygon call."),
+    "report_calendar": ("factset_pw", "shell header `Next Rpt Date` (any workstation page)",
+        "every workstation page prints `Next Rpt Date` in the shell header — the score-expiry "
+        "date arrives free with any page already being read."),
+    "multiple_percentile": ("factset_pw", "estimate-history",
+        "estimate-history — `P/E (x)` MONTHLY over five years, which is the multiple "
+        "percentile ITSELF rather than the price-percentile substitution route (c) has to "
+        "label. POST-LOCK."),
+    # These two need no terminal at all -- they were on a metered provider only because route
+    # (c) has no other route to them. Route (a) has EDGAR and the owner's machine.
+    "activism": ("edgar", "SC 13D/G via `edgar.sched13`",
+        "SC 13D/G via `edgar.sched13`, WHICH ALREADY EXISTS. As-filed, free."),
+    "governance_comp": ("edgar", "DEF 14A as filed",
+        "DEF 14A. As-filed, free — and Bigdata's own DEF 14A hits link back to sec.gov anyway, "
+        "so this removes a middleman, not a source."),
+    "splits": ("edgar", "corporate actions as filed",
+        "corporate actions as filed. `primitives.per_share_identity` is and remains the "
+        "load-bearing split test, and it needs no vendor at all."),
+    "short_interest": ("factset_pw", "ownership-summary",
+        "ownership-summary — `Short Interest  3.0 Days/2.13% of Float`. THE LAST METERED FIELD "
+        "ON ROUTE (a), and it CROSS-CHECKS: FactSet's 3.0 days against Polygon's 3.03 "
+        "days-to-cover for settlement 2026-08-14, measured independently. Route (a) now uses "
+        "ZERO third-party providers."),
+}
+
+# The ONE field with no REGISTRY row (`TERMINAL_ONLY`) has no phase to inherit, and a route row
+# with no phase is exactly the defect P5.11 records. So it is WRITTEN DOWN, with its reason,
+# rather than left to be inferred: a surprise history is an as-reported fundamentals record,
+# not a price-derived quantity -- v59's own distinction -- so it is PRE-LOCK, and the page it
+# is read from carries the quote banner, which is `page_masked`'s job and not `phase`'s.
+TERMINAL_ONLY_PHASE = {"surprise_history_vendor": ("pre_lock", 0)}
+
+
+WORKSTATION_HOST = "my.apps.factset.com"
+
+# NOTE THE `\s*`. The page renders `$ 1,306.30` WITH A SPACE, and the v48 detector used
+# `\$[\d,]+` -- which returned hasPrice:False on `price-summary`, the single most
+# price-saturated page in the terminal. A false negative in a wall check is the failure mode
+# that matters, and it was one missing character.
+import re as _re
+# QUOTE_RE was REMOVED v60 — it was superseded by QUOTE_STRICT in v59 but left defined,
+# and test_sources.py went on asserting against it while the live detector regressed.
+# A dead detector that still has a passing test is worse than no test.
+BANNER_RE = _re.compile(
+    r"[^\n]*\(\s*[A-Z.\-]{1,8}\s*\)\s*\$\s*[\d,]+\.\d{2}[^\n]*", _re.M)
+# Post-lock-only fields that ride in the same shell and must go with the banner.
+# THE LABEL AND ITS VALUE ARE ON SEPARATE LINES. The workstation renders `PE\n33.16`, so a
+# label-only pattern strips the word and LEAVES THE NUMBER -- which is worse than not stripping
+# at all, because the surviving figure is now unlabelled and reads as fundamentals. The
+# trailing group consumes the value line too. Found by the fixture, on my own first draft.
+SHELL_LEAK_RE = _re.compile(
+    r"^\s*(Latest Price|Prev Close|Open|VWAP|PE|P/E|Mkt Cap \(M\)|Market Cap|Shares Out \(M\)|"
+    # `\b` HERE WAS A BUG. After an alternative ending in `)` -- `Shares Out (M)`,
+    # `Mkt Cap (M)`, `Price Imp (%)` -- the next char is `\n`, and `)` and `\n` are BOTH
+    # non-word, so there is no boundary and `\b` fails. Only `PE` (ending in a word char)
+    # ever matched. Market cap and share count sailed through the stripper untouched.
+    # `(?!\w)` asserts the same intent without requiring a transition.
+    r"Intraday Range|Post-market|Volume|VWAP|Price Imp \(%\)|Price Impact \(%\)|"
+    # v60 -- the four leg A watched survive on a real `price-summary` shell.
+    r"Target Price|Price Target|Div(?:idend)? Yield|52[- ]?W(?:ee)?k (?:Range|High|Low)|"
+    r"Enterprise Value|EV \(M\)|% of 52 Week High)(?!\w)[^\n]*"
+    # v60. `[^A-Za-z\n]` REQUIRED THE VALUE LINE TO START WITH A NON-LETTER. FactSet
+    # prefixes the currency code, so `Latest Price\nUSD  1,306.30` stripped the label and
+    # LEFT THE PRICE -- the identical "label-only strip left 33.16 behind" defect this
+    # block's own comment says it fixed. The continuation now takes the next line unless
+    # that line is itself a new Label (capital followed by lower-case), which is the only
+    # thing it must not eat.
+    # ...and the lookahead form of that fix WAS ITSELF BROKEN by `_re.I` on the same
+    # compile: under IGNORECASE `[A-Z][a-z]` matches any two letters, so `USD  1,306.30`
+    # satisfied the negative lookahead and the value line survived anyway. Caught by the
+    # fixture on the first run of the fix. The continuation is now POSITIVE and
+    # case-independent: take the next line when it is a VALUE -- an optional currency token
+    # followed by a signed number -- and never when it is another label.
+    r"(?:\n[ \t]*(?:USD|CAD|EUR|GBP|\$|£|€)?[ \t ]*[-+(]?[\d,]+(?:\.\d+)?[^\n]*)?$",
+    _re.M | _re.I)
+
+
+CERTIFIED_SLUGS = {
+    "guidance-history": "dated guide table, 10 metrics/date + FactSet's own 3-yr accuracy line",
+    "surprise-history": "21 fiscal years, Actual vs Mean, Surp %, Num of Est, Guid low/high",
+    "segments":         "10 years sales by business, % of total, growth; shows the FY21 restatement break",
+    "price-summary":    "beta RAW/ADJUSTED/UNLEVERED x 90d/52w/3y/5y with R-squared and sigma, "
+                        "plus the dividend ex-date enumeration",
+    "cash-flow":        "as-reported cash flow, 25 periods — and the counter-example that "
+                        "proved the quote banner is global",
+    "estimate-history": "monthly consensus 5y: Mean, Num of Est, NUM UP / NUM DOWN, Low, High, "
+                        "Std Dev, and P/E (x) — revisions, rule-206 dispersion and the real "
+                        "multiple percentile in one page",
+    "ownership-summary":"Short Interest (days + % of float), float, WACC, Beta 3Y Adj, EV/EBITDA, "
+                        "consensus and target price",
+}
+
+# Slugs that LOOK right and are not. `ownership` and `short-interest` both resolve — silently —
+# to `snapshot`, returning a VALID PAGE FOR THE WRONG REPORT. A run that trusted the URL would
+# have scraped the snapshot and labelled it ownership. Verify the title, never the URL.
+SLUG_TRAPS = {"ownership": "ownership-summary", "short-interest": "ownership-summary",
+              "guidance": "guidance-history", "surprise": "surprise-history",
+              "estimates": "estimate-history", "prices": "price-summary"}
+
+
+def resolve_slug(slug):
+    """Map a plausible-but-wrong slug to the real one, or return it unchanged."""
+    s = str(slug).strip("/").lower()
+    return SLUG_TRAPS.get(s, s)
+
+
+def assert_right_report(page_title, expected_slug):
+    """RAISE unless the loaded page is the report that was asked for.
+
+    A wrong slug does not 404 here — it redirects to `snapshot` and renders fully. That is the
+    worst failure shape available: a valid page, for the wrong report, at the URL you asked for.
+    The page TITLE is the only honest signal (`Company/Security - Company Summary - FactSet`)."""
+    want = resolve_slug(expected_slug).replace("-", " ")
+    got = (page_title or "").lower()
+    if "factset" not in got:
+        raise Raise("not_a_report", f"title {page_title!r} is not a workstation report page")
+    if "snapshot" in got and "snapshot" not in want:
+        raise Raise("slug_trap",
+                    f"asked for {expected_slug!r} and got the SNAPSHOT page. A bad slug "
+                    f"redirects silently — the real slug may be "
+                    f"{SLUG_TRAPS.get(str(expected_slug).strip('/').lower(), '(unknown)')!r}.")
+    return True
+
+
+def price_bearing(slug):
+    """True for ANY FactSet workstation page — the quote banner is in the shell.
+
+    Certified by counter-example: `cash-flow` carries it. There is no safe allowlist."""
+    s = str(slug).strip().lower()
+    segs = set(s.strip("/").split("/"))
+    # A BARE SLUG COUNTS TOO. An earlier draft required a URL, so `price_bearing("cash-flow")`
+    # returned False -- and a caller holding a slug rather than a full URL is exactly the
+    # caller who most needs the answer.
+    return (WORKSTATION_HOST in s
+            or s.strip("/").startswith("workstation")
+            or bool({"navigator", "company-security"} & segs)
+            or bool(set(CERTIFIED_SLUGS) & segs))
+
+
+def strip_quote_banner(text):
+    """Remove the shell's quote banner and its post-lock siblings from extracted page text.
+
+    Returns (clean_text, n_removed). A PRE-LOCK read MUST go through this — and because the
+    check is `assert_clean` below rather than a habit, a run cannot forget."""
+    n = 0
+    out, n1 = BANNER_RE.subn("", text or "")
+    out, n2 = SHELL_LEAK_RE.subn("", out)
+    n = n1 + n2
+    return out, n
+
+
+# A PRICE IS NOT ONLY A DOLLAR SIGN, AND THIS CHECK USED TO THINK IT WAS.
+#
+# Leg A, WM pair, finding C-10: `assert_clean` was a `$`-detector and nothing more. On
+# `estimate-history` and `price-summary` -- pages the registry reads PRE-LOCK -- it sailed
+# past a FIVE-YEAR MONTHLY P/E SERIES, the full WM-vs-S&P return table, the 52-week range
+# and the dividend yield. Every one of those is price-derived and every one anchors. It
+# meanwhile FALSE-POSITIVED on `$26.275 billion` in a transcript, which is a magnitude in
+# prose, not a quote.
+#
+# So the check now asks two questions instead of one:
+#   1. is there a QUOTE -- currency with cents, NOT followed by a magnitude word?
+#   2. is there a PRICE-DERIVED QUANTITY -- a multiple, a 52-week range, a dividend yield,
+#      a market cap, a total-return table? None of these carry a `$` and all of them let a
+#      reader back out the price.
+_MAGNITUDE = r"(?!\s*(?:billion|million|trillion|bn|mm?|k)\b)"
+# v60: `\s?` WAS A REGRESSION OF THE VERY BUG THIS FILE'S OWN COMMENT (line 385)
+# RECORDS. FactSet emits `$\xa0 1,306.30` (nbsp + space) and `$  1,306.30`; both sailed
+# past `\s?`. `QUOTE_RE` was left defined but unreferenced, and test_sources still
+# asserted the whitespace property AGAINST THE DEAD DETECTOR — which is why 140/140
+# passed over a live hole. One character, twice.
+QUOTE_STRICT = _re.compile(r"\$\s*\d[\d,]*\.\d{2}\b" + _MAGNITUDE, _re.I)
+DERIVED_PRICE = [
+    (_re.compile(r"\bP\s*/\s*E\s*\(x\)|\bP/E\b\s*[:\t ]*\d", _re.I), "a P/E multiple"),
+    (_re.compile(r"\bPEG\s*\(x\)", _re.I), "a PEG multiple"),
+    (_re.compile(r"52[- ]?W(?:ee)?k\s*Range", _re.I), "the 52-week range"),
+    (_re.compile(r"Dividend\s+Yield", _re.I), "the dividend yield"),
+    (_re.compile(r"\bM(?:ar)?k?t\.?\s*Cap\b", _re.I), "market capitalisation"),
+    (_re.compile(r"EV\s*/\s*(?:EBITDA|Sales)", _re.I), "an EV multiple"),
+    (_re.compile(r"%\s*of\s*52\s*Week\s*High", _re.I), "the 52-week-high ratio"),
+    (_re.compile(r"Price\s+(?:Imp(?:act)?|Movement|Performance)\s*\(%\)", _re.I),
+     "a price-impact/performance column"),
+    # v60. The strip/detect PAIR failed open together: `strip_quote_banner` removed the LABEL
+    # `Mkt Cap (M)` -- the only token `DERIVED_PRICE` could match -- and left `USD 63,410.2`
+    # standing. Reproduced on a real `price-summary` shell: five blocks removed, and the
+    # market cap, the target price, the 52-week high and the dividend yield all survived
+    # `assert_clean`. These four are what leg A actually saw.
+    (_re.compile(r"(?:Target\s+Price|Price\s+Target)", _re.I), "the sell-side target price"),
+    (_re.compile(r"Div(?:idend)?\s*Yield", _re.I), "the dividend yield"),
+    (_re.compile(r"52[- ]?W(?:ee)?k\s*(?:Range|High|Low)", _re.I), "a 52-week extreme"),
+    (_re.compile(r"Enterprise\s+Value|\bEV\s*\(M\)", _re.I), "enterprise value"),
+    # A bare currency-coded amount with cents is a quote wearing a different hat.
+    (_re.compile(r"\b(?:USD|CAD|EUR|GBP)\s*\d[\d,]*\.\d{2}\b" + _MAGNITUDE),
+     "a currency-coded amount with cents"),
+]
+
+
+def assert_clean(text, where="", derived=True):
+    """Gate limb: raise if a quote OR a price-derived quantity survives into pre-lock state.
+
+    Mirrors `envelope.assert_no_level` — caught at the boundary, not audited later.
+    `derived=False` checks quotes only, for a post-lock context that legitimately holds
+    multiples but must still not be handed a raw quote it did not ask for."""
+    s = text or ""
+    m = QUOTE_STRICT.search(s)
+    if m:
+        raise Raise("price_leak",
+                    f"a quote ({m.group(0).strip()}) survived into pre-lock text"
+                    f"{' from ' + where if where else ''}. Run strip_quote_banner() first.")
+    if derived:
+        for rx, what in DERIVED_PRICE:
+            m2 = rx.search(s)
+            if m2:
+                raise Raise("derived_price_leak",
+                            f"{what} survived into pre-lock text"
+                            f"{' from ' + where if where else ''} ({m2.group(0).strip()!r}). "
+                            f"It carries no `$` and it still anchors — the price is "
+                            f"recoverable from it.")
+    return True
+
+
+# Slugs certified 2026-08-30 on GWW through the Playwright route: read as structured text,
+# one call each, via same-origin iframe innerText.
+
+
+
+def pin_for_route(field, route="c"):
+    """The provider for a field ON A NAMED ROUTE. Deterministic given the route.
+
+    THE ROUTE ROW IS THE PINNED ROW WITH THREE THINGS CHANGED, and it used to be a different,
+    SHORTER row built from scratch.
+
+    v61 · P5.11. The route-(a) branch returned `{endpoint, field, overrides, provider,
+    rationale, route}` -- NO `phase` and NO `alpha_vantage_cost` -- against the route-(c)
+    branch's fuller set. Two consequences, and the second is the serious one:
+
+      * any caller reading `pin_for_route(f, "a")["phase"]` got a KeyError rather than an
+        answer, so the phase question could not even be ASKED on an attended route; and
+      * `plan()` -- the thing that actually enforces the pre-lock wall -- only ever calls
+        `pin()`, so NOTHING ON ROUTE (a) WAS PHASE-CHECKED AT ALL. The wall was route (c)'s
+        alone, on a project whose routes (a)/(b) are the attended ones.
+
+    So the row is now built from `pin()` and only provider, endpoint and rationale are
+    overridden -- because those are the only three things a route override actually decides.
+    `basis` follows the OVERRIDING provider (it is a property of who serves the field, not of
+    who used to), and the Alpha Vantage cost follows it too: every override moves the field
+    OFF Alpha Vantage and says so in its own rationale ("RETIRES an Alpha Vantage call"), so a
+    route-(a) row carrying an AV cost would state the opposite of its own pin.
+    """
+    if route not in ("a", "b", "c"):
+        raise Raise("bad_route", route)
+    if route in ("a", "b") and field in ROUTE_A_OVERRIDES:
+        prov, endpoint, why = ROUTE_A_OVERRIDES[field]
+        base = REGISTRY.get(field)
+        if base is not None:
+            row = pin(field)
+        elif field in TERMINAL_ONLY_PHASE:
+            # The terminal-only field has no REGISTRY row to inherit from; its phase is
+            # declared beside `ROUTE_A_OVERRIDES` rather than invented here.
+            ph, cost = TERMINAL_ONLY_PHASE[field]
+            row = dict(field=field, phase=ph, alpha_vantage_cost=cost)
+        else:
+            raise Raise("unphased_override",
+                        f"{field} is overridden on route ({route}) but is neither pinned nor "
+                        f"given a phase in TERMINAL_ONLY_PHASE. A route row with no phase is a "
+                        f"row nothing can phase-check, which is how route (a) went unchecked.")
+        row = dict(row)
+        row.update(field=field, provider=prov, endpoint=endpoint, route=route, rationale=why,
+                   basis=PROVIDERS[prov]["basis"],
+                   alpha_vantage_cost=(row["alpha_vantage_cost"]
+                                       if prov == "alpha_vantage" else 0),
+                   overrides=(base[0] if base else None))
+        return row
+    row = pin(field)
+    row["route"] = route
+    return row
+
+
+
+
+
+# ---------------------------------------------------------------- assessed and rejected
+# Recorded so that a later session does not re-litigate a connector that has already been
+# judged against the seven gaps. "Interesting" is not the bar; CLOSES A NAMED GAP is the bar.
+REJECTED = {
+  "stock_lake": ("free 200/day; get_stock, history, news, screener, movers, earnings calendar",
+      "CLOSES NO GAP. Its history duplicates a feed we already have at ten years, and its Pro "
+      "tier is `get_stock_research` — 'AI analysis with stance views'. **A pre-formed stance is "
+      "the exact thing the price-blind wall exists to keep out**, so the paid half is not "
+      "merely useless here, it is contaminating. Its batch-25 and screener could serve the "
+      "SEPARATE stock-screen skill's candidate selection; they have no place in a valuation."),
+  "clear_street": ("prime-brokerage: account balances/positions, plus instrument statements",
+      "CLOSES NO GAP and needs a Clear Street brokerage account. The fundamentals it does carry "
+      "(balance sheet, cash flow) we take as-filed from EDGAR, which is strictly better."),
+  "stocktwits": ("retail message-board sentiment",
+      "CLOSES NO GAP and is not named by any rule. Rule 200's `c` axis takes estimate revisions, "
+      "short interest and the multiple percentile — all three closed in v44. Retail sentiment is "
+      "PRICE-CORRELATED, so it is a post-lock contaminant, and at a six-month fundamental horizon "
+      "it is noise. Adding it would also create an unpinned field, which rule 220 forbids."),
+  "wisesheets": ("Excel / Google Sheets ADD-IN, $60/yr; 30y financials, estimates, dividends",
+      "NOT AN API. There is no MCP server and no endpoint for this skill to call — it runs inside "
+      "the owner's spreadsheet. Genuinely good value for the owner's own manual work; simply not "
+      "reachable from here."),
+  "fmp": ("free 250/day", "gap-closing features are Ultimate-only at $149; see entry #20"),
+}
+
+
+def rejected(name):
+    """Why a candidate connector was not adopted. Raises if it was never assessed."""
+    if name not in REJECTED:
+        raise Raise("not_assessed", f"{name} has not been assessed against the gap list")
+    what, why = REJECTED[name]
+    return dict(candidate=name, provides=what, verdict="REJECTED", reason=why)
+
+
+def is_search_sourced(field):
+    """True where the field's provider ranks results rather than returning a fixed row."""
+    return field in REGISTRY and REGISTRY[field][0] in SEARCH_PROVIDERS
+
+
+def cite(field, document_id, chunk=None, url=None, retrieved=None):
+    """Build the citation a search-sourced number MUST carry into `inputs.json`.
+
+    Raises where the field is not search-sourced (a structured pin needs no document id) and
+    where the document id is missing -- an uncitable search result is not evidence."""
+    if not is_search_sourced(field):
+        raise Raise("not_search_sourced",
+                    f"{field} is pinned to {pin(field)['provider']}, which returns fixed rows. "
+                    f"A document citation here would imply a search that did not happen.")
+    if not document_id or not str(document_id).strip():
+        raise Raise("uncitable",
+                    f"{field}: a search hit with no document id cannot be re-verified and is "
+                    f"therefore not evidence. Record the id or drop the number.")
+    return dict(field=field, provider=REGISTRY[field][0], document_id=str(document_id),
+                chunk=chunk, url=url, retrieved=retrieved,
+                reverify="bigdata_fetch_document(document_id)")
+
+
+def audit_citations(inputs):
+    """Rule 221's gate limb, run against a leg's own `inputs.json`.
+
+    Every search-sourced field present in the inputs must carry a citation; every citation
+    must name a document id. Returns the problems, empty when the leg is compliant."""
+    cites = {c.get("field") for c in (inputs or {}).get("citations", []) if isinstance(c, dict)}
+    problems = []
+    for f in (inputs or {}).get("fields", {}):
+        if is_search_sourced(f) and f not in cites:
+            problems.append(f"{f} is search-sourced and carries no document citation")
+    for c in (inputs or {}).get("citations", []):
+        if not isinstance(c, dict) or not c.get("document_id"):
+            problems.append(f"citation without a document id: {c}")
+        elif not is_search_sourced(c.get("field")):
+            problems.append(f"{c.get('field')} is not search-sourced but carries a citation")
+    return problems
+
+
+# ---------------------------------------------------------------- beta provider state (§5.4)
+SECOND_TERMINAL = "capital_iq"
+
+
+def beta_providers(second_terminal_connected=False):
+    """What the beta construction actually has, and what that costs.
+
+    `valuation.md` §5.4 wants BOTH providers averaged. This returns the honest state so a run
+    prints it rather than quietly taking the single-provider branch."""
+    if second_terminal_connected:
+        return dict(providers=["factset_pw", SECOND_TERMINAL], mode="CROSS-PROVIDER AVERAGE",
+                    band="±0.15, WIDENED to the measured provider spread where it exceeds that",
+                    degraded=False,
+                    note="§5.4 satisfied: own-regression and industry legs from both, averaged, "
+                         "both named.")
+    return dict(providers=["factset_pw"], mode="SINGLE PROVIDER",
+                band="±0.15 ASSUMED — no second provider, so the band is not a measured spread",
+                degraded=True,
+                note="§5.4's declared fallback: 'one provider -> use it alone and SAY SO.' "
+                     "Permitted, and it must be stated in the memo. Capital IQ is not "
+                     "redundant here — it is the second leg of the average AND the thing that "
+                     "sizes the band.")
+
+
+# ---------------------------------------------------------------- C10 · rulebook composites
+#
+# TWICE NOW THE REGISTRY HAS SILENTLY NARROWED A BETA RULE TO A SINGLE SOURCE -- `beta_own` in
+# v50 (dropping Capital IQ, valuation.md §5.4) and `beta_industry` in v45 (dropping Kenneth
+# French, valuation.md §5 + v37/C9). Both had the same cause, and it is not carelessness:
+#
+#     THE REGISTRY WAS BUILT FROM THE SOURCING LAYER'S POINT OF VIEW AND VALIDATED ONLY
+#     AGAINST ITSELF. `audit()` checks that every pin is internally well-formed. It has never
+#     checked that the pins ADD UP TO WHAT THE RULEBOOK SAYS THE FIELD IS MADE OF.
+#
+# A field whose rule names TWO sources and whose registry names one is not a malformed pin --
+# it is a well-formed pin of the wrong thing, and no self-consistency check can see it.
+# COMPOSITES declares the rulebook's own view, and C10 reconciles the two.
+COMPOSITES = {
+    "beta_industry": dict(
+        rule="valuation.md §5 + v37/C9",
+        legs=["beta_industry", "beta_industry_ff"],
+        combine="mean of the Damodaran RELEVERED leg and the French AS-PUBLISHED leg; the run "
+                "must state that the composite mixes one relevered and one as-published figure",
+        basis_pin="218z row 12 — value-weighted at or above $10bn, equal-weighted below"),
+    "beta_own": dict(
+        rule="valuation.md §5.4",
+        legs=["beta_own"],
+        second_provider="capital_iq",
+        combine="where a SECOND TERMINAL is connected, average the own-regression and industry "
+                "legs across both providers and name both; one provider is permitted but must "
+                "be stated, and the provider spread is what sizes the +/-0.15 band",
+        basis_pin="valuation.md §5, the sensitivity band"),
+}
+
+
+def composite_legs(field):
+    """Every leg the RULEBOOK says a field is built from — not what the registry happens to
+    hold. `pin()` answers 'who serves this'; this answers 'what is this made of'."""
+    c = COMPOSITES.get(field)
+    if not c:
+        return [field]
+    return list(c["legs"])
+
+
+def audit_composites():
+    """C10. Reconcile the registry against the rulebook's own composition of each field."""
+    problems = []
+    for field, c in COMPOSITES.items():
+        if field not in REGISTRY:
+            problems.append(f"{field}: composite declared for a field that is not pinned")
+            continue
+        for leg in c["legs"]:
+            if leg not in REGISTRY:
+                problems.append(f"{field}: rule {c['rule']} names leg {leg!r} and the REGISTRY "
+                                f"DOES NOT PIN IT — the field is sourced more narrowly than "
+                                f"its own rule requires")
+        provs = {REGISTRY[l][0] for l in c["legs"] if l in REGISTRY}
+        if len(c["legs"]) > 1 and len(provs) < 2:
+            problems.append(f"{field}: {len(c['legs'])} legs but only {len(provs)} provider — "
+                            f"a composite drawn from one source is not a composite")
+        if not c.get("combine"):
+            problems.append(f"{field}: no stated combination rule")
+    return problems
+
+
+# ---------------------------------------------------------------- workstation field reader
+#
+# THE WORKSTATION RENDERS A LABEL AND ITS VALUE ON SEPARATE LINES, AND NOT CONSISTENTLY.
+# Two live observations of the SAME field on the SAME report, one hour apart:
+#
+#   GWW  `Short Interest   3.0 Days/2.13% of Float`    mixed case · SAME line · "of Float"
+#   WM   `SHORT INTEREST` \n `3.1 DAYS / 1.5% FLOAT`   UPPERCASE  · NEXT line · "FLOAT"
+#
+# A case-sensitive reader silently reports "unavailable" on every uppercase page; a
+# rest-of-line reader captures the label and drops the number. I hit BOTH against WM after
+# both had already worked against GWW -- which is the whole argument for testing a SECOND
+# name rather than declaring victory on the first. It is also the third time this session a
+# FactSet label/value split has bitten: `strip_quote_banner` had exactly this bug.
+
+def read_labelled(text, label, lines=2):
+    """The value for `label`, whether it sits on the same line or the next.
+
+    Case-insensitive by necessity, not by taste."""
+    pat = _re.escape(label).replace(r"\ ", r"\s+") + r"[ \t:]*([^\n]*)"
+    m = _re.search(pat, text or "", _re.I)
+    if not m:
+        return None
+    same = (m.group(1) or "").strip()
+    if same:
+        return same
+    tail = (text or "")[m.end():].lstrip("\n")
+    return "\n".join(tail.split("\n")[:lines]).strip() or None
+
+
+_SI_DAYS = _re.compile(r"([\d.]+)\s*DAYS?", _re.I)
+_SI_PCT = _re.compile(r"([\d.]+)\s*%\s*(?:OF\s+)?FLOAT", _re.I)
+
+
+def read_short_interest_page(text):
+    """Short interest from `ownership-summary`, in EITHER observed rendering.
+
+    Returns days-to-cover and percent-of-float, or RAISES. It never returns a partial
+    silently: a page carrying the label but no parsable number is a PARSER FAILURE, not a
+    name without short interest, and the two must not look alike."""
+    raw = read_labelled(text, "SHORT INTEREST")
+    if raw is None:
+        raise Raise("no_short_interest", "ownership-summary carries no SHORT INTEREST label")
+    d, p = _SI_DAYS.search(raw), _SI_PCT.search(raw)
+    if not d and not p:
+        raise Raise("short_interest_unparsed",
+                    "label present but no number parsed from %r -- a parser failure, NOT a "
+                    "name without short interest" % raw[:60])
+    return dict(days_to_cover=(float(d.group(1)) if d else None),
+                pct_of_float=(float(p.group(1)) if p else None),
+                raw=raw, provenance="FactSet ownership-summary")
+
+
+# ---------------------------------------------------------------- phase vs page (v59)
+#
+# TWO OF THE THREE DEFECTS THE WM PAIR FOUND WERE ONE CONFLATION OF MINE:
+#
+#     I tagged a field POST-LOCK because the PAGE it is read from carries a price.
+#
+# Those are different things and collapsing them broke the rulebook in both directions.
+#
+#   * A field is POST-LOCK when the QUANTITY ITSELF is price-derived — `current_close`,
+#     `multiple_percentile`. Using it before the lock is anchoring.
+#   * A field is PRE-LOCK when the quantity is not price-derived, even if the page that
+#     carries it prints a quote. Beta is not a price. A dividend ex-date is not a price.
+#     Such a page needs MASKING (`strip_quote_banner`), not deferral.
+#
+# The damage: the WHOLE DISCOUNT-RATE STACK -- `beta_own`, `beta_industry`,
+# `beta_industry_ff`, `erp`, `risk_free` -- was tagged post-lock, so `plan(..., "pre_lock")`
+# RAISED on it, while the rulebook builds the discount rate at PHASE 1 to discount the DCF
+# that produces the lock. **The specification told a leg to do something the registry
+# forbade.** Leg B hit it (C-1) and worked around it by hand.
+#
+# `page_masked` now carries what `phase` was wrongly carrying.
+PAGE_MASKED = {"price-summary", "estimate-history", "guidance-history", "surprise-history",
+               "segments", "cash-flow", "ownership-summary", "snapshot", "price-history"}
+
+
+def truncate_series(dates, values, at=None):
+    """PRE-LOCK reads of a price series stop at the PRIOR MONTH-END. Returns (dates, values,
+    held_tail), where `held_tail` is the withheld trailing partial month.
+
+    A 10-year daily close series is not like a beta: its last bar IS the quote. `phase` cannot
+    express "you may have this, minus its tip", so v59's page-masking doctrine is applied to a
+    SERIES instead of a page -- strip the tip, hold it aside, and let the lock line release it.
+
+    `at` is the anchor date (the as-of date on a backtest, and it is REQUIRED there: defaulting
+    to the wall clock is how a backtest reads its own future). With `at=None` the cut is taken
+    from the series' own last observation, which is correct for a live run and deterministic.
+    """
+    if not dates or len(dates) != len(values):
+        raise Raise("series_misaligned",
+                    f"truncate_series got {len(dates or [])} dates and "
+                    f"{len(values or [])} values — a zip of two independently parsed lists "
+                    f"misaligns silently and is never admissible.")
+    last = str(at) if at else str(dates[-1])
+    y, m = int(last[:4]), int(last[5:7])
+    y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+    cut = f"{y:04d}-{m:02d}-32"          # sorts after every day in the prior month
+    keep = [i for i, d in enumerate(dates) if str(d) < cut]
+    if not keep:
+        raise Raise("series_all_withheld",
+                    f"truncating at {cut[:7]} leaves no observations — the series is shorter "
+                    f"than one month and no pre-lock statistic can be built from it.")
+    k = keep[-1] + 1
+    return list(dates[:k]), list(values[:k]), list(zip(dates[k:], values[k:]))
+
+
+def page_masked(slug):
+    """True where the SOURCE PAGE prints a quote and must be stripped before a pre-lock read.
+
+    Every workstation page qualifies (v49), so this is really an assertion that the caller
+    thought about it. It is NOT the same question as whether the FIELD is post-lock."""
+    # v60. This was an ALLOWLIST -- membership in PAGE_MASKED or CERTIFIED_SLUGS -- which is
+    # the exact shape v49 destroyed by counter-example one function down ("a wall check that
+    # fails OPEN is worse than no check"). `page_masked('transcripts-events')` returned False
+    # on a pre_lock field pinned to the workstation, and `page_masked('ownership')` returned
+    # False although SLUG_TRAPS maps it to `ownership-summary`. Now: resolve the alias first,
+    # and DEFAULT TO MASKED. Only a host known not to be the workstation is exempt, and the
+    # exemption must be written down here.
+    s = str(slug)
+    segs = {x.lower() for x in s.strip("/").split("/")}
+    segs |= {resolve_slug(x) for x in segs}
+    if bool(segs & PAGE_MASKED) or price_bearing(s):
+        return True
+    return not (segs & UNMASKED_HOSTS)
+
+
+# Pages that are NOT the workstation and carry no quote. Anything absent from this set is
+# masked by default. Adding to it is a decision, not a convenience.
+UNMASKED_HOSTS = {"sec.gov", "www.sec.gov", "data.sec.gov", "home.treasury.gov",
+                  "mba.tuck.dartmouth.edu", "pages.stern.nyu.edu", "companyfacts",
+                  "submissions", "archives"}

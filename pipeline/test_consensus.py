@@ -1,0 +1,384 @@
+"""Fixtures for pipeline/consensus.py — every one encodes a defect found in live data.
+No API calls: the defects are pinned so they cannot silently return."""
+import sys, os, datetime as _dt
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import consensus as C
+from primitives import SourcingRaise
+
+# The analysis date for the whole file. It was defined mid-file, beside V7; it is defined
+# here because as_of is now a REQUIRED argument to bias_and_resolution(), year1_anchor()
+# and current_fiscal_year() (P4.3/P5.6) and the V4 block above V7 needs it too.
+AS_OF = _dt.date(2026, 8, 30)
+
+
+def _rd(period, days=25):
+    """A plausible reportedDate for a fixture quarter: the vendor's own rows always carry
+    one, and bias_and_resolution() now REFUSES a row it cannot place against an as-of date
+    (P5.6). Nothing about any expectation below moves — every date produced here is well
+    inside AS_OF, so the same rows are selected as before."""
+    return (_dt.date.fromisoformat(period) + _dt.timedelta(days=days)).isoformat()
+
+
+ok = fail = 0
+def check(name, cond, detail=""):
+    global ok, fail
+    print(f"  {'PASS' if cond else 'FAIL'}  {name}" + (f"   {detail}" if detail else ""))
+    ok, fail = ok + bool(cond), fail + (not cond)
+
+# ---- V1: the annual field vs the sum of its own quarters -------------------
+print("\nV1  annual field vs quarterly sum")
+GOOGL = dict(quarterlyEstimates=[{"horizon": h, "epsEstimateAverage": v} for h, v in
+             [("2026-03-31", 2.7180), ("2026-06-30", 2.9420),
+              ("2026-09-30", 3.0180), ("2026-12-31", 3.2300)]],
+             annualEstimates=[{"horizon": "2026-12-31", "epsEstimateAverage": 20.6043}])
+try:
+    C.anchor_from_quarters(GOOGL); check("GOOGL 42% gap must RAISE", False, "no raise")
+except SourcingRaise as e:
+    check("GOOGL 42% gap must RAISE", e.code == "consensus.annual_vs_quarters", e.code)
+
+ROL = dict(quarterlyEstimates=[{"horizon": h, "epsEstimateAverage": v} for h, v in
+           [("2026-03-31", 0.2400), ("2026-06-30", 0.3300),
+            ("2026-09-30", 0.3374), ("2026-12-31", 0.2900)]],
+           annualEstimates=[{"horizon": "2026-12-31", "epsEstimateAverage": 1.1713}])
+try:
+    r = C.anchor_from_quarters(ROL)
+    check("ROL 2.2% gap must PASS", r["gap"] < C.ANNUAL_TOL,
+          f"anchor {r['anchor']:.4f} vs annual {r['annual_cross']:.4f} gap {r['gap']:.2%}")
+except SourcingRaise as e:
+    check("ROL 2.2% gap must PASS", False, e.code)
+
+# ---- V2: split conventions in the estimate history -------------------------
+print("\nV2  split-convention normalization (filed date, never a ratio)")
+hist = [{"fiscalDateEnding": "2022-03-31", "estimatedEPS": "25.96", "reportedEPS": "24.62"},
+        {"fiscalDateEnding": "2022-09-30", "estimatedEPS": "1.30",  "reportedEPS": "1.06"}]
+norm, touched = C.normalize_estimate_history(hist, [("2022-07-18", 20.0)])
+check("GOOGL pre-split row rescaled 20:1",
+      abs(float(norm[0]["estimatedEPS"]) - 1.298) < 1e-6, f"{norm[0]['estimatedEPS']}")
+check("GOOGL post-split row untouched", float(norm[1]["estimatedEPS"]) == 1.30)
+check("no split -> nothing rescaled", C.normalize_estimate_history(hist, [])[1] == [])
+
+# ---- V3: YTD stub in the annual array --------------------------------------
+print("\nV3  YTD stub masquerading as a fiscal year")
+rol_q = [{"fiscalDateEnding": "2026-03-31", "reportedEPS": "0.24"},
+         {"fiscalDateEnding": "2026-06-30", "reportedEPS": "0.32"},
+         {"fiscalDateEnding": "2025-03-31", "reportedEPS": "0.22"},
+         {"fiscalDateEnding": "2025-06-30", "reportedEPS": "0.30"},
+         {"fiscalDateEnding": "2025-09-30", "reportedEPS": "0.35"},
+         {"fiscalDateEnding": "2025-12-31", "reportedEPS": "0.25"}]
+rol_a = [{"fiscalDateEnding": "2026-06-30", "reportedEPS": "0.56"},
+         {"fiscalDateEnding": "2025-12-31", "reportedEPS": "1.12"}]
+kept, dropped = C.drop_ytd_stubs(rol_a, rol_q)
+check("ROL H1 stub 0.56 dropped", len(dropped) == 1 and dropped[0]["period"] == "2026-06-30",
+      str(dropped))
+check("ROL real FY2025 1.12 kept", len(kept) == 1 and kept[0]["fiscalDateEnding"] == "2025-12-31")
+
+# ---- V4: the bias term's resolution floor ----------------------------------
+print("\nV4  bias vs the vendor's rounding resolution")
+rol_surprise = [
+    ("2026-06-30", "0.34", "0.32"), ("2026-03-31", "0.24", "0.24"),
+    ("2025-12-31", "0.265", "0.25"), ("2025-09-30", "0.33", "0.35"),
+    ("2025-06-30", "0.30", "0.30"),  ("2025-03-31", "0.22", "0.22"),
+    ("2024-12-31", "0.2318", "0.23"), ("2024-09-30", "0.30", "0.29"),
+    ("2024-06-30", "0.27", "0.27"),  ("2024-03-31", "0.20", "0.20"),
+    ("2023-12-31", "0.21", "0.21"),  ("2023-09-30", "0.25", "0.28")]
+rows = [{"fiscalDateEnding": d, "estimatedEPS": e, "reportedEPS": a, "reportedDate": _rd(d)}
+        for d, e, a in rol_surprise]
+b = C.bias_and_resolution(rows, AS_OF)
+print(f"      ROL bias {b['bias']:+.2%}  resolution +/-{b['resolution']:.2%}  "
+      f"n={b['n']}  zero-surprises {b['zero_share']:.0%}")
+check("ROL bias is NOT assertable (rounding floor)", b["assertable"] is False, b["note"][:70])
+# The claim is "the vendor's two-decimal print produces exact-zero surprises often
+# enough that the bias cannot be resolved" — NOT the number 0.5, which was an artifact
+# of the old 12-quarter window (50% there, 38% at the rulebook's cap of 8). Assert the
+# claim, not the coincidence.
+check("a large share of the window rounds to an exact-zero surprise",
+      b["zero_share"] >= 0.33, f"{b['zero_share']:.0%} of {b['n']} quarters")
+
+big = [{"fiscalDateEnding": f"202{i//4}-0{i%4+1}-30", "estimatedEPS": "10.00",
+        "reportedEPS": "11.00", "reportedDate": "2021-06-15"} for i in range(8)]
+bb = C.bias_and_resolution(big, AS_OF)
+check("a real +10% bias on a high-EPS name IS assertable", bb["assertable"] is True,
+      f"bias {bb['bias']:+.1%} vs resolution {bb['resolution']:.2%}")
+
+try:
+    C.bias_and_resolution(rows[:3], AS_OF); check("thin record must RAISE", False)
+except SourcingRaise as e:
+    check("thin record must RAISE", e.code == "consensus.surprise_record_thin")
+
+
+# ---- V5: a payload must satisfy its own arithmetic before it is cached ------
+print("\nV5  cache-write integrity (the payload's own redundancy)")
+good = {"quarterlyEarnings": [
+    {"fiscalDateEnding": "2024-12-31", "reportedEPS": "2.37", "estimatedEPS": "2.1895",
+     "surprise": "0.1805", "surprisePercentage": "8.2439"},
+    {"fiscalDateEnding": "2026-06-30", "reportedEPS": "4", "estimatedEPS": "4.38",
+     "surprise": "-0.38", "surprisePercentage": "-8.6758"},
+    {"fiscalDateEnding": "2022-05-31", "reportedEPS": "3.04", "estimatedEPS": "None",
+     "surprise": "0", "surprisePercentage": "None"}]}
+check("a self-consistent payload passes", C.check_earnings_integrity(good) == [])
+check("a row the vendor left as the string 'None' is skipped, not failed",
+      all(f["period"] != "2022-05-31" for f in C.check_earnings_integrity(good)))
+
+import copy
+bad = copy.deepcopy(good); bad["quarterlyEarnings"][0]["surprise"] = "0.1905"
+f = C.check_earnings_integrity(bad)
+check("a tampered surprise is caught", len(f) >= 1 and f[0]["field"] == "surprise", str(f[:1]))
+bad2 = copy.deepcopy(good); bad2["quarterlyEarnings"][1]["surprisePercentage"] = "-9.9"
+f2 = C.check_earnings_integrity(bad2)
+check("a tampered surprise percentage is caught",
+      any(x["field"] == "surprisePercentage" for x in f2), str(f2[:1]))
+try:
+    C.store("__ZZTEST", "EARNINGS", bad); check("store() REFUSES an inconsistent payload", False)
+except SourcingRaise as e:
+    check("store() REFUSES an inconsistent payload", e.code == "consensus.cache_integrity")
+    os.remove(C.cache_path("__ZZTEST", "EARNINGS")) if os.path.exists(
+        C.cache_path("__ZZTEST", "EARNINGS")) else None
+
+# ---- V6: the fiscal calendar, not the calendar year ------------------------
+print("\nV6  fiscal-year grouping (COST, 31 August)")
+cost_a = [{"fiscalDateEnding": d, "reportedEPS": v} for d, v in
+          [("2026-05-31", "14.36"), ("2025-08-31", "18.21"), ("2024-08-31", "16.36"),
+           ("2023-08-31", "14.16"), ("2020-08-31", "6.92")]]
+cost_q = [{"fiscalDateEnding": d, "reportedEPS": v} for d, v in
+          [("2026-05-31", "4.93"), ("2026-02-28", "4.93"), ("2025-11-30", "4.5"),
+           ("2025-08-31", "5.87"), ("2025-05-31", "4.28"), ("2025-02-28", "4.02"),
+           ("2024-11-30", "4.04"), ("2020-08-31", "3.13"), ("2020-02-29", "1.89"),
+           ("2019-11-30", "1.9")]]
+check("fy_end_month ignores the stub and returns August", C.fy_end_month(cost_a) == 8,
+      f"{C.fy_end_month(cost_a)}")
+check("2025-11-30 belongs to FY ending 2026-08-31",
+      str(C.fy_containing("2025-11-30", 8)) == "2026-08-31")
+check("2026-09-30 belongs to the NEXT fiscal year",
+      str(C.fy_containing("2026-09-30", 8)) == "2027-08-31")
+
+cost_e = dict(quarterlyEstimates=[{"horizon": h, "epsEstimateAverage": v} for h, v in
+              [("2026-11-30", 4.8656), ("2026-08-31", 6.5648), ("2026-05-31", 4.9230),
+               ("2026-02-28", 4.5447), ("2025-11-30", 4.2779)]],
+              annualEstimates=[{"horizon": "2026-08-31", "epsEstimateAverage": 20.5905}])
+a = C.fiscal_year_anchor(cost_e, "2026-08-31")
+check("FY2026 sums Nov-Aug, not the four 2026-dated rows",
+      a["quarters"] == ["2025-11-30", "2026-02-28", "2026-05-31", "2026-08-31"], str(a["quarters"]))
+check("and the anchor is 20.3104, not 20.8981", abs(a["anchor"] - 20.3104) < 1e-4,
+      f"{a['anchor']:.4f}")
+wrong = 4.8656 + 6.5648 + 4.9230 + 4.5447        # what calendar-year grouping used to sum
+check("THE PIN: the calendar-year set passes the annual cross-check anyway",
+      abs(20.5905 - wrong) / wrong < C.ANNUAL_TOL,
+      f"wrong sum {wrong:.4f} vs annual 20.5905 = {abs(20.5905-wrong)/wrong:.2%} — V1 cannot catch this")
+
+kept, dropped = C.drop_ytd_stubs(cost_a, cost_q)
+byp = {d["period"]: d for d in dropped}
+check("the May YTD stub is dropped as annual.ytd_stub",
+      byp.get("2026-05-31", {}).get("reason") == "annual.ytd_stub", str(list(byp)))
+check("a year the vendor is short a quarter is annual.quarter_missing, NOT a stub",
+      byp.get("2020-08-31", {}).get("reason") == "annual.quarter_missing",
+      str(byp.get("2020-08-31", {}).get("reason")))
+check("a real complete fiscal year is kept",
+      any(r["fiscalDateEnding"] == "2025-08-31" for r in kept))
+
+many = dict(quarterlyEstimates=[{"horizon": f"{y}-{m}", "epsEstimateAverage": 1.0}
+                                for y in (2017, 2026) for m in ("03-31", "06-30", "09-30", "12-31")],
+            annualEstimates=[{"horizon": "2026-12-31", "epsEstimateAverage": 4.0}])
+try:
+    C.anchor_from_quarters(many); check("8 quarters with no selector must RAISE", False)
+except SourcingRaise as e:
+    check("8 quarters with no selector must RAISE",
+          e.code == "consensus.quarter_selection_ambiguous", e.code)
+r = C.anchor_from_quarters(many, fy_label="2026-12-31")
+check("with a fiscal year named, it picks that year's four",
+      r["quarters"] == ["2026-03-31", "2026-06-30", "2026-09-30", "2026-12-31"])
+
+# ---- V7: the two admissible year-1 constructions must agree ----------------
+print("\nV7  est-only vs actual+est (the GOOGL basis conflict)")
+g_e = dict(quarterlyEstimates=[{"horizon": h, "epsEstimateAverage": v} for h, v in
+           [("2026-03-31", 2.6706), ("2026-06-30", 2.8905),
+            ("2026-09-30", 3.0078), ("2026-12-31", 3.3391)]],
+           annualEstimates=[{"horizon": "2026-12-31", "epsEstimateAverage": 20.6043},
+                            {"horizon": "2027-12-31", "epsEstimateAverage": 14.8373}])
+g_s = {"quarterlyEarnings": [
+    {"fiscalDateEnding": "2026-06-30", "reportedDate": "2026-07-22", "reportedEPS": "9.11",
+     "estimatedEPS": "2.88", "surprise": "6.23", "surprisePercentage": "216.3194"},
+    {"fiscalDateEnding": "2026-03-31", "reportedDate": "2026-04-29", "reportedEPS": "5.11",
+     "estimatedEPS": "2.53", "surprise": "2.58", "surprisePercentage": "101.9763"}]}
+try:
+    C.year1_anchor(g_e, g_s, as_of=AS_OF); check("GOOGL 72.7% construction split must RAISE", False)
+except SourcingRaise as e:
+    check("GOOGL 72.7% construction split must RAISE",
+          e.code == "consensus.anchor_construction_split", e.code)
+    check("and V7 must beat V1 to the diagnosis", "annual field" not in str(e), str(e)[:60])
+
+j_e = dict(quarterlyEstimates=[{"horizon": h, "epsEstimateAverage": v} for h, v in
+           [("2026-03-31", 1.4463), ("2026-06-30", 1.7312),
+            ("2026-09-30", 2.1402), ("2026-12-31", 2.2997)]],
+           annualEstimates=[{"horizon": "2026-12-31", "epsEstimateAverage": 7.8250}])
+j_s = {"quarterlyEarnings": [
+    {"fiscalDateEnding": "2026-06-30", "reportedDate": "2026-07-15", "reportedEPS": "1.91",
+     "estimatedEPS": "1.71", "surprise": "0.2", "surprisePercentage": "11.6959"},
+    {"fiscalDateEnding": "2026-03-31", "reportedDate": "2026-04-15", "reportedEPS": "1.49",
+     "estimatedEPS": "1.45", "surprise": "0.04", "surprisePercentage": "2.7586"}]}
+a = C.year1_anchor(j_e, j_s, as_of=AS_OF)
+check("JBHT's 2.9% split is inside tolerance and passes",
+      abs(a["construction_gap"] - 0.0292) < 5e-4, f"{a['construction_gap']:.2%}")
+check("a reported quarter is recorded as such", a["reported_quarters"] ==
+      ["2026-03-31", "2026-06-30"], str(a["reported_quarters"]))
+
+c_e = dict(quarterlyEstimates=[{"horizon": h, "epsEstimateAverage": v} for h, v in
+           [("2025-11-30", 4.2779), ("2026-02-28", 4.5447),
+            ("2026-05-31", 4.9230), ("2026-08-31", 6.5648)]],
+           annualEstimates=[{"horizon": "2026-08-31", "epsEstimateAverage": 20.5905},
+                            {"horizon": "2027-08-31", "epsEstimateAverage": 22.7055}])
+try:
+    C.year1_anchor(c_e, None, as_of=AS_OF); check("a fiscal year 1 day from closing must RAISE", False)
+except SourcingRaise as e:
+    check("a fiscal year 1 day from closing must RAISE", e.code == "consensus.fy_nearly_closed", e.code)
+a = C.year1_anchor(c_e, None, as_of=_dt.date(2026, 3, 1))
+check("and the same year 6 months earlier anchors normally",
+      abs(a["anchor"] - 20.3104) < 1e-4, f"{a['anchor']:.4f}")
+
+
+# ---- V8: the code's window must be the window the rulebook states ---------
+print("\nV8  the bias window matches rule C3's cap (tabletop pair #3, 2026-08-30)")
+check("BIAS_WINDOW is 8, not 12", C.BIAS_WINDOW == 8, f"{C.BIAS_WINDOW}")
+check("MIN_SURPRISES is 6 of 8", C.MIN_SURPRISES == 6)
+jbht = [{"fiscalDateEnding": d, "estimatedEPS": e, "reportedEPS": a, "reportedDate": _rd(d)}
+        for d, e, a in [
+    ("2026-06-30","1.71","1.91"), ("2026-03-31","1.45","1.49"), ("2025-12-31","1.81","1.9"),
+    ("2025-09-30","1.46","1.76"), ("2025-06-30","1.3","1.31"),  ("2025-03-31","1.14","1.17"),
+    ("2024-12-31","1.62","1.53"), ("2024-09-30","1.39","1.49"), ("2024-06-30","1.48","1.32"),
+    ("2024-03-31","1.51","1.22"), ("2023-12-31","1.74","1.47"), ("2023-09-30","1.83","1.8")]]
+b8, b12 = C.bias_and_resolution(jbht, AS_OF), C.bias_and_resolution(jbht, AS_OF, window=12)
+check("THE PIN: 8 vs 12 is material, not cosmetic",
+      b8["assertable"] and not b12["assertable"],
+      f"w=8 {b8['bias']:+.2%} ASSERTED · w=12 {b12['bias']:+.2%} not asserted — a "
+      f"{abs(b8['bias']-b12['bias']):.1%} swing in the year-1 anchor")
+check("a longer window does NOT improve the resolution floor",
+      abs(b8["resolution"] - b12["resolution"]) / b12["resolution"] < 0.10,
+      f"{b8['resolution']:.2%} vs {b12['resolution']:.2%} — tick/scale, not a standard error")
+
+
+# ---- P5.2: the annual cross-check takes its row BY KEY -----------------------
+# `cross = ann.get(akey) or ann[sorted(ann)[0]]` substituted the OLDEST annual row in the
+# payload whenever the right one was absent OR legitimately zero, so FY2026 reconciled
+# against 2017 and V1 reported a PASS.
+print("\nP5.2  the annual cross-check may not borrow another year's row")
+_p52q = [{"horizon": h, "epsEstimateAverage": 1.20} for h in
+         ("2026-03-31", "2026-06-30", "2026-09-30", "2026-12-31")]
+p52_zero = dict(quarterlyEstimates=_p52q,
+                annualEstimates=[{"horizon": "2017-12-31", "epsEstimateAverage": 4.90},
+                                 {"horizon": "2026-12-31", "epsEstimateAverage": 0.0}])
+try:
+    r = C.anchor_from_quarters(p52_zero, fy_label="2026-12-31")
+    got, detail = False, (f"no raise: annual_cross {r['annual_cross']} gap {r['gap']:.2%} — "
+                          f"the FY2026 sum {r['anchor']:.2f} reconciled against 2017")
+except SourcingRaise as e:
+    got, detail = e.code == "consensus.annual_vs_quarters", e.code
+check("P5.2 a FY2026 annual row of 0.0 must NOT fall through to the 2017 row", got, detail)
+
+p52_gone = dict(quarterlyEstimates=_p52q,
+                annualEstimates=[{"horizon": "2017-12-31", "epsEstimateAverage": 4.90}])
+try:
+    r = C.anchor_from_quarters(p52_gone, fy_label="2026-12-31")
+    got, detail = False, f"no raise: annual_cross {r['annual_cross']} gap {r['gap']:.2%}"
+except SourcingRaise as e:
+    got, detail = e.code == "consensus.annual_row_missing", e.code
+check("P5.2 an ABSENT FY2026 annual row raises rather than borrowing 2017", got, detail)
+
+# ---- P5.6: as_of, and the floor counted on the pairs actually measured -------
+print("\nP5.6  bias_and_resolution: reportedDate vs the as-of date, and MIN_SURPRISES")
+# Six quarters the market knew by 2026-03-01, all zero-surprise; four it did not learn
+# until 2026-04..2027-01, each a +39% beat. Unfiltered, the newest eight pool to +19.50%.
+p56 = [{"fiscalDateEnding": d, "estimatedEPS": e, "reportedEPS": a, "reportedDate": rd}
+       for d, e, a, rd in [
+           ("2026-12-31", "1.00", "1.39", "2027-01-20"),
+           ("2026-09-30", "1.00", "1.39", "2026-10-20"),
+           ("2026-06-30", "1.00", "1.39", "2026-07-20"),
+           ("2026-03-31", "1.00", "1.39", "2026-04-20"),
+           ("2025-09-30", "1.00", "1.00", "2025-10-20"),
+           ("2025-06-30", "1.00", "1.00", "2025-07-20"),
+           ("2025-03-31", "1.00", "1.00", "2025-04-20"),
+           ("2024-12-31", "1.00", "1.00", "2025-01-20"),
+           ("2024-09-30", "1.00", "1.00", "2024-10-20"),
+           ("2024-06-30", "1.00", "1.00", "2024-07-20")]]
+try:
+    b56 = C.bias_and_resolution(p56, _dt.date(2026, 3, 1))
+    got = abs(b56["bias"]) < 1e-12 and b56["n"] == 6 and b56["assertable"] is False
+    detail = f"bias {b56['bias']:+.2%} on n={b56['n']}"
+except Exception as e:
+    got, detail = False, f"{type(e).__name__}: {str(e)[:90]}"
+check("P5.6a a backtest at 2026-03-01 must not pool quarters reported after it "
+      "(+19.50% of pure hindsight)", got, detail)
+
+# Six rows clear the "6 of 8" floor; five of them carry estimatedEPS 0 and are dropped
+# INSIDE the loop, leaving a +30.0% bias and a 0.0 dispersion asserted from ONE quarter.
+p56b = [{"fiscalDateEnding": d, "estimatedEPS": e, "reportedEPS": a, "reportedDate": _rd(d)}
+        for d, e, a in [("2026-06-30", "1.00", "1.30"), ("2026-03-31", "0", "0.10"),
+                        ("2025-12-31", "0", "0.11"), ("2025-09-30", "0", "0.12"),
+                        ("2025-06-30", "0", "0.13"), ("2025-03-31", "0", "0.14")]]
+try:
+    b = C.bias_and_resolution(p56b, AS_OF)
+    got, detail = False, (f"no raise: bias {b['bias']:+.1%} dispersion {b['dispersion']:.4f} "
+                          f"assertable {b['assertable']} from n={b['n']}")
+except SourcingRaise as e:
+    got, detail = e.code == "consensus.surprise_record_thin", e.code
+except Exception as e:                       # noqa: BLE001 — the defect itself
+    got, detail = False, f"{type(e).__name__}: {str(e)[:70]}"
+check("P5.6b MIN_SURPRISES is counted on the measured pairs, not the rows", got, detail)
+# ...and the floor is not simply always firing: six rows carrying six real surprises pass.
+p56c = [dict(r, estimatedEPS="1.00", reportedEPS="1.02") for r in p56b]
+try:
+    b = C.bias_and_resolution(p56c, AS_OF)
+    got, detail = b["n"] == 6, f"n={b['n']} bias {b['bias']:+.2%}"
+except Exception as e:                       # noqa: BLE001
+    got, detail = False, f"{type(e).__name__}: {str(e)[:70]}"
+check("P5.6b and six MEASURABLE pairs still clear the floor", got, detail)
+
+# ---- P5.10: a 52/53-week fiscal year is selectable at all --------------------
+print("\nP5.10  the 52/53-week filer (fy end 2026-12-26, quarters that drift with it)")
+p510 = dict(quarterlyEstimates=[{"horizon": h, "epsEstimateAverage": v} for h, v in
+            [("2026-03-28", 1.10), ("2026-06-27", 1.20),
+             ("2026-09-26", 1.30), ("2026-12-26", 1.40)]],
+            annualEstimates=[{"horizon": "2026-12-26", "epsEstimateAverage": 5.02}])
+try:
+    r = C.anchor_from_quarters(p510, fy_label="2026-12-26")
+    got = (r["quarters"] == ["2026-03-28", "2026-06-27", "2026-09-26", "2026-12-26"]
+           and abs(r["anchor"] - 5.00) < 1e-9)
+    detail = f"anchor {r['anchor']:.4f} from {r['quarters']}"
+except SourcingRaise as e:
+    got, detail = False, f"{e.code}: {e.reason[:70]}"
+check("P5.10 fy_label 2026-12-26 selects its own four quarters "
+      "(it used to yield 0 and block the whole class)", got, detail)
+sel510 = C.quarters_of_fy(["2025-12-27", "2026-03-28", "2026-06-27", "2026-09-26",
+                           "2026-12-26", "2027-03-27"], "2026-12-26")
+check("P5.10 and the adjacent fiscal years' quarters are still excluded",
+      sel510 == ["2026-03-28", "2026-06-27", "2026-09-26", "2026-12-26"], str(sel510))
+
+# ---- P5.13: the split argument is [(EX_DATE, factor)] ------------------------
+print("\nP5.13  normalize_estimate_history refuses primitives.split_events' shape")
+try:
+    C.normalize_estimate_history(hist, [("2022-06-30", 20.0, "2022-07-20")])
+    got, detail = False, "no raise — a (context_end, factor, first_filed) triple was accepted"
+except SourcingRaise as e:
+    got, detail = e.code == "consensus.split_effective_date_required", e.code
+check("P5.13 a primitives.split_events 3-tuple is REFUSED, not silently rescaled on",
+      got, detail)
+check("P5.13 and a genuine (ex_date, factor) pair still normalizes",
+      abs(float(C.normalize_estimate_history(hist, [("2022-07-18", 20.0)])[0][0]
+                ["estimatedEPS"]) - 1.298) < 1e-6)
+
+# ---- P4.3 (consensus half): as_of is required, never the wall clock ----------
+print("\nP4.3  the consensus layer's as_of defaulted to today; it is required now")
+try:
+    C.current_fiscal_year(c_e, None)
+    got, detail = False, "no raise — as_of fell back to the wall clock"
+except SourcingRaise as e:
+    got, detail = e.code == "asof.required", e.code
+check("P4.3 current_fiscal_year(payload, None) raises asof.required", got, detail)
+try:
+    C.year1_anchor(c_e, None, None)
+    got, detail = False, "no raise — as_of fell back to the wall clock"
+except SourcingRaise as e:
+    got, detail = e.code == "asof.required", e.code
+check("P4.3 year1_anchor(payload, earnings, None) raises asof.required", got, detail)
+
+
+print(f"\n{'='*58}\n  {ok} passed, {fail} failed\n{'='*58}")
+sys.exit(1 if fail else 0)

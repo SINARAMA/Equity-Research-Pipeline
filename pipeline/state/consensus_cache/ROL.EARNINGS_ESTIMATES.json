@@ -1,0 +1,64 @@
+{
+ "symbol": "ROL",
+ "endpoint": "EARNINGS_ESTIMATES",
+ "fetched_at": "2026-08-30T05:31:29+00:00",
+ "payload": {
+  "symbol": "ROL",
+  "estimates": [
+   {
+    "date": "2027-12-31",
+    "horizon": "fiscal year",
+    "eps_estimate_average": "1.3006",
+    "eps_estimate_analyst_count": "19.0000",
+    "eps_estimate_average_30_days_ago": "1.3122",
+    "eps_estimate_revision_up_trailing_30_days": "1.0000",
+    "eps_estimate_revision_down_trailing_30_days": "15.0000"
+   },
+   {
+    "date": "2026-12-31",
+    "horizon": "fiscal year",
+    "eps_estimate_average": "1.1713",
+    "eps_estimate_analyst_count": "17.0000",
+    "eps_estimate_average_30_days_ago": "1.1704",
+    "eps_estimate_revision_up_trailing_30_days": "0.0000",
+    "eps_estimate_revision_down_trailing_30_days": "16.0000"
+   },
+   {
+    "date": "2026-12-31",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "0.2685",
+    "eps_estimate_analyst_count": "14.0000",
+    "eps_estimate_average_30_days_ago": "0.2687",
+    "eps_estimate_revision_up_trailing_30_days": "1.0000",
+    "eps_estimate_revision_down_trailing_30_days": "12.0000"
+   },
+   {
+    "date": "2026-09-30",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "0.3522",
+    "eps_estimate_analyst_count": "14.0000",
+    "eps_estimate_average_30_days_ago": "0.3529",
+    "eps_estimate_revision_up_trailing_30_days": "0.0000",
+    "eps_estimate_revision_down_trailing_30_days": "13.0000"
+   },
+   {
+    "date": "2026-06-30",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "0.3398",
+    "eps_estimate_analyst_count": "14.0000",
+    "eps_estimate_average_30_days_ago": "0.3418",
+    "eps_estimate_revision_up_trailing_30_days": "0.0000",
+    "eps_estimate_revision_down_trailing_30_days": "2.0000"
+   },
+   {
+    "date": "2026-03-31",
+    "horizon": "fiscal quarter",
+    "eps_estimate_average": "0.2369",
+    "eps_estimate_analyst_count": "12.0000",
+    "eps_estimate_average_30_days_ago": "0.2400",
+    "eps_estimate_revision_up_trailing_30_days": "0.0000",
+    "eps_estimate_revision_down_trailing_30_days": "3.0000"
+   }
+  ]
+ }
+}

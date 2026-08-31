@@ -1,0 +1,437 @@
+[
+ {
+  "ticker": "WSO",
+  "cik": 105016,
+  "checks": [
+   {
+    "check": "identity",
+    "status": "PASS",
+    "detail": "CIK 105016 \u00b7 WATSCO INC \u00b7 10-K \u00b7 FYend 1231"
+   },
+   {
+    "check": "taxonomy",
+    "status": "PASS",
+    "detail": "us-gaap"
+   },
+   {
+    "check": "calendar",
+    "status": "PASS",
+    "detail": "calendar \u00b7 last 2025-12-31 \u00b7 next FY end 2026-12-31 (207b straddle arg)"
+   },
+   {
+    "check": "coverage",
+    "status": "PASS",
+    "detail": "10/10 stitched clean \u00b7 latest 2026-06-30"
+   },
+   {
+    "check": "quarterly_ebit",
+    "status": "PASS",
+    "detail": "74q (56 tagged, 18 derived, 33 cross-checked, 0 restated) \u00b7 REPORTED"
+   },
+   {
+    "check": "quarterly_rev",
+    "status": "PASS",
+    "detail": "74 revenue quarters (6 derived)"
+   },
+   {
+    "check": "fy_margins_10y",
+    "status": "PASS",
+    "detail": "18 FYs stitched \u00b7 10-yr mean margin 9.271%"
+   },
+   {
+    "check": "ttm_margin",
+    "status": "PASS",
+    "detail": "TTM margin 9.403% (2025-09-30..2026-06-30)"
+   },
+   {
+    "check": "price_series",
+    "status": "PASS",
+    "detail": "2513 closes 2016-08-30..2026-08-28 \u00b7 last 310.76"
+   },
+   {
+    "check": "corporate_action",
+    "status": "PASS",
+    "detail": "5 >10% days, no share-count step \u2014 severance not triggered"
+   },
+   {
+    "check": "per_share_convention",
+    "status": "PASS",
+    "detail": "one convention \u00b7 0 mixed periods found, 0 rescaled by filed-date, factors none"
+   },
+   {
+    "check": "episodes",
+    "status": "PASS",
+    "detail": "9 episodes, 8 completed"
+   },
+   {
+    "check": "results_8k",
+    "status": "PASS",
+    "detail": "80 results 8-Ks, latest 2026-07-29"
+   },
+   {
+    "check": "exhibit_fetch",
+    "status": "PASS",
+    "detail": "EX-99.1 wso-ex99_1.htm \u00b7 21762 chars \u00b7 verified"
+   },
+   {
+    "check": "guidance_present",
+    "status": "PASS",
+    "detail": "NON-GUIDER resolved by 197c: anchor 12.1431 from 4 quarters (FY2026-12-31; annual cross-check 0.4%; V7 constructions agree to 1.66% (est-only 12.1431 / actual+est 11.9414)), bias -5.36% NOT asserted (inside +/-15.00% resolution)"
+   },
+   {
+    "check": "dividends",
+    "status": "PASS",
+    "detail": "dividend payer \u00b7 6 item-7.01 8-Ks to enumerate ex-dates from"
+   }
+  ]
+ },
+ {
+  "ticker": "COST",
+  "cik": 909832,
+  "checks": [
+   {
+    "check": "identity",
+    "status": "PASS",
+    "detail": "CIK 909832 \u00b7 COSTCO WHOLESALE CORP /NEW \u00b7 10-K \u00b7 FYend 0830"
+   },
+   {
+    "check": "taxonomy",
+    "status": "PASS",
+    "detail": "us-gaap"
+   },
+   {
+    "check": "calendar",
+    "status": "PASS",
+    "detail": "52/53-week \u00b7 last 2025-08-31 \u00b7 next FY end 2027-08-29 (207b straddle arg)"
+   },
+   {
+    "check": "coverage",
+    "status": "PASS",
+    "detail": "10/10 stitched clean \u00b7 latest 2026-05-27"
+   },
+   {
+    "check": "quarterly_ebit",
+    "status": "RAISE",
+    "class": "STRUCTURAL",
+    "detail": "last 8 not contiguous after derivation (max gap 196d)"
+   },
+   {
+    "check": "quarterly_rev",
+    "status": "PASS",
+    "detail": "56 revenue quarters (0 derived)"
+   },
+   {
+    "check": "fy_margins_10y",
+    "status": "PASS",
+    "detail": "18 FYs stitched \u00b7 10-yr mean margin 3.343%"
+   },
+   {
+    "check": "ttm_margin",
+    "status": "RAISE",
+    "class": "STRUCTURAL",
+    "detail": "last 4 common quarters not contiguous (196d)"
+   },
+   {
+    "check": "price_series",
+    "status": "PASS",
+    "detail": "2513 closes 2016-08-30..2026-08-28 \u00b7 last 945.47"
+   },
+   {
+    "check": "corporate_action",
+    "status": "PASS",
+    "detail": "1 >10% days, no share-count step \u2014 severance not triggered"
+   },
+   {
+    "check": "per_share_convention",
+    "status": "PASS",
+    "detail": "one convention \u00b7 0 mixed periods found, 0 rescaled by filed-date, factors none"
+   },
+   {
+    "check": "episodes",
+    "status": "PASS",
+    "detail": "11 episodes, 11 completed"
+   },
+   {
+    "check": "results_8k",
+    "status": "PASS",
+    "detail": "40 results 8-Ks, latest 2026-05-28"
+   },
+   {
+    "check": "exhibit_fetch",
+    "status": "PASS",
+    "detail": "EX-99.1 costex9918-k52826.htm \u00b7 10391 chars \u00b7 verified"
+   },
+   {
+    "check": "guidance_present",
+    "status": "RAISE",
+    "class": "STRUCTURAL",
+    "detail": "non-guider 197c: year-1 fiscal year ends 2026-08-31, 1d away (< 90d, half the six-month horizon), and the next fiscal year cannot be summed from four quarterly estimates \u2014 no defensible year-1 anchor"
+   },
+   {
+    "check": "dividends",
+    "status": "PASS",
+    "detail": "dividend payer \u00b7 1 item-7.01 8-Ks to enumerate ex-dates from"
+   }
+  ]
+ },
+ {
+  "ticker": "GOOGL",
+  "cik": 1652044,
+  "checks": [
+   {
+    "check": "identity",
+    "status": "PASS",
+    "detail": "CIK 1652044 \u00b7 Alphabet Inc. \u00b7 10-K \u00b7 FYend 1231"
+   },
+   {
+    "check": "taxonomy",
+    "status": "PASS",
+    "detail": "us-gaap"
+   },
+   {
+    "check": "calendar",
+    "status": "PASS",
+    "detail": "calendar \u00b7 last 2025-12-31 \u00b7 next FY end 2026-12-31 (207b straddle arg)"
+   },
+   {
+    "check": "coverage",
+    "status": "PASS",
+    "detail": "10/10 stitched clean \u00b7 latest 2026-08-07"
+   },
+   {
+    "check": "quarterly_ebit",
+    "status": "PASS",
+    "detail": "48q (36 tagged, 12 derived, 23 cross-checked, 0 restated) \u00b7 REPORTED"
+   },
+   {
+    "check": "quarterly_rev",
+    "status": "PASS",
+    "detail": "48 revenue quarters (12 derived)"
+   },
+   {
+    "check": "fy_margins_10y",
+    "status": "PASS",
+    "detail": "13 FYs stitched \u00b7 10-yr mean margin 26.232%"
+   },
+   {
+    "check": "ttm_margin",
+    "status": "PASS",
+    "detail": "TTM margin 33.110% (2025-09-30..2026-06-30)"
+   },
+   {
+    "check": "price_series",
+    "status": "PASS",
+    "detail": "2513 closes 2016-08-30..2026-08-28 \u00b7 last 346.59"
+   },
+   {
+    "check": "corporate_action",
+    "status": "PASS",
+    "detail": "2 >10% days, no share-count step \u2014 severance not triggered"
+   },
+   {
+    "check": "per_share_convention",
+    "status": "PASS",
+    "detail": "one convention \u00b7 7 mixed periods found, 37 rescaled by filed-date, factors [2.0, 20.0]"
+   },
+   {
+    "check": "episodes",
+    "status": "PASS",
+    "detail": "11 episodes, 10 completed"
+   },
+   {
+    "check": "results_8k",
+    "status": "PASS",
+    "detail": "13 results 8-Ks, latest 2026-07-22"
+   },
+   {
+    "check": "exhibit_fetch",
+    "status": "PASS",
+    "detail": "EX-99.1 googexhibit991q22026.htm \u00b7 30015 chars \u00b7 verified"
+   },
+   {
+    "check": "guidance_present",
+    "status": "RAISE",
+    "class": "STRUCTURAL",
+    "detail": "non-guider 197c: the two admissible year-1 constructions disagree by 72.7% (tolerance 5%): summing four quarterly estimates gives 11.9080, substituting actuals for the 2 already-reported quarters gives 20.5669. Driven by 2026-03-31 est 2.6706 vs actual 5.1100, 2026-06-30 est 2.8905 vs actual 9.1100 \u2014 the vendor's reportedEPS is GAAP where its estimates are adjusted, so the gap is a basis conflict, not a beat. The data does not choose the anchor"
+   },
+   {
+    "check": "dividends",
+    "status": "PASS",
+    "detail": "dividend payer \u00b7 2 item-7.01 8-Ks to enumerate ex-dates from"
+   }
+  ]
+ },
+ {
+  "ticker": "JBHT",
+  "cik": 728535,
+  "checks": [
+   {
+    "check": "identity",
+    "status": "PASS",
+    "detail": "CIK 728535 \u00b7 HUNT J B TRANSPORT SERVICES INC \u00b7 10-K \u00b7 FYend 1231"
+   },
+   {
+    "check": "taxonomy",
+    "status": "PASS",
+    "detail": "us-gaap"
+   },
+   {
+    "check": "calendar",
+    "status": "PASS",
+    "detail": "calendar \u00b7 last 2025-12-31 \u00b7 next FY end 2026-12-31 (207b straddle arg)"
+   },
+   {
+    "check": "coverage",
+    "status": "PASS",
+    "detail": "10/10 stitched clean \u00b7 latest 2026-06-30"
+   },
+   {
+    "check": "quarterly_ebit",
+    "status": "PASS",
+    "detail": "69q (62 tagged, 7 derived, 44 cross-checked, 0 restated) \u00b7 REPORTED"
+   },
+   {
+    "check": "quarterly_rev",
+    "status": "PASS",
+    "detail": "71 revenue quarters (7 derived)"
+   },
+   {
+    "check": "fy_margins_10y",
+    "status": "PASS",
+    "detail": "18 FYs stitched \u00b7 10-yr mean margin 8.240%"
+   },
+   {
+    "check": "ttm_margin",
+    "status": "PASS",
+    "detail": "TTM margin 7.524% (2025-09-30..2026-06-30)"
+   },
+   {
+    "check": "price_series",
+    "status": "PASS",
+    "detail": "2513 closes 2016-08-30..2026-08-28 \u00b7 last 261.03"
+   },
+   {
+    "check": "corporate_action",
+    "status": "PASS",
+    "detail": "4 >10% days, no share-count step \u2014 severance not triggered"
+   },
+   {
+    "check": "per_share_convention",
+    "status": "PASS",
+    "detail": "one convention \u00b7 0 mixed periods found, 0 rescaled by filed-date, factors none"
+   },
+   {
+    "check": "episodes",
+    "status": "PASS",
+    "detail": "7 episodes, 7 completed"
+   },
+   {
+    "check": "results_8k",
+    "status": "PASS",
+    "detail": "40 results 8-Ks, latest 2026-07-15"
+   },
+   {
+    "check": "exhibit_fetch",
+    "status": "PASS",
+    "detail": "EX-99.1 ex_987956.htm \u00b7 34604 chars \u00b7 verified"
+   },
+   {
+    "check": "guidance_present",
+    "status": "PASS",
+    "detail": "NON-GUIDER resolved by 197c: anchor 7.6174 from 4 quarters (FY2026-12-31; annual cross-check 2.7%; V7 constructions agree to 2.92% (est-only 7.6174 / actual+est 7.8399)), bias -0.18% NOT asserted (inside +/-3.25% resolution)"
+   },
+   {
+    "check": "dividends",
+    "status": "PASS",
+    "detail": "dividend payer \u00b7 6 item-7.01 8-Ks to enumerate ex-dates from"
+   }
+  ]
+ },
+ {
+  "ticker": "ROL",
+  "cik": 84839,
+  "checks": [
+   {
+    "check": "identity",
+    "status": "PASS",
+    "detail": "CIK 84839 \u00b7 ROLLINS INC \u00b7 10-K \u00b7 FYend 1231"
+   },
+   {
+    "check": "taxonomy",
+    "status": "PASS",
+    "detail": "us-gaap"
+   },
+   {
+    "check": "calendar",
+    "status": "PASS",
+    "detail": "calendar \u00b7 last 2025-12-31 \u00b7 next FY end 2026-12-31 (207b straddle arg)"
+   },
+   {
+    "check": "coverage",
+    "status": "PASS",
+    "detail": "10/10 stitched clean \u00b7 latest 2026-07-13"
+   },
+   {
+    "check": "quarterly_ebit",
+    "status": "PASS",
+    "detail": "22q (17 tagged, 5 derived, 11 cross-checked, 0 restated) \u00b7 REPORTED"
+   },
+   {
+    "check": "quarterly_rev",
+    "status": "PASS",
+    "detail": "69 revenue quarters (7 derived)"
+   },
+   {
+    "check": "fy_margins_10y",
+    "status": "RAISE",
+    "class": "STRUCTURAL",
+    "detail": "only 7 FYs with both revenue and ebit after stitching"
+   },
+   {
+    "check": "ttm_margin",
+    "status": "PASS",
+    "detail": "TTM margin 18.653% (2025-09-30..2026-06-30)"
+   },
+   {
+    "check": "price_series",
+    "status": "PASS",
+    "detail": "2513 closes 2016-08-30..2026-08-28 \u00b7 last 36.38"
+   },
+   {
+    "check": "corporate_action",
+    "status": "PASS",
+    "detail": "7 >10% days, no share-count step \u2014 severance not triggered"
+   },
+   {
+    "check": "per_share_convention",
+    "status": "PASS",
+    "detail": "one convention \u00b7 18 mixed periods found, 65 rescaled by filed-date, factors [0.5, 1.5]"
+   },
+   {
+    "check": "episodes",
+    "status": "PASS",
+    "detail": "11 episodes, 10 completed"
+   },
+   {
+    "check": "results_8k",
+    "status": "PASS",
+    "detail": "52 results 8-Ks, latest 2026-07-22"
+   },
+   {
+    "check": "exhibit_fetch",
+    "status": "PASS",
+    "detail": "EX-99.1 rol-20260722xex991.htm \u00b7 38270 chars \u00b7 verified"
+   },
+   {
+    "check": "guidance_present",
+    "status": "PASS",
+    "detail": "NON-GUIDER resolved by 197c: anchor 1.1974 from 4 quarters (FY2026-12-31; annual cross-check 2.2%; V7 constructions agree to 1.39% (est-only 1.1974 / actual+est 1.1807)), bias +0.20% NOT asserted (inside +/-1.90% resolution)"
+   },
+   {
+    "check": "dividends",
+    "status": "PASS",
+    "detail": "dividend payer \u00b7 6 item-7.01 8-Ks to enumerate ex-dates from"
+   }
+  ]
+ }
+]

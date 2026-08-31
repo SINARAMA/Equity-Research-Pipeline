@@ -1,0 +1,1251 @@
+"""
+pipeline/primitives.py — RC1 and RC3 from the fixture harvest (2026-08-30).
+
+NO LLM IN THIS FILE. Everything here is a deterministic function of SEC companyfacts.
+
+RC1 · QUARTER DERIVATION. Issuers do not tag a discrete Q4. The annual figure is
+tagged, Q1-Q3 are tagged, and Q4 exists only as FY minus the nine-month YTD point.
+This was true of 33 of 33 names in the harvest and produced 41% of every raise in it.
+Both POOL acceptance legs performed this subtraction by hand, silently, and no rule
+ever named it (run-log entry #13).
+
+RC3 · TAG STITCHING. `xbrl.resolve()` returns the FIRST candidate tag that exists and
+stops, so a filer whose series spans a tag generation change reports only the newer
+half. Seven harvest names looked like they had under ten years of history; all had
+twelve or more, split at the ASC 606 boundary:
+
+    GWW  RevenueFromContractWithCustomerExcludingAssessedTax  FY 2017-2025
+         SalesRevenueNet                                      FY 2007-2018
+
+The same behaviour produced `no ebit tag resolved` (CASY, ADP) and `no revenue tag
+resolved` (RKT) — three failure modes, one cause. Where two generations both report a
+period, they must AGREE; that overlap check is a free correctness gate and it is run.
+
+Both functions RAISE rather than returning something plausible. A silent partial series
+is the failure mode this whole layer exists to eliminate.
+"""
+import os
+import sys, datetime as _dt
+from collections import defaultdict
+
+# --- PATHS. Resolved from this file's own location, with an env override, so the
+# --- package runs wherever it is unzipped. v37's C1 was exactly this defect one layer
+# --- down: edgar.py hardcoded /home/claude/_edgar and the conformance gate printed
+# --- "*** FAIL — STOP THE RUN ***" for a filesystem permission on the owner's own VM.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.environ.get("STOCK_ANALYSIS_ROOT") or os.path.dirname(_HERE)
+_SCRIPTS = os.environ.get("STOCK_ANALYSIS_SCRIPTS") or os.path.join(_ROOT, "scripts")
+sys.path.insert(0, _SCRIPTS)
+if not os.path.isdir(_SCRIPTS):
+    # v63 / P7.9. THIS USED TO FALL BACK TO "/home/claude/v37/scripts" -- an absolute path
+    # inside a cloud session that was reclaimed months ago. On any other machine the fallback
+    # resolves to nothing, so `import xbrl, edgar` fails with a bare ImportError naming a
+    # directory the operator has never heard of, instead of naming the real problem. Same
+    # class as P4.14 (macro.py's "/home/claude/_edgar"), in a RUNTIME module rather than a
+    # dev tool. A missing input raises, and it says what is missing.
+    raise ImportError(
+        f"stock-analysis: cannot find the `scripts/` directory. Looked in {_SCRIPTS!r}. "
+        f"Set STOCK_ANALYSIS_SCRIPTS, or run from a checkout where `scripts/` sits beside "
+        f"`pipeline/`.")
+import xbrl, edgar
+
+# 52/53-week filers print 91- and 98-day quarters; calendar filers 90-92.
+QTR_MIN, QTR_MAX = 80, 105
+FY_MIN, FY_MAX = 340, 380
+OVERLAP_TOL = 0.005          # generations must agree to 0.5% on a shared period
+STALE_DAYS = 400             # a candidate quieter than this never anchors a series (P2)
+
+
+class SourcingRaise(Exception):
+    """A deterministic sourcing gap.
+
+    Three fields, and each exists for a reason learned the hard way:
+
+      klass — STRUCTURAL or JUDGMENT, decided AT THE RAISE SITE. Only STRUCTURAL is
+              ever promotable; a judgment heuristic promoted into code is a rule
+              nobody re-reads, which is how a ratchet corrodes.
+      code  — a STABLE IDENTIFIER for the KIND of gap, also assigned at the raise
+              site. Without it the handler must infer a signature from the message
+              text, and every raise looks unique because it carries a ticker and a
+              date — so nothing would ever reach a promotion threshold. The author
+              of the raise knows what class of thing it is; the parser does not.
+      reason— the human-readable, instance-specific text. Never used for grouping.
+    """
+    def __init__(self, reason, klass="STRUCTURAL", concept=None, code=None):
+        super().__init__(reason)
+        self.reason, self.klass, self.concept = reason, klass, concept
+        self.code = code or "unclassified"
+
+
+def _d(s):
+    return _dt.date.fromisoformat(s)
+
+
+# --- AS-OF IS AN ARGUMENT, NEVER THE WALL CLOCK (P4.3). Every date cutoff in this layer
+# --- reached for `_dt.date.today()` where the ANALYSIS date belongs, and as-of backtesting
+# --- is this skill's stated feature — so a run dated 2021-03-01 was still shown every fact
+# --- filed since, and the staleness gate, the stitched series and the quarter tail all
+# --- read five years of hindsight without saying so. The clock is not a defensible default
+# --- for any of them. It is now REQUIRED at every call site, and a None arriving where a
+# --- date belongs raises WITH A CODE rather than quietly becoming today: an unclassified
+# --- exception is one interventions.Handler cannot group, so it never reaches a promotion
+# --- threshold and the gap recurs forever.
+def require_as_of(as_of, where):
+    """Reject a missing or unparseable as-of date. Returns the value unchanged."""
+    if as_of is None or as_of == "":
+        raise SourcingRaise(
+            f"{where} was called with no as-of date. This skill analyses AS OF a stated "
+            f"date and defaulting to the wall clock admits facts filed after it — pass the "
+            f"analysis date explicitly ('YYYY-MM-DD' or a datetime.date)",
+            "STRUCTURAL", None, code="asof.required")
+    try:
+        _d(str(as_of)[:10])
+    except ValueError:
+        raise SourcingRaise(
+            f"{where} was handed an as-of date it cannot parse ({as_of!r}) — pass "
+            f"'YYYY-MM-DD' or a datetime.date",
+            "STRUCTURAL", None, code="asof.unparseable") from None
+    return as_of
+
+
+def as_of_str(as_of, where):
+    """The as-of date as 'YYYY-MM-DD', for comparison against XBRL fact `end`s."""
+    return str(require_as_of(as_of, where))[:10]
+
+
+def latest_reported_period(facts, as_of):
+    """The filer's most recent reported period end AS OF `as_of` — ROBUST.
+
+    Out-of-sample defect: this was a plain max() over every fact end, and ORCL carries
+    exactly ONE fact dated 2199-12-31 (`RestructuringAndRelatedCostExpectedCost`, a
+    forward-looking figure from a 10-Q/A). That single value made every ORCL series
+    look 170 years stale and tripped the staleness gate on the whole filer. An extremum
+    was the wrong statistic; future-dated facts are excluded.
+
+    P4.3: the cutoff that did the excluding was `_dt.date.today()` and the function took
+    no `as_of` at all, so "future-dated" meant future relative to the WALL CLOCK and never
+    relative to the analysis date. A backtest dated 2021-03-01 was handed the 2026 filings
+    as its latest reported period, and every staleness verdict (C13) downstream of it was
+    computed against five years of hindsight. The cutoff is the caller's analysis date now
+    and it is REQUIRED.
+    """
+    cutoff = as_of_str(as_of, "primitives.latest_reported_period")
+    ends = [x["end"] for tax in facts.get("facts", facts).values() for t in tax.values()
+            for pts in t["units"].values() for x in pts
+            if x.get("end") and x["end"] <= cutoff]
+    if not ends:
+        raise SourcingRaise(f"no fact dated on or before the as-of date {cutoff}",
+                            "STRUCTURAL", None, code="filer.no_dated_facts")
+    return max(ends)
+
+
+def check_entity(cik, subs):
+    """FIX A — is this CIK the operating company, or a successor shell?
+
+    Out-of-sample defect: `XOM` resolves to CIK 2115436, "ExxonMobil Holdings Corp" —
+    first filing 2026-07-01, form 8-K12B (the successor-registrant form), 94 us-gaap
+    tags, no operating history. The pipeline would have valued Exxon from two months of
+    data with nothing saying it had the wrong entity. Any reorganisation produces this.
+
+    Detects and RAISES rather than auto-following: resolving the predecessor CIK is a
+    lookup, and a lookup done once and promoted is exactly what the handler is for.
+    """
+    forms = set(subs["filings"]["recent"]["form"])
+    dates = subs["filings"]["recent"]["filingDate"]
+    first = min(dates) if dates else None
+    if "8-K12B" in forms:
+        raise SourcingRaise(
+            f"CIK {cik} ('{subs.get('name')}') filed an 8-K12B — this is a SUCCESSOR "
+            f"REGISTRANT, not the operating history. Earliest filing {first}. Resolve the "
+            f"predecessor CIK before sourcing anything.",
+            "STRUCTURAL", None, code="filer.successor_registrant")
+    if "10-K" not in forms and "20-F" not in forms and "40-F" not in forms:
+        raise SourcingRaise(
+            f"CIK {cik} ('{subs.get('name')}') has no annual report in the recent feed "
+            f"(forms {sorted(forms)[:8]}, earliest {first})",
+            "STRUCTURAL", None, code="filer.no_annual_report")
+    return dict(cik=cik, name=subs.get("name"), first_filing=first)
+
+
+# --------------------------------------------------------------------- RC3
+
+def stitch(facts, concept, prefer_unit=None):
+    """Walk EVERY candidate tag for a concept and stitch the generations into one
+    series. Returns dict(series, tags_used, overlaps, conflicts, latest_end, unit).
+
+    series: {(start, end): value}. Newer generations win on a contested period;
+    older ones fill periods the newer generation does not reach.
+    """
+    t = facts.get("facts", facts)
+    cands = list(xbrl.CONCEPTS[concept]) + [c for c in EXTRA_CANDIDATES.get(concept, [])
+                                            if c not in xbrl.CONCEPTS[concept]]
+    gens = []
+    for cand in cands:
+        for tax, tags in t.items():
+            if cand not in tags:
+                continue
+            units = tags[cand]["units"]
+            unit = prefer_unit if prefer_unit in units else next(iter(units))
+            pts = {}
+            for x in units[unit]:
+                if x.get("start") and x.get("end"):
+                    pts[(x["start"], x["end"])] = x["val"]
+                elif x.get("end"):                      # instant fact (balance sheet)
+                    pts[(None, x["end"])] = x["val"]
+            if pts:
+                gens.append(dict(tag=cand, tax=tax, unit=unit, pts=pts,
+                                 latest=max(e for _, e in pts)))
+    if not gens:
+        raise SourcingRaise(
+            f"no candidate tag for '{concept}' in any taxonomy (tried {cands})",
+            "STRUCTURAL", concept, code="tag.none_found")
+
+    # ---- GENERATIONS vs VARIANTS (v2, found by building this and running it) -----
+    # The first cut of this function stitched every candidate tag together and raised
+    # whenever they disagreed. It raised on almost every name, and the reason was not
+    # that the data is bad: the candidate list conflates two different things.
+    #
+    #   GENERATION — the same measurement renamed over time (SalesRevenueNet ->
+    #                RevenueFromContractWithCustomerExcludingAssessedTax). Disjoint in
+    #                time, or identical where they overlap. STITCH THESE.
+    #   VARIANT     — a different measurement that coexists (…IncludingAssessedTax vs
+    #                …Excluding, which differ by excise tax; LongTermDebtNoncurrent vs
+    #                LongTermDebtAndCapitalLeaseObligations, which differ by leases).
+    #                Overlapping AND disagreeing. NEVER stitch these — choose one.
+    #
+    # The overlap check is the discriminator, and it is mechanical: generations agree
+    # where they meet, variants do not. LMT disagreed on 131 of 141 shared revenue
+    # periods, MUSA on 37 of 59, TSCO on 23 of 23 debt periods. Candidate ORDER is the
+    # priority, so a rejected variant is recorded rather than silently blended.
+    latest_overall = max(g["latest"] for g in gens)
+    for g in gens:                       # a candidate quieter than STALE_DAYS never anchors
+        g["stale"] = (_d(latest_overall) - _d(g["latest"])).days > STALE_DAYS
+    gens.sort(key=lambda g: (g["stale"], cands.index(g["tag"]), g["latest"]))
+    series, owner, rejected = {}, {}, []
+    overlaps = agreed = 0
+    for g in gens:
+        # THE VARIANT TEST IS AN EXACT (start, end) KEY MATCH, AND THAT IS ITS LIMIT
+        # (P5.1). Two generations that restate a period's START by one day — a filer
+        # moving a 52/53-week boundary, or a recast that re-cuts the period — produce keys
+        # that are never "shared", so `dis` is empty, nothing is rejected, `rejected` comes
+        # back [] and BOTH rows land in `series` describing the same quarter. Loosening the
+        # key match HERE was the wrong repair: this comparison is the generation/variant
+        # discriminator, and a fuzzy key would start condemning real generations as
+        # variants over a one-day boundary move — LMT already disagrees on 131 of 141
+        # shared revenue periods and the margin between the two verdicts is not wide. The
+        # residual is caught where it does harm instead: quarterly() collapses the quarter
+        # set to ONE ENTRY PER END DATE before it slices the tail, and raises on a
+        # duplicate it cannot resolve.
+        shared = [k for k in g["pts"] if k in series]
+        dis = [k for k in shared
+               if abs(series[k] - g["pts"][k]) > OVERLAP_TOL * max(abs(series[k]), abs(g["pts"][k]), 1.0)]
+        if shared and len(dis) > 0.20 * len(shared):
+            rejected.append(dict(tag=g["tag"], shared=len(shared), disagreed=len(dis),
+                                 verdict="VARIANT, not a generation — not stitched"))
+            continue
+        overlaps += len(shared); agreed += len(shared) - len(dis)
+        for k, v in g["pts"].items():
+            if k not in series:
+                series[k] = v; owner[k] = g["tag"]
+    return dict(series=series, tags_used=[g["tag"] for g in gens if g["tag"] not in
+                                          {r["tag"] for r in rejected}],
+                rejected=rejected, unit=gens[0]["unit"], tax=gens[0]["tax"],
+                overlaps=overlaps, agreed=agreed, conflicts=0,
+                latest_end=max(e for _, e in series), owner=owner)
+
+
+def stitched_or_raise(facts, concept, latest_period=None, prefer_unit=None):
+    """stitch() plus the staleness gate (C13). Raises if the stitched series stops
+    more than a reporting year before the filer's own latest reported period."""
+    s = stitch(facts, concept, prefer_unit)
+    if not s["series"]:
+        raise SourcingRaise(f"'{concept}': every candidate rejected as a variant", "STRUCTURAL", concept, code="tag.all_variants_rejected")
+    if latest_period and (_d(latest_period) - _d(s["latest_end"])).days > 400:
+        raise SourcingRaise(
+            f"'{concept}' stitched series stops at {s['latest_end']} against a latest "
+            f"reported period of {latest_period} — source it elsewhere",
+            "STRUCTURAL", concept, code="tag.series_stale")
+    return s
+
+
+# --------------------------------------------------------------------- RC1
+
+def derive_quarters(series):
+    """Complete quarterly series from a flow concept's periods.
+
+    Any period P is decomposable as P_long minus P_short where the two share a start
+    and P_short ends the day before P begins. That single rule recovers Q4 from
+    (FY, 9M-YTD), Q3 from (9M, H1), Q2 from (H1, Q1) — and any quarter an issuer
+    happens not to tag.
+
+    Returns dict(quarters, direct, derived, checked, mismatches) where `quarters` maps
+    (start, end) -> value and every entry is quarter-length.
+    """
+    direct = {k: v for k, v in series.items()
+              if k[0] and QTR_MIN <= (_d(k[1]) - _d(k[0])).days <= QTR_MAX}
+
+    by_start = defaultdict(list)
+    for (s, e), v in series.items():
+        if s:
+            by_start[s].append((e, v))
+
+    derived, checked, mismatches = {}, 0, []
+    for s, ends in by_start.items():
+        ends.sort()
+        for i in range(len(ends)):
+            for j in range(i + 1, len(ends)):
+                e_short, v_short = ends[i]
+                e_long, v_long = ends[j]
+                q_start = (_d(e_short) + _dt.timedelta(days=1)).isoformat()
+                n = (_d(e_long) - _d(q_start)).days + 1
+                if not (QTR_MIN <= n <= QTR_MAX):
+                    continue
+                k, val = (q_start, e_long), v_long - v_short
+                if k in direct:                     # free correctness gate
+                    checked += 1
+                    a = direct[k]
+                    if abs(a - val) > OVERLAP_TOL * max(abs(a), abs(val), 1.0):
+                        mismatches.append((k, a, val))
+                elif k not in derived:
+                    derived[k] = val
+
+    quarters = dict(derived)
+    quarters.update(direct)                          # a tagged quarter always wins
+    # `direct_keys` is returned as well as the count because quarterly() has to know
+    # WHICH entry is the issuer's own tagged quarter when two rows share an end date
+    # (P5.1); a count cannot answer that and the caller had no other way to ask.
+    return dict(quarters=dict(sorted(quarters.items(), key=lambda kv: kv[0][1])),
+                direct=len(direct), derived=len(derived), direct_keys=set(direct),
+                checked=checked, mismatches=mismatches)
+
+
+ANNUAL_BRIDGE_TOL = 0.02      # a subtotal bridge must reproduce the tagged years this closely
+
+
+def annual_tag_discontinued(series, concept):
+    """`annual.tag_discontinued` — the third over-coarse code, split out (v40, PPG).
+
+    A DISTINCT ROOT CAUSE from `tag.none_found` (the tag is found, richly) and from
+    `quarters.insufficient` (there are plenty of quarters). The shape is: an issuer tags a
+    flow concept at QUARTERLY and YTD frequency and STOPS TAGGING IT ANNUALLY, so the Q4
+    residual — which is FY minus 9M-YTD — has no minuend and cannot be derived at all.
+
+    PPG is the worked case. Its last annual `OperatingIncomeLoss` row is FY2023, filed
+    2024-02-15; the FY2024 and FY2025 10-Ks tag no annual operating income, so every Q4
+    from 2024 on is unrecoverable and the quarterly series carries 182-day holes.
+
+    THE OBVIOUS REPAIR IS A SUBTOTAL BRIDGE, AND ON PPG IT FAILS ITS OWN CERTIFICATION.
+    `EBIT = pre-tax income + interest expense - interest income - other non-operating`
+    reproduces the tagged years to between 8.8% and 63.1%, mean 26.4%, across FOURTEEN
+    overlapping fiscal years — because the issuer routes restructuring, impairment and
+    pension items between the two subtotals without tagging them separately. **A bridge
+    that cannot reproduce the years where BOTH sides exist may not be used for the years
+    where only one does**, and that is the whole rule: certify on the overlap or refuse.
+    Promoted without the overlap check, this bridge would have fed a 26%-wrong EBIT series
+    straight into the year-1 anchor and the terminal margin.
+    """
+    # IT RETURNED THIS SourcingRaise INSTEAD OF RAISING IT (P5.14). A returned exception is
+    # an ordinary truthy object: a call site written the way the docstring reads —
+    # `annual_tag_discontinued(series, concept)` on the branch it describes — would have
+    # constructed the stop, discarded it and CARRIED ON past the very gate this function
+    # exists to be, with the Q4 hole still in the series. It was harmless only because
+    # nothing calls it yet, which is exactly how a latent defect ships. It raises now, and
+    # the raise is what its own docstring has always described.
+    raise SourcingRaise(
+        f"'{concept}': the issuer tags this concept quarterly and year-to-date but stopped "
+        f"tagging it ANNUALLY, so the Q4 residual has no minuend. A subtotal bridge may "
+        f"substitute ONLY where it reproduces every overlapping tagged year to within "
+        f"{ANNUAL_BRIDGE_TOL:.0%}; otherwise the concept's annual series ends here",
+        "STRUCTURAL", concept, code="annual.tag_discontinued")
+
+
+def certify_annual_bridge(tagged, bridged, tol=ANNUAL_BRIDGE_TOL):
+    """Select, then verify. Returns (ok, worst, n) over the years where both exist."""
+    common = sorted(set(tagged) & set(bridged))
+    if len(common) < 3:
+        return False, None, len(common)
+    errs = [abs(bridged[k] - tagged[k]) / abs(tagged[k]) for k in common if tagged[k]]
+    worst = max(errs) if errs else None
+    return (worst is not None and worst <= tol), worst, len(common)
+
+
+def quarterly(facts, concept, latest_period=None, need=8):
+    """The pipeline entry point: stitched, derived, contiguity-checked quarters."""
+    s = stitched_or_raise(facts, concept, latest_period)
+    q = derive_quarters(s["series"])
+    # A derived quarter contradicting a tagged one is a NOTE, not a stop. The tagged
+    # value always wins, and the usual cause is a restatement (originally-filed vs
+    # recast), which is information, not an error. Raising on it stopped 5 of 10 names
+    # in the first run for no good reason.
+
+    # ONE ENTRY PER END DATE, DECIDED HERE (P5.1). `series` can carry TWO rows describing
+    # the same quarter whose STARTS differ by a day: stitch()'s variant test compares exact
+    # (start, end) keys, so a one-day start shift is never "shared", nothing is rejected and
+    # stitch() reports `rejected: []`. Both survived into `quarters`, and the contiguity
+    # gate below could not see it either, because that gate measures the gap between
+    # consecutive ENDS and a duplicated end is a 0-DAY GAP, which passes. The observed
+    # shape was a `tail` of 8 rows carrying only 6 DISTINCT ENDS
+    # ([..., 2026-09-30, 2026-12-31, 2026-12-31]), so `sum(tail[-4:])` covered THREE
+    # quarters and was published as a full-value TTM — an understated denominator wearing a
+    # full year's label, in the series every valuation is built on.
+    #
+    # The tagged (direct) row wins the collapse because it is the issuer's own quarterly
+    # fact; the loser is a derived residual, which is a subtraction of two OTHER periods and
+    # is precisely the thing a re-cut boundary moves. Where both survivors are TAGGED the
+    # filer's own facts disagree about where the quarter began and nothing here may pick —
+    # that RAISES, with the owning tags named, because a silent choice between two tagged
+    # generations is the failure this module exists to eliminate.
+    by_end = {}
+    for k in q["quarters"]:
+        by_end.setdefault(k[1], []).append(k)
+    dupes = {e: sorted(v) for e, v in by_end.items() if len(v) > 1}
+    collapsed, unresolved = {}, []
+    for e, keys in sorted(by_end.items()):
+        pick = [k for k in keys if k in q["direct_keys"]] or keys
+        if len(pick) > 1:
+            unresolved.append((e, sorted(pick)))
+            continue
+        collapsed[pick[0]] = q["quarters"][pick[0]]
+    if unresolved:
+        e, keys = unresolved[0]
+        raise SourcingRaise(
+            f"'{concept}': {len(unresolved)} quarter end(s) are reported by more than one "
+            f"TAGGED period and the duplicate cannot be resolved — {e} is tagged as both "
+            f"{keys} (values {[q['quarters'][k] for k in keys]}, tags "
+            f"{sorted({s['owner'].get(k, '?') for k in keys})}). Two tagged quarters ending "
+            f"the same day disagree about where the quarter began; choose the generation to "
+            f"keep before this series is summed — a TTM over the tail would count one "
+            f"quarter twice and drop another",
+            "STRUCTURAL", concept, code="quarters.duplicate_end")
+
+    ks = sorted(collapsed, key=lambda k: k[1])
+    if len(ks) < need:
+        raise SourcingRaise(
+            f"'{concept}': only {len(ks)} quarters after derivation, need {need}"
+            + (f" ({len(q['quarters'])} rows collapsed to {len(ks)} distinct quarter ends; "
+               f"duplicated ends {sorted(dupes)})" if dupes else ""),
+            "STRUCTURAL", concept, code="quarters.insufficient")
+    tail = ks[-need:]
+    gaps = [(_d(tail[i + 1][1]) - _d(tail[i][1])).days for i in range(len(tail) - 1)]
+    if gaps and max(gaps) > 130:
+        raise SourcingRaise(
+            f"'{concept}': the last {need} quarters are not contiguous "
+            f"(max gap {max(gaps)}d) even after derivation",
+            "STRUCTURAL", concept, code="quarters.not_contiguous")
+    # A 0-day gap can no longer occur — the collapse above guarantees distinct ends — but
+    # the assertion is cheap and it is the invariant `tail` is sliced and summed under.
+    if len({e for _, e in tail}) != len(tail):
+        raise SourcingRaise(
+            f"'{concept}': the {need}-quarter tail still carries a duplicate end "
+            f"{sorted(e for _, e in tail)} after collapse",
+            "STRUCTURAL", concept, code="quarters.duplicate_end")
+    return dict(quarters=collapsed, tail=tail, meta=q, stitch=s, collapsed_ends=dupes)
+
+
+def annual(facts, concept, latest_period=None):
+    """Full-year periods from the stitched series."""
+    s = stitched_or_raise(facts, concept, latest_period)
+    fy = {k: v for k, v in s["series"].items()
+          if k[0] and FY_MIN <= (_d(k[1]) - _d(k[0])).days <= FY_MAX}
+    return dict(fy=dict(sorted(fy.items(), key=lambda kv: kv[0][1])), stitch=s)
+
+
+# --------------------------------------------------------------------- RC3a/RC3b
+
+# RC3a — the candidate table was incomplete, which is a SEPARATE defect from the
+# stop-at-first-hit bug and was hidden behind it. TSCO and JNJ carry their pre-2018
+# revenue under SalesRevenueGoodsNet, which `xbrl.CONCEPTS` never listed, so stitching
+# alone changed nothing for them. Found by building the fix, not by the harvest.
+EXTRA_CANDIDATES = {
+    "revenue": ["SalesRevenueGoodsNet", "SalesRevenueServicesNet",
+                "RevenuesNetOfInterestExpense", "RevenueFromContractWithCustomerIncludingAssessedTax"],
+    "ebit":    ["OperatingIncomeLossFromContinuingOperations"],
+    "capex":   ["PaymentsToAcquireProductiveAssets", "PaymentsToAcquirePropertyPlantAndEquipment"],
+    "cash":    ["CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"],
+    "debt":    ["LongTermDebtAndCapitalLeaseObligations", "LongTermDebtNoncurrent"],
+}
+
+# RC3b — a concept the issuer genuinely does NOT PRESENT. This is not a tag-name
+# variation and no candidate list reaches it: CASY and ADP publish no operating-income
+# subtotal at all, and RKT (a mortgage originator) has no operating-income concept
+# because the presentation does not have one. Deriving EBIT from pretax income plus
+# interest is a MODELLING choice, so it is performed only when it can be done from
+# tagged facts, and it is stamped DERIVED so a reader never mistakes it for reported.
+_PRETAX = ["IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
+           "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments"]
+# Widened after the out-of-sample run: CVX tags InterestExpenseDebt, PGR the same, NKE
+# InterestIncomeExpenseNonoperatingNet. All three were reported as "the issuer does not
+# present an operating result" when in fact the pipeline just did not know the tag name.
+# Gross-expense names first, then net names — the basis is stamped by ebit_series().
+_INTEREST = ["InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt",
+             "InterestAndDebtExpense", "InterestExpenseBorrowings", "InterestCostsIncurred",
+             "InterestIncomeExpenseNet", "InterestIncomeExpenseNonoperatingNet"]
+_INTEREST_NET = {"InterestIncomeExpenseNet", "InterestIncomeExpenseNonoperatingNet"}
+
+
+def _raw(facts, tags, unit="USD"):
+    t = facts.get("facts", facts)
+    for tag in tags:
+        for tax in t:
+            if tag in t[tax] and unit in t[tax][tag]["units"]:
+                out = {}
+                for x in t[tax][tag]["units"][unit]:
+                    if x.get("start") and x.get("end"):
+                        out[(x["start"], x["end"])] = x["val"]
+                if out:
+                    return tag, out
+    return None, {}
+
+
+def ebit_series(facts, latest_period=None, net_interest_sign=None):
+    """EBIT, reported where the issuer presents it and DERIVED where it does not.
+
+    `net_interest_sign` is the PROMOTION SOCKET for P5.3 (see the net branch below):
+    +1 where the issuer's net-interest tag carries a net EXPENSE, -1 where it carries net
+    INCOME (the taxonomy's own credit-balance convention). It is never guessed, and it is
+    only consulted where the sign cannot be certified against the issuer's own tagged
+    operating result.
+    """
+    try:
+        s = stitched_or_raise(facts, "ebit", latest_period)
+        return dict(series=s["series"], basis="REPORTED", tags=s["tags_used"], stitch=s)
+    except SourcingRaise as first:
+        pt, pre = _raw(facts, _PRETAX)
+        it, inte = _raw(facts, _INTEREST)
+        if not pre or not inte:
+            raise SourcingRaise(
+                f"no operating-income concept and no pretax+interest derivation path "
+                f"(pretax={bool(pre)}, interest={bool(inte)}) — the issuer does not present "
+                f"an operating result. Original: {first.reason}",
+                "JUDGMENT", "ebit", code="ebit.not_presented")       # a presentation this framework may not fit
+        common = set(pre) & set(inte)
+        if not common:
+            raise SourcingRaise(
+                f"pretax ({pt}) and interest ({it}) share no period — cannot derive EBIT",
+                "STRUCTURAL", "ebit", code="ebit.derivation_no_overlap")
+        if it not in _INTEREST_NET:
+            # A gross-expense element is DEBIT-balance and unambiguous: a positive value is
+            # an expense and EBIT = pretax + interest expense. Unchanged, and deliberately
+            # so — the defect below is specific to the NET names.
+            return dict(series={k: pre[k] + inte[k] for k in common}, sign=1,
+                        basis=f"DERIVED: pretax + gross interest ({it})",
+                        tags=[pt, it], stitch=None)
+
+        # THE NET BRANCH ADDED A NET FIGURE AS IF IT WERE A GROSS EXPENSE (P5.3).
+        # `_INTEREST_NET` existed for exactly one purpose — to print the word 'NET' into the
+        # basis string — while the arithmetic beneath it stayed `pre[k] + inte[k]`. The sign
+        # was DETECTED and then never applied. On a filer tagging
+        # InterestIncomeExpenseNonoperatingNet (NKE reaches this branch, per the candidate
+        # note above) a pretax of 6000 against +300 of net interest returned EBIT 6300 where
+        # the answer is 5700: the error is 2x net interest — 10.5% here — and it lands in
+        # EBIT, which feeds the year-1 anchor AND the terminal margin.
+        #
+        # THE REPAIR IS NOT TO FLIP THE SIGN AND MOVE ON, and that decision is the whole
+        # point of this block. By the taxonomy these elements are CREDIT-balance, so a
+        # positive value is net interest INCOME and the term subtracts. But issuers
+        # demonstrably tag a net EXPENSE positive under the same element, and this branch is
+        # reached ONLY when the filer presents no operating-income subtotal at all — which
+        # is exactly the population where nothing is available to check the assumption
+        # against. A guessed sign is wrong by 2x net interest in whichever direction it
+        # missed, silently, in a scored input; swapping one unverified convention for
+        # another is not a fix. So this module's own standing rule applies, the one
+        # annual_tag_discontinued() states in full: CERTIFY ON THE OVERLAP OR REFUSE. Where
+        # the issuer tagged an operating result for any three periods the derivation also
+        # covers — the PPG shape, where the ANNUAL tag was discontinued but history exists —
+        # both candidate signs are run against those tagged years and the one that
+        # reproduces them wins, using certify_annual_bridge() unchanged. Where no such
+        # overlap exists it RAISES with a code the handler can classify, and
+        # `net_interest_sign` is where a human's reading of the income statement is promoted
+        # back in. Refusing costs an EBIT series on filers that never had a verifiable one;
+        # guessing costs a 2x-net-interest error on every filer in the class, unlabelled.
+        plus = {k: pre[k] + inte[k] for k in common}
+        minus = {k: pre[k] - inte[k] for k in common}
+        if net_interest_sign is not None:
+            if net_interest_sign not in (1, -1):
+                raise SourcingRaise(
+                    f"net_interest_sign must be +1 (the tag carries a net EXPENSE) or -1 "
+                    f"(net INCOME), not {net_interest_sign!r}",
+                    "STRUCTURAL", "ebit", code="ebit.net_interest_sign_invalid")
+            return dict(series=plus if net_interest_sign == 1 else minus,
+                        sign=net_interest_sign,
+                        basis=f"DERIVED: pretax {'+' if net_interest_sign == 1 else '-'} NET "
+                              f"interest ({it}) — sign SUPPLIED by the caller, not certified "
+                              f"against a tagged operating result",
+                        tags=[pt, it], stitch=None)
+        try:
+            tagged = stitch(facts, "ebit")["series"]
+        except SourcingRaise:
+            tagged = {}                      # no operating-income tag anywhere: no overlap
+        ok_p, worst_p, n_ov = certify_annual_bridge(tagged, plus)
+        ok_m, worst_m, _ = certify_annual_bridge(tagged, minus)
+        if ok_p or ok_m:
+            # Both can certify only where 2x the net-interest term is itself inside
+            # ANNUAL_BRIDGE_TOL, i.e. the term is immaterial at the tolerance that certified
+            # it. The closer fit is taken and BOTH errors are printed, so the choice is
+            # auditable from the basis string rather than invisible.
+            sign = 1 if (ok_p and (not ok_m or worst_p <= worst_m)) else -1
+            worst = worst_p if sign == 1 else worst_m
+            other = worst_m if sign == 1 else worst_p
+            return dict(series=plus if sign == 1 else minus, sign=sign,
+                        basis=(f"DERIVED: pretax {'+' if sign == 1 else '-'} NET interest "
+                               f"({it}) — sign CERTIFIED on {n_ov} overlapping tagged "
+                               f"period(s), worst {worst:.2%}; the rejected sign was worst "
+                               f"{'n/a' if other is None else format(other, '.2%')}"),
+                        tags=[pt, it], stitch=None,
+                        certified=dict(overlap=n_ov, worst_plus=worst_p, worst_minus=worst_m))
+        raise SourcingRaise(
+            f"'{it}' is a NET interest element (credit-balance: a positive value is net "
+            f"interest INCOME, so the term SUBTRACTS), and its sign cannot be certified "
+            f"against this issuer's own tagged operating result — {n_ov} overlapping "
+            f"period(s), worst error "
+            f"{'n/a' if worst_p is None else format(worst_p, '.1%')} adding it and "
+            f"{'n/a' if worst_m is None else format(worst_m, '.1%')} subtracting it, against "
+            f"a tolerance of {ANNUAL_BRIDGE_TOL:.0%}. Adding a net figure as a gross expense "
+            f"is wrong by 2x net interest and EBIT feeds the year-1 anchor and the terminal "
+            f"margin, so it is not guessed here: read the convention off the face of the "
+            f"issuer's income statement and pass net_interest_sign=+1 (net EXPENSE) or -1 "
+            f"(net INCOME). Original: {first.reason}",
+            "STRUCTURAL", "ebit", code="ebit.net_interest_sign_unverified")
+
+
+# --------------------------------------------------------------------- RC4
+
+# RC4 · SPLITS. The raw close series breaks across a split: a 2:1 prints as a -50%
+# single day and `split_guard` raises on it. The harvest counted 11 names here and I
+# initially read it as "share-count steps", which was WRONG in an instructive way: a
+# merger or a secondary moves the share count without creating any price discontinuity,
+# so a share-count step is not by itself a price-series problem. The right question is
+# narrower — did the issuer SPLIT? — and the answer is TAGGED:
+#
+#   ODFL  StockholdersEquityNoteStockSplitConversionRatio1  1.5 (2012, 2020, ...)
+#   FAST  ...                                                 2 (2011, 2019, 2025)
+#   ORLY  ...                                                15 (2025)
+#   LIN / WSO / POOL                                       no tag — they never split
+#
+# So RC4 is a lookup joined to the price series: the TAG says what the factor was, the
+# price gap says when it took effect. Rule 216's severance is then left to handle what
+# remains — a gap with no split behind it, which is the spin/distribution case.
+SPLIT_TAGS = ["StockholdersEquityNoteStockSplitConversionRatio1",
+              "StockholdersEquityNoteStockSplitConversionRatio",
+              "StockholdersEquityNoteStockSplit"]
+
+
+def split_events(facts):
+    """Every tagged split ratio, deduplicated, as [(disclosed_end, factor)]."""
+    t = facts.get("facts", facts)
+    out = {}
+    for tax, tags in t.items():
+        for tag in SPLIT_TAGS:
+            if tag not in tags:
+                continue
+            for unit, pts in tags[tag]["units"].items():
+                for x in pts:
+                    if x.get("end") and x.get("val") and float(x["val"]) not in (0, 1):
+                        k = (x["end"], round(float(x["val"]), 4))
+                        fl = x.get("filed", "")
+                        if k not in out or (fl and fl < out[k]):
+                            out[k] = fl              # EARLIEST filing of this split fact
+    return [(e, f, out[(e, f)]) for (e, f) in sorted(out)]
+
+
+def locate_and_adjust_splits(dates, px, facts, window_days=200):
+    """Split-adjust a RAW close series using tagged ratios.
+
+    For each tagged factor, find the single day whose price gap best matches 1/factor
+    within `window_days` of the disclosure, then scale everything before it. Returns
+    the adjusted series plus a provenance record. A tagged split whose gap cannot be
+    located RAISES — silently skipping it would leave a fake -50% in the series.
+    """
+    import bisect
+    ev = split_events(facts)
+    if not ev:
+        return dates, px, dict(splits=[], adjusted=False)
+    adj = list(px)
+    applied = []
+    for disclosed, factor, _fl in ev:
+        target = 1.0 / factor
+        d0 = _d(disclosed)
+        best, best_err = None, 0.08          # the gap must be within 8% of 1/factor
+        for i in range(1, len(dates)):
+            if abs((dates[i] - d0).days) > window_days:
+                continue
+            r = adj[i] / adj[i - 1]
+            err = abs(r - target) / target
+            if err < best_err:
+                best, best_err = i, err
+        if best is None:
+            raise SourcingRaise(
+                f"split {factor}:1 disclosed ~{disclosed} but no matching price gap within "
+                f"{window_days}d — the series cannot be safely adjusted", "STRUCTURAL", "price", code="price.split_gap_not_located")
+        for i in range(best):
+            adj[i] /= factor
+        applied.append(dict(factor=factor, ex_date=str(dates[best]),
+                            disclosed=disclosed, gap_error=round(best_err, 4)))
+    return dates, adj, dict(splits=applied, adjusted=True)
+
+
+# --------------------------------------------------------------------- RC5
+
+# RC5 · FISCAL CALENDAR. 11 of 33 names are not calendar-year filers, and the probe
+# treated that as a blocker. Most of it is not: the 10-year mean margin and the TTM
+# margin are computed from PERIODS and never cared what month the year ends. Exactly
+# one object needs the calendar — rule 207b's NTM day-count straddle, which needs the
+# NEXT fiscal year end after the analysis date. That is derivable from the filer's own
+# reported period ends, including for 52/53-week filers whose year-end DRIFTS (TSCO
+# 1228, JNJ 0103) and which no MMDD field can describe.
+def fiscal_calendar(facts, concept="revenue"):
+    """Derive the filer's fiscal calendar from its actual reported annual periods."""
+    a = annual(facts, concept)
+    ends = sorted(k[1] for k in a["fy"])
+    if len(ends) < 3:
+        raise SourcingRaise(f"only {len(ends)} annual periods — cannot infer a fiscal calendar",
+                            "STRUCTURAL", "calendar", code="calendar.insufficient_periods")
+    gaps = [( _d(ends[i + 1]) - _d(ends[i]) ).days for i in range(len(ends) - 1)]
+    modal = max(set(gaps), key=gaps.count)
+    drifts = len({e[5:] for e in ends}) > 1          # 52/53-week filers move their MM-DD
+    return dict(ends=ends, last=ends[-1], modal_gap=modal, weeks_52_53=drifts,
+                calendar_year_end=ends[-1][5:] == "12-31" and not drifts)
+
+
+NEXT_FY_GAP_DAYS = 400        # a 52/53-week year runs 371d; past ~400 the calendar has a hole
+
+
+def next_fy_end(facts, as_of, concept="revenue"):
+    """The first fiscal year end strictly after `as_of` — 207b's straddle argument.
+
+    IT ONLY EVER PROJECTED FORWARD FROM THE FILER'S LATEST REPORTED YEAR END, AND NEVER
+    READ THE ENDS IT ALREADY HAD (P5.4). The whole function was `while e <= a` walking
+    forward from `cal["last"]`, so on any as-of date EARLIER than the latest reported year
+    end the loop did not run at all and `cal["last"]` was returned unchanged — which is
+    every backtest. With ten December fiscal years on file through FY2025,
+    next_fy_end(facts, "2021-03-01") returned 2025-12-31 where the answer is 2021-12-31:
+    four years of hindsight, in the one object rule 207b's NTM day-count straddle is built
+    from. Downstream, f1_engine.ntm_weights rejects a span over 365 days with a bare
+    ValueError carrying no `.code`, so interventions.Handler cannot classify it and the
+    straddle is simply unbuildable for any backtest date before the latest filing.
+
+    `cal["ends"]` held the right answer the whole time and was never consulted. The
+    RECORDED ends are read first now — the filer's own reported fiscal year ends, which is
+    also the only thing that is right for a 52/53-week filer whose MM-DD drifts — and
+    forward projection is what happens ONLY when no recorded end qualifies, i.e. the as-of
+    date sits inside the filer's newest, not-yet-reported year. The span guard is new for
+    the same reason: a hole in the recorded calendar used to leave ntm_weights to fail
+    unclassifiably, and it now raises here with a code, naming the two ends it sits between.
+    """
+    require_as_of(as_of, "primitives.next_fy_end")
+    cal = fiscal_calendar(facts, concept)
+    a = _d(str(as_of)[:10])
+    recorded = sorted(e for e in cal["ends"] if _d(e) > a)
+    if recorded:
+        e, basis = _d(recorded[0]), "recorded"
+    else:
+        e, basis = _d(cal["last"]), "projected"
+        step = _dt.timedelta(days=cal["modal_gap"] if cal["weeks_52_53"] else 365)
+        guard = 0
+        while e <= a:
+            e = e + step
+            guard += 1
+            if guard > 12:
+                raise SourcingRaise(f"could not project a fiscal year end past {as_of}", "STRUCTURAL", "calendar", code="calendar.projection_failed")
+        if not cal["weeks_52_53"]:                    # snap a fixed-date filer to its own MM-DD
+            mmdd = cal["last"][5:]
+            try:
+                e = _d(f"{e.year}-{mmdd}")
+                if e <= a:
+                    e = _d(f"{e.year + 1}-{mmdd}")
+            except ValueError:
+                pass
+    if (e - a).days > NEXT_FY_GAP_DAYS:
+        raise SourcingRaise(
+            f"the first fiscal year end after {a} is {e} ({basis}), {(e - a).days}d away — "
+            f"past {NEXT_FY_GAP_DAYS}d the filer's recorded calendar has a hole and 207b's "
+            f"NTM straddle cannot be built from it (reported ends {cal['ends'][-6:]})",
+            "STRUCTURAL", "calendar", code="calendar.next_fy_gap")
+    return e.isoformat()
+
+
+# --------------------------------------------------------------------- RC4 (real)
+
+# RC4, as actually found. The framing I started with — "split-adjust the raw close
+# series" — describes a problem that does not exist: the certified public feed is
+# ALREADY split-adjusted. ORLY split 15:1 in June 2025 and the largest single-day move
+# that week is -2.2%. (Note this is not what `public_px`'s docstring claims; it says
+# "RAW CLOSE, unadjusted for dividends" and was certified on TMUS and PEG, neither of
+# which split in the window, so the certification never tested a split.)
+#
+# The real defect is the mirror image, and it is dangerous. XBRL companyfacts carries
+# BOTH split conventions for the same fiscal year — the as-originally-filed value and
+# the restated one — and a naive read picks one arbitrarily:
+#
+#   ORLY  FY2024 diluted EPS tagged as BOTH 2.71 and 40.66   (factor 15.0)
+#   FAST  FY2024                          1.00 and 2.00      (factor  2.0)
+#   ODFL  FY2023                          5.63 and 11.26     (factor  1.5)
+#
+# Rule 40c divides a split-ADJUSTED price by exactly this series to build the realized-
+# forward multiple whose trough sets the bear exit floor. A mixed-convention series is
+# a 15x error on ORLY, silently, in a scored input. Nothing in the rulebook or the
+# engine guards this today.
+#
+# The fix is deterministic: for each period take the fact from the LATEST FILING, which
+# is the current (restated) convention, and reconcile EPS x diluted shares to net income.
+def per_share(facts, tag="EarningsPerShareDiluted", unit="USD/shares"):
+    """Per-share series on ONE split convention: latest filing wins, per period."""
+    t = facts.get("facts", facts)
+    best = {}
+    for tax, tags in t.items():
+        if tag not in tags or unit not in tags[tag]["units"]:
+            continue
+        for x in tags[tag]["units"][unit]:
+            if not (x.get("start") and x.get("end")):
+                continue
+            k = (x["start"], x["end"])
+            filed = x.get("filed", "")
+            if k not in best or filed > best[k][0]:
+                best[k] = (filed, x["val"])
+    if not best:
+        raise SourcingRaise(f"no {tag} facts", "STRUCTURAL", tag, code="per_share.no_facts")
+    return {k: v for k, (f, v) in best.items()}
+
+
+def per_share_convention_check(facts, tag="EarningsPerShareDiluted"):
+    """Report periods where companyfacts carries more than one split convention."""
+    t = facts.get("facts", facts)
+    seen = {}
+    for tax, tags in t.items():
+        if tag not in tags:
+            continue
+        for unit, pts in tags[tag]["units"].items():
+            for x in pts:
+                if x.get("start") and x.get("end"):
+                    seen.setdefault((x["start"], x["end"]), set()).add(round(x["val"], 4))
+    mixed = {k: sorted(v) for k, v in seen.items() if len(v) > 1
+             and max(map(abs, v)) > 1.15 * min(map(abs, v))}
+    return dict(periods_checked=len(seen), mixed=mixed,
+                factors=sorted({round(max(map(abs, v)) / max(min(map(abs, v)), 1e-9), 2)
+                                for v in mixed.values()}))
+
+
+def per_share_normalized(facts, tag="EarningsPerShareDiluted"):
+    """One split convention across the WHOLE series, using FILED DATES — not ratios.
+
+    First attempt used the ratio between consecutive years and matched it to a tagged
+    split factor. That is the wrong instrument and the data said so immediately: it
+    false-positived on CAT (a 3.96x EPS collapse in 2009 is a recession, not a split)
+    and missed FAST (a real earnings decline superimposed on a 2:1 leaves a 1.87 ratio,
+    outside tolerance). Real earnings changes ride on top of the factor, so the ratio
+    can never identify it.
+
+    The deterministic signal is the metadata: a fact FILED BEFORE a split is on the old
+    convention, a fact filed after is on the new one. Both are in companyfacts. So for
+    each period take the latest-filed fact and divide by the product of every split
+    effective AFTER that filing date. No inference, no tolerance, no guessing.
+    """
+    t = facts.get("facts", facts)
+    ev = split_events(facts)                      # [(context_end, factor, first_filed)]
+    best = {}
+    for tax, tags in t.items():
+        if tag not in tags:
+            continue
+        for unit, pts in tags[tag]["units"].items():
+            for x in pts:
+                if not (x.get("start") and x.get("end")):
+                    continue
+                k = (x["start"], x["end"])
+                fl = x.get("filed", "")
+                if k not in best or fl > best[k][0]:
+                    best[k] = (fl, x["val"])
+    if not best:
+        raise SourcingRaise(f"no {tag} facts", "STRUCTURAL", tag)
+
+    series, applied = {}, []
+    for k, (fl, v) in best.items():
+        F = 1.0
+        for _ctx, factor, first_filed in ev:
+            # Compare against the split fact's FIRST FILING, not its context end.
+            if fl and first_filed and fl < first_filed:
+                F *= factor
+        series[k] = v / F
+        if F != 1.0:
+            applied.append((k[1], fl, round(F, 3)))
+    ann = {k: v for k, v in series.items()
+           if FY_MIN <= (_d(k[1]) - _d(k[0])).days <= FY_MAX}
+    return dict(series=series, annual=dict(sorted(ann.items(), key=lambda kv: kv[0][1])),
+                applied=applied, factors=sorted({f for _, f, _ in ev}),
+                normalized=bool(applied))
+
+
+def per_share_or_raise(facts, tag="EarningsPerShareDiluted"):
+    """Detect, normalize where the metadata settles it, RAISE where it does not.
+
+    Per the exception-handler design: code detects reliably and hands the LLM a fully
+    characterised problem (the tagged factor, the periods, the filing dates). It does
+    not guess. A surviving break is exactly the kind of raise the handler exists for,
+    and once its resolution is proven it gets promoted back into this function.
+    """
+    r = per_share_normalized(facts, tag)
+    # The consecutive-year ratio check that stood here is DELETED. It is the exact
+    # instrument this module's docstring bans — real earnings changes ride on top of
+    # the factor — and it duly false-positived on AOS (a 0.648 ratio in 2009 tripping
+    # the band around 1/1.5). Residual ambiguity is now surfaced by the filed-date
+    # coverage itself: a period whose facts predate every split it should have been
+    # restated through is reported, not guessed at.
+    # The detector must not be the banned ratio instrument, and it must not be absent
+    # either: deleting it outright turned ODFL and AOS from false-positive RAISES into
+    # SILENT broken series, which is strictly worse. The safe instrument is the same
+    # metadata the normalizer runs on. A period is UNRESOLVED when its latest filing
+    # predates a split it should have been restated through and the normalizer did not
+    # rescale it — no ratios, no tolerances, no inference from values.
+    ev = split_events(facts)
+    # RUNS ON EVERY FILER, not only splitters: POOL carries a units defect and no split
+    # at all, so a split-gated check would never have seen it.
+    # PROMOTED 2026-08-30. This stood as an UNCONDITIONAL escalation on any filer with a
+    # tagged split -- 5 escalations in 33 names -- because no deterministic test could
+    # separate a repaired series from a broken one. per_share_identity() is that test:
+    # EPS x diluted shares == net income, three facts about the SAME period, so a real
+    # earnings change moves all three together and cannot masquerade as a split. The
+    # blanket escalation is now conditional on a VERIFIED residual.
+    #
+    #   AOS   2 tagged residuals (2015 2:1, EPS restated, shares as filed)  ESCALATE
+    #   FAST  1 tagged residual  (2018Q1, ratio 0.4955 vs tagged 2.0)       ESCALATE
+    #   ODFL  identity holds across 95 periods                              RELEASE
+    #   ORLY / CAT / LIN  identity holds  (CAT and LIN are the gate's zero-event controls)
+    #
+    # Note AOS: the deleted RATIO instrument false-positived on its 2009 earnings
+    # collapse. The identity instrument ignores 2009 entirely and flags the real 2015
+    # split. Same name, opposite verdicts, and this one is right.
+    if True:
+        # THE IDENTITY RAISE WAS SWALLOWED INTO `ident = None` AND THEN DEREFERENCED (P5.5).
+        # The guard beneath it read `ident is None and ev` — a filer with a TAGGED SPLIT —
+        # and the `not ev` branch fell straight through to `if ident["breaks"]`, which is
+        # `TypeError: 'NoneType' object is not subscriptable` on any filer that has EPS
+        # facts but no diluted-share tag and no net-income tag and no tagged split. A
+        # TypeError carries no `.code`, so interventions.Handler logs it as `unclassified`,
+        # it can never group with its own recurrences and it can never reach a promotion
+        # threshold — the single failure mode SourcingRaise exists to prevent, reintroduced
+        # by an except clause that discarded a perfectly good raise. The split gate was
+        # wrong as well as incomplete: the identity is what verifies this series AT ALL, and
+        # rule 40c divides a split-ADJUSTED price by it whether or not the filer ever split.
+        # So the raise is UNCONDITIONAL now and keeps the code the swallowed one carried.
+        try:
+            ident = per_share_identity(facts, tag)
+        except SourcingRaise as no_inputs:
+            raise SourcingRaise(
+                f"'{tag}': the accounting identity (EPS x diluted shares == net income) "
+                f"cannot be run — {no_inputs.reason}. "
+                + (f"The filer has tagged split(s) {sorted({f for _, f, _ in ev})}, so the "
+                   f"filed-date normalization cannot be verified either. "
+                   if ev else
+                   "No split is tagged, but the identity is the only instrument that "
+                   "verifies this series and its inputs are absent. ")
+                + f"Rule 40c divides a split-ADJUSTED price by this series; an unverifiable "
+                  f"one is not shipped. Source the diluted share count and net income, or "
+                  f"state that this filer's EPS series may not back rule 40c.",
+                "STRUCTURAL", tag, code="per_share.identity_no_inputs") from no_inputs
+        if ident["breaks"]:
+            kinds = sorted({b["kind"] for b in ident["breaks"]})
+            raise SourcingRaise(
+                f"'{tag}': filed-date normalization rescaled {len(r['applied'])} period(s) but "
+                f"the accounting identity (EPS x diluted shares == net income) still fails on "
+                f"{len(ident['breaks'])} period(s) {kinds}: "
+                f"{[(b['period'], b['ratio'], b['implied_factor']) for b in ident['breaks'][:3]]}. "
+                f"Tagged factors {ident['tagged_factors']}. Rule 40c divides a split-ADJUSTED "
+                f"price by this series.",
+                "STRUCTURAL", tag, code="per_share.convention_break")
+        if ident["scale"]:
+            raise SourcingRaise(
+                f"'{tag}': the identity fails on {len(ident['scale'])} period(s) by a power of "
+                f"ten -- an issuer UNITS defect, not a split: "
+                f"{[(b['period'], b['ratio']) for b in ident['scale'][:3]]}",
+                "STRUCTURAL", tag, code="per_share.units_scale")
+    rescaled = {p for p, _, _ in r["applied"]}
+    unresolved = []
+    if ev:
+        t = facts.get("facts", facts)
+        filed = {}
+        for tax, tags in t.items():
+            if tag in tags:
+                for unit, pts in tags[tag]["units"].items():
+                    for x in pts:
+                        if x.get("start") and x.get("end"):
+                            k = (x["start"], x["end"])
+                            filed[k] = max(filed.get(k, ""), x.get("filed", ""))
+        for k in r["annual"]:
+            f = filed.get(k, "")
+            due = [d for d, _, d2 in ev if f and d2 and f < d2]
+            if due and k[1] not in rescaled:
+                unresolved.append((k[1], f, due))
+    r["unresolved_periods"] = unresolved
+    if unresolved:
+        raise SourcingRaise(
+            f"'{tag}': {len(unresolved)} period(s) were last filed before a split they should "
+            f"have been restated through and were not rescaled — e.g. {unresolved[0]}. "
+            f"Rule 40c divides a split-ADJUSTED price by this series.",
+            "STRUCTURAL", tag, code="per_share.convention_unresolved")
+    return r
+
+
+# --------------------------------------------------------------------- RC2
+
+# RC2 · THE RESULTS EXHIBIT. `edgar.exhibit_text` selects the press release by matching
+# a regex against the FILENAME. That has now failed in three consecutive releases (C14
+# in v37, and again here on JNJ, PG, HD, MUSA, AOS, ADP), and it fails for the same
+# reason the ratio matcher failed on splits: it infers identity from a surface pattern.
+# Issuers name the same document `pool-ex99_1.htm`, `a2026q2exhibit991.htm`,
+# `fy2526q4amj.htm`, `hd-20260818.htm`, `exh991_0630.htm`, `adp-20260729.htm`.
+#
+# The authoritative signal is in the filing index and always has been: SEC filings
+# DECLARE a document TYPE. JNJ's `a2026q2exhibit991.htm` is declared `EX-99.1`. Select
+# on the declared type, then VERIFY the content is a results release — the same
+# select-then-verify shape as the per-share convention fix.
+_TR = r'<tr[^>]*>(.*?)</tr>'
+_TD = r'<t[dh][^>]*>(.*?)</t[dh]>'
+
+
+def filing_documents(cik, acc):
+    """[(seq, description, filename, type, size)] from the filing's own index."""
+    import re as _re
+    p = edgar._get(edgar._accdir(cik, acc) + f"/{acc}-index.htm", f"rc2ix_{acc}.htm")
+    html = open(p, encoding="utf-8", errors="ignore").read()
+    out = []
+    for row in _re.findall(_TR, html, _re.S):
+        cells = [_re.sub(r"\s+", " ", _re.sub("<[^>]+>", "", c)).replace("&nbsp;", " ").strip()
+                 for c in _re.findall(_TD, row, _re.S)]
+        if len(cells) >= 5 and cells[0].isdigit():
+            fn = cells[2].split(" ")[0]
+            out.append(dict(seq=int(cells[0]), desc=cells[1], filename=fn,
+                            type=cells[3], size=cells[4]))
+    if not out:
+        raise SourcingRaise(f"filing index for {acc} declared no documents", "STRUCTURAL", "exhibit", code="exhibit.index_empty")
+    return out
+
+
+def _looks_like_results_release(text):
+    """Content verification. A declared EX-99.1 can be slides, a schedule pack or a
+    governance notice; the release is the one that reads like one."""
+    import re as _re
+    if not text or len(text) < 2000:
+        return False, f"only {len(text or '')} chars"
+    t = text.lower()
+    has_ps = bool(_re.search(r"per (?:diluted )?share|earnings per share|\beps\b", t))
+    has_period = bool(_re.search(r"(?:first|second|third|fourth|1st|2nd|3rd|4th)[- ]quarter|"
+                                 r"quarter(?:ly)? (?:ended|results)|fiscal (?:year|20\d\d)", t))
+    has_money = bool(_re.search(r"\$\s?\d", t))
+    ok = has_ps and has_period and has_money
+    return ok, f"per-share={has_ps} period={has_period} figures={has_money} len={len(text)}"
+
+
+def results_exhibit(cik, acc, verify=True):
+    """The press release for a results 8-K, selected by DECLARED TYPE and verified.
+
+    Returns dict(filename, type, text, why). Raises with the full declared document
+    list when nothing passes — never returns None, and never falls through to R1.htm.
+    """
+    docs = filing_documents(cik, acc)
+    def rank(d):
+        ty = d["type"].upper()
+        return (0 if ty == "EX-99.1" else 1 if ty.startswith("EX-99") else
+                2 if ty in ("8-K", "6-K") else 9, d["seq"])
+    cands = sorted([d for d in docs if rank(d)[0] < 9 and d["filename"].lower().endswith((".htm", ".html"))],
+                   key=rank)
+    tried = []
+    for d in cands:
+        try:
+            p = edgar._get(edgar._accdir(cik, acc) + f"/{d['filename']}", f"rc2_{acc}_{d['filename']}")
+            text = edgar._html_to_text(open(p, encoding="utf-8", errors="ignore").read())
+        except Exception as e:
+            tried.append((d["type"], d["filename"], f"fetch failed: {type(e).__name__}"))
+            continue
+        ok, why = _looks_like_results_release(text)
+        tried.append((d["type"], d["filename"], why))
+        if ok or not verify:
+            return dict(filename=d["filename"], type=d["type"], desc=d["desc"],
+                        text=text, why=why, considered=len(cands))
+    raise SourcingRaise(
+        f"no declared document in {acc} verifies as a results release. Considered "
+        f"{[(t, f) for t, f, _ in tried]}; declared types present: "
+        f"{sorted({d['type'] for d in docs})}", "STRUCTURAL", "exhibit", code="exhibit.no_verified_release")
+
+
+# ---------------------------------------------------------------------------
+# The per-share ACCOUNTING IDENTITY check.
+#
+# WHY THIS IS NOT THE BANNED RATIO INSTRUMENT, which matters: the banned one compared
+# CONSECUTIVE PERIODS' EPS against a tagged factor, and it cannot work, because a real
+# earnings change superimposes on the split factor and the two are not separable (CAT's
+# 2009 collapse read as a split; FAST's real decline riding a 2:1 hid one). This check
+# is a WITHIN-PERIOD identity over three facts about the SAME period:
+#
+#       diluted EPS  x  diluted weighted-average shares  ==  net income
+#
+# A real earnings change moves all three together and the identity is untouched. Only a
+# CONVENTION MISMATCH breaks it, and the residual reports the factor directly:
+#
+#       both series restated ......... ratio 1.0      (coherent)
+#       EPS restated, shares not ..... ratio 1/f
+#       shares restated, EPS not ..... ratio f
+#
+# It therefore catches a 2:1 exactly as reliably as ORLY's 15:1 -- which the implied-P/E
+# cross-check below cannot do, since a 2x error stays inside any honest P/E band.
+_SHARES_D = ("WeightedAverageNumberOfDilutedSharesOutstanding",
+             "WeightedAverageNumberOfDilutedSharesOutstandingAdjustment",
+             "WeightedAverageNumberOfSharesOutstandingBasicAndDiluted")
+_NETINC = ("NetIncomeLoss", "ProfitLoss",
+           "NetIncomeLossAvailableToCommonStockholdersBasic")
+IDENTITY_TOL = 0.05
+
+
+def _series(facts, names, unit):
+    t = facts.get("facts", facts)
+    for n in names:
+        best = {}
+        for tax, tags in t.items():
+            if n not in tags or unit not in tags[n]["units"]:
+                continue
+            for x in tags[n]["units"][unit]:
+                if not (x.get("start") and x.get("end")):
+                    continue
+                k = (x["start"], x["end"])
+                if k not in best or x.get("filed", "") > best[k][0]:
+                    best[k] = (x.get("filed", ""), x["val"])
+        if best:
+            return n, {k: v for k, (f, v) in best.items()}
+    return None, {}
+
+
+IDENTITY_WINDOW_YEARS = 10
+
+
+def per_share_identity(facts, tag="EarningsPerShareDiluted", window_years=IDENTITY_WINDOW_YEARS):
+    """Verify EPS x diluted shares == net income, period by period.
+
+    Three refinements, each forced by a control name rather than anticipated:
+
+      * ROUNDING GUARD. A period is only testable where the EPS decimal granularity can
+        actually resolve IDENTITY_TOL. POOL 2011Q1 prints EPS -0.01 against net income
+        -638k: the true figure is about -0.0131, so a two-decimal print carries +/-50%
+        resolution and the identity CANNOT be checked there. Without this guard POOL --
+        a control that never split -- produced two breaks. Same instrument as
+        consensus.bias_and_resolution: never assert what the rounding cannot resolve.
+
+      * SCALE vs CONVENTION. POOL's 2009 rows tag shares in THOUSANDS (48,863) where
+        every later row uses units (48,864,000), giving a ratio of 1/1000. That is an
+        issuer units defect, not a split, and is classified apart so it cannot be
+        promoted into a split rule.
+
+      * TAGGED-FACTOR CORROBORATION. A residual matching a factor the issuer actually
+        tagged is a CONFIRMED convention break; one that matches nothing is UNEXPLAINED
+        and escalates as such. FAST 2018Q1 reads 0.4955 against a tagged 2.0 -- EPS
+        restated through the 2019 split, shares left as filed.
+    """
+    eps = per_share(facts, tag)
+    st, sh = _series(facts, _SHARES_D, "shares")
+    nt, ni = _series(facts, _NETINC, "USD")
+    if not sh or not ni:
+        raise SourcingRaise(
+            f"cannot run the per-share identity: shares={bool(sh)} netincome={bool(ni)}",
+            "STRUCTURAL", tag, code="per_share.identity_no_inputs")
+
+    tagged = {round(float(f), 3) for _, f, *_ in split_events(facts)} or set()
+    tagged |= {round(1 / f, 3) for f in list(tagged) if f}
+
+    # SCOPED TO THE ANALYSIS WINDOW. POOL tags its 2009 share counts in THOUSANDS -- a
+    # real issuer defect, but seventeen years back and outside every window the run reads
+    # (rule 40c's is five years, the margin history's is ten). Raising on it would cost a
+    # clean control for a number nothing consumes. Out-of-window failures are REPORTED in
+    # `out_of_window` and never block.
+    periods = sorted(set(eps) & set(sh) & set(ni))
+    cutoff = ""
+    if periods and window_years:
+        newest = max(p[1] for p in periods)
+        cutoff = f"{int(newest[:4]) - window_years}{newest[4:]}"
+
+    breaks, scale, unresolvable, checked, out_of_window = [], [], [], 0, []
+    reconciliation = []
+    for k in periods:
+        e, s_, n = eps[k], sh[k], ni[k]
+        if not n or not s_ or not e:
+            continue
+        in_window = (not cutoff) or k[1] >= cutoff
+        dec = len(str(e).split(".")[1]) if "." in str(e) else 0
+        res = (10 ** -dec / 2) / abs(e)          # what this print can actually resolve
+        checked += 1
+        ratio = (e * s_) / n
+        # A residual is only assertable when it exceeds BOTH the tolerance and twice the
+        # period's own rounding resolution. A fixed guard was wrong in both directions:
+        # it let POOL 2011Q1 (EPS -0.01, +/-50% resolution) fire, and it suppressed FAST
+        # 2018Q1 (EPS 0.3, +/-17%) where the residual is 50% and unmistakable.
+        floor = max(IDENTITY_TOL, 2 * res)
+        if abs(ratio - 1.0) <= floor:
+            if abs(ratio - 1.0) > IDENTITY_TOL:
+                unresolvable.append(dict(period=f"{k[0]}..{k[1]}", eps=e, decimals=dec,
+                                         ratio=round(ratio, 4), resolution=round(res, 4)))
+            continue
+        f = ratio if ratio > 1 else 1 / ratio
+        row = dict(period=f"{k[0]}..{k[1]}", ratio=round(ratio, 4),
+                   implied_factor=round(f, 3), eps=e, shares=s_, net_income=n)
+        # ONLY A RESIDUAL THAT MATCHES A TAGGED SPLIT FACTOR (or a clean power of ten)
+        # MAY BLOCK. Everything else is a P&L RECONCILIATION difference, not a
+        # convention break, and the distinction is not cosmetic -- running the identity
+        # unconditionally surfaced 5-10% residuals on TMUS (1.085), PG (1.073) and WSO
+        # (1.088), none of which has ever split. Those are preferred dividends,
+        # participating securities and noncontrolling interests: EPS is struck on income
+        # available to COMMON, while NetIncomeLoss is not. A split factor is never 1.09,
+        # so a residual with no tagged factor behind it is reported and never blocks.
+        # TMUS and PEG are rule 203's certified controls; blocking them would have been
+        # the regression, not the finding.
+        if any(abs(f / p - 1) < 0.02 for p in (10, 100, 1000, 10000)):
+            row["kind"] = "SCALE"
+        elif any(abs(f / t - 1) < 0.03 for t in tagged if t):
+            row["kind"] = "CONVENTION (tagged)"
+        else:
+            row["kind"] = "RECONCILIATION (no tagged factor — non-blocking)"
+        if not in_window:
+            out_of_window.append(row)
+        elif row["kind"] == "SCALE":
+            scale.append(row)
+        elif row["kind"] == "CONVENTION (tagged)":
+            breaks.append(row)
+        else:
+            reconciliation.append(row)
+    return dict(checked=checked, breaks=breaks, scale=scale,
+                reconciliation=reconciliation,
+                out_of_window=out_of_window, window_from=cutoff,
+                unresolvable=len(unresolvable), tagged_factors=sorted(tagged),
+                worst=max((b["implied_factor"] for b in breaks), default=1.0),
+                tags=(tag, st, nt))
+
+
+def implied_pe_sanity(price, eps_quarters, lo=2.0, hi=200.0):
+    """A cheap SECOND source on the same defect, and deliberately weak.
+
+    price / (sum of the last four quarterly EPS). A 15:1 convention error moves ORLY's
+    trailing P/E from ~37 to ~2.5; a 2:1 error does not escape any honest band, so this
+    is a cross-check on the identity above and never a substitute for it.
+
+    IT RETURNED A BARE None ON TWO DIFFERENT THINGS (P5.14). Fewer than four quarters and a
+    loss-maker are not the same event and neither was distinguishable at the call site: a
+    caller writing `implied_pe_sanity(...)["plausible"]` got a TypeError with no `.code`,
+    and one writing `if not implied_pe_sanity(...)` read "we could not form a TTM" and "the
+    company lost money" as the same verdict, both indistinguishable from "implausible". It
+    was latent only because nothing calls it yet. Split, and neither half is None now:
+    too few quarters is a MISSING INPUT and raises with a code, while a loss-maker is a
+    legitimate state the band cannot speak to and comes back as a dict whose `applicable`
+    is False. Read `applicable` before `plausible`, which is None there and means nothing.
+    """
+    if len(eps_quarters) < 4:
+        raise SourcingRaise(
+            f"implied_pe_sanity needs four quarterly EPS values to form a TTM; "
+            f"{len(eps_quarters)} supplied — source the missing quarters (primitives."
+            f"quarterly derives an untagged Q4) or do not run this cross-check",
+            "STRUCTURAL", "per_share", code="per_share.implied_pe_insufficient_quarters")
+    ttm = sum(eps_quarters[-4:])
+    if ttm <= 0:
+        return dict(pe=None, ttm_eps=round(ttm, 4), applicable=False, plausible=None,
+                    band=(lo, hi),
+                    why=f"trailing EPS {ttm:.4f} is <= 0 — a P/E band cannot speak to a "
+                        f"loss-maker. Read `applicable`, never `plausible`, before using "
+                        f"this result")
+    pe = price / ttm
+    return dict(pe=round(pe, 2), ttm_eps=round(ttm, 4), applicable=True,
+                plausible=lo <= pe <= hi, band=(lo, hi),
+                why=f"trailing P/E {pe:.2f} against the plausibility band {(lo, hi)}")

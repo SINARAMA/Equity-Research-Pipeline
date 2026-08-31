@@ -1,0 +1,237 @@
+"""Fixtures for primitives.per_share_identity() and the escalation it now gates.
+
+THE EXPECTED VERDICTS ARE NOT OBVIOUS AND TWO OF THEM CHANGED WHEN THE CHECK WAS SCOPED.
+Recorded here so the reasoning survives:
+
+  FAST  RAISE  2018Q1 ratio 0.4955 against a tagged 2.0 -- EPS restated through the 2019
+               split, shares left as filed. INSIDE the 10-year window, so it blocks.
+  AOS   PASS   Its two real breaks are 2015Q1/Q2, eleven years back. Rule 40c reads EPS
+               over FIVE years and the margin history reads EBIT, not EPS -- nothing
+               consumes 2015 EPS. Recorded in `out_of_window`, never silently dropped.
+               NOTE this is the name the DELETED ratio instrument false-positived on, for
+               its 2009 earnings collapse. The identity ignores 2009 entirely.
+  POOL  PASS   Tags 2009 share counts in THOUSANDS -- a genuine issuer units defect, but
+               seventeen years back. Also recorded out-of-window. POOL has no tagged
+               split at all, which is why the check must run on EVERY filer: a split-
+               gated version would never see it.
+  ODFL  PASS   Was escalating under the blanket rule; the identity holds across 95
+               periods, so it RELEASES. This is the promotion the gate was blocking.
+  CAT   PASS   The gate's zero-event control (2009 earnings collapse, no split).
+  LIN   PASS   The gate's zero-event control (2018 Praxair merger, no split).
+"""
+import sys, os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# v63 / P7.9: was "/home/claude/v37/scripts", a path from a reclaimed cloud session.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+import primitives as P, xbrl
+from primitives import SourcingRaise
+
+CASES = [("FAST", "0000815556", "RAISE", 1, 0), ("AOS",  "0000091142", "PASS", 0, 2),
+         ("POOL", "0000945841", "PASS",  0, 2), ("ODFL", "0000878927", "PASS", 0, 0),
+         ("ORLY", "0000898173", "PASS",  0, 0), ("CAT",  "0000018230", "PASS", 0, 0),
+         ("LIN",  "0001707925", "PASS",  0, 0)]
+
+ok = fail = 0
+def check(name, cond, detail=""):
+    global ok, fail
+    print(f"  {'PASS' if cond else 'FAIL'}  {name}" + (f"   {detail}" if detail else ""))
+    ok, fail = ok + bool(cond), fail + (not cond)
+
+print("\nper_share_or_raise, gated on the accounting identity")
+for tk, cik, want, n_in, n_out in CASES:
+    f = xbrl.companyfacts(cik)
+    try:
+        P.per_share_or_raise(f); got = "PASS"
+    except SourcingRaise:
+        got = "RAISE"
+    r = P.per_share_identity(f)
+    blocking = len(r["breaks"]) + len(r["scale"])
+    check(f"{tk} verdict {want}", got == want, f"got {got}")
+    check(f"{tk} in-window failures == {n_in}", blocking == n_in, f"got {blocking}")
+    check(f"{tk} out-of-window recorded == {n_out}", len(r["out_of_window"]) == n_out,
+          f"got {len(r['out_of_window'])}")
+
+print("\ninstrument soundness")
+aos = P.per_share_identity(xbrl.companyfacts("0000091142"), window_years=None)
+yrs = {b["period"][:4] for b in aos["breaks"]}
+check("AOS flags 2015 (the real 2:1)", "2015" in yrs, str(sorted(yrs)))
+check("AOS does NOT flag 2009 (the ratio instrument's false positive)", "2009" not in yrs)
+check("AOS breaks corroborated by a tagged factor",
+      all(b["kind"] == "CONVENTION (tagged)" for b in aos["breaks"]))
+pool = P.per_share_identity(xbrl.companyfacts("0000945841"), window_years=None)
+check("POOL's units defect classified SCALE, not CONVENTION",
+      all(b["kind"] == "SCALE" for b in pool["breaks"] + pool["scale"]) or
+      all(b["kind"] == "SCALE" for b in pool["scale"]))
+check("POOL has no tagged split (so a split-gated check would miss it)",
+      pool["tagged_factors"] == [])
+
+
+# =============================================================================
+# The primitives-layer defects. Every fixture below is a SYNTHETIC companyfacts
+# shell rather than a live filer: each defect is a shape, not a name, and pinning
+# the shape is what stops it coming back under a ticker nobody has fetched yet.
+# =============================================================================
+
+def _facts(tags):
+    """A minimal companyfacts shell. tags: {tag: {unit: [(start, end, val), ...]}}."""
+    return {"facts": {"us-gaap": {
+        tag: {"units": {u: [dict(start=s, end=e, val=v, filed="2026-02-01")
+                            for s, e, v in pts] for u, pts in units.items()}}
+        for tag, units in tags.items()}}}
+
+
+def _verdict(fn, *a, **kw):
+    """Run `fn` and report (ok_flag_payload, detail) without letting a raw TypeError
+    abort the suite — the point of several of these fixtures is that the ORIGINAL code
+    threw an unclassified exception where a SourcingRaise belongs."""
+    try:
+        return ("value", fn(*a, **kw))
+    except SourcingRaise as e:
+        return ("raise", e)
+    except Exception as e:                       # noqa: BLE001 — the defect itself
+        return ("error", e)
+
+
+# ---- P5.1: one entry per quarter END DATE ------------------------------------
+# Two rows describe the SAME quarter under keys that differ only in their START, so
+# stitch()'s exact-key variant test never sees them as shared and the contiguity gate
+# reads the duplicated end as a 0-day gap. The 8-quarter tail then carried 7 distinct
+# ends and sum(tail[-4:]) covered three quarters at full value.
+print("\nP5.1  the quarter tail carries one entry per END DATE")
+_REV = "RevenueFromContractWithCustomerExcludingAssessedTax"
+_OLD = "SalesRevenueNet"
+_QTRS = [("2025-01-01", "2025-03-31", 100.0), ("2025-04-01", "2025-06-30", 110.0),
+         ("2025-07-01", "2025-09-30", 120.0), ("2025-10-01", "2025-12-31", 130.0),
+         ("2026-01-01", "2026-03-31", 140.0), ("2026-04-01", "2026-06-30", 150.0),
+         ("2026-07-01", "2026-09-30", 160.0), ("2026-10-01", "2026-12-31", 170.0)]
+# a 9M year-to-date whose end falls one day short, so the Q4 derived from FY minus 9M
+# starts 2026-09-30 where the TAGGED Q4 starts 2026-10-01: the same quarter, two keys.
+_YTD = [("2026-01-01", "2026-09-29", 450.0), ("2026-01-01", "2026-12-31", 620.0)]
+p51 = _facts({_REV: {"USD": _QTRS + _YTD}})
+kind, r = _verdict(P.quarterly, p51, "revenue", None, 8)
+if kind == "value":
+    ends = [e for _, e in r["tail"]]
+    got = len(set(ends)) == 8 and abs(sum(r["quarters"][k] for k in r["tail"][-4:]) - 620.0) < 1e-9
+    detail = (f"{len(set(ends))} distinct ends in 8, TTM "
+              f"{sum(r['quarters'][k] for k in r['tail'][-4:]):.1f} vs tagged FY 620.0")
+else:
+    got, detail = False, f"{kind}: {r}"
+check("P5.1 8 quarters means 8 DISTINCT ends, and the TTM equals the tagged FY", got, detail)
+check("P5.1 and the collapse is recorded, not silent",
+      kind == "value" and list(r.get("collapsed_ends") or {}) == ["2026-12-31"],
+      str(r.get("collapsed_ends") if kind == "value" else r))
+
+# Two TAGGED generations ending the same day: nothing here may choose between them.
+p51b = _facts({_REV: {"USD": _QTRS + _YTD},
+               _OLD: {"USD": [("2026-10-02", "2026-12-31", 171.0)]}})
+kind, r = _verdict(P.quarterly, p51b, "revenue", None, 8)
+check("P5.1 two TAGGED quarters ending the same day RAISE quarters.duplicate_end",
+      kind == "raise" and r.code == "quarters.duplicate_end",
+      r.code if kind == "raise" else f"{kind}: no raise")
+
+# ---- P5.3: a NET interest tag's sign is applied or the branch refuses ---------
+# `_INTEREST_NET` only ever set the label: the arithmetic stayed `pretax + interest`, so
+# pretax 6000 against +300 of NET interest returned 6300 where the answer is 5700.
+print("\nP5.3  the derived-EBIT net-interest branch")
+_PT = "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"
+_NI = "InterestIncomeExpenseNonoperatingNet"
+_YRS = [(f"{y}-01-01", f"{y}-12-31") for y in range(2018, 2027)]
+p53 = _facts({_PT: {"USD": [(s, e, 6000.0) for s, e in _YRS]},
+              _NI: {"USD": [(s, e, 300.0) for s, e in _YRS]}})
+kind, r = _verdict(P.ebit_series, p53)
+check("P5.3 an uncertifiable NET sign RAISES instead of publishing pretax + net interest",
+      kind == "raise" and r.code == "ebit.net_interest_sign_unverified",
+      (r.code if kind == "raise" else
+       f"{kind}: EBIT {list(r['series'].values())[0] if kind == 'value' else r} "
+       f"basis {r.get('basis') if kind == 'value' else ''}"))
+
+# The PPG shape: the annual operating-income tag was discontinued in 2022, so the ebit
+# series is stale and the derivation runs — but five tagged years remain to certify against.
+p53b = _facts({_PT: {"USD": [(s, e, 6000.0) for s, e in _YRS]},
+               _NI: {"USD": [(s, e, 300.0) for s, e in _YRS]},
+               "OperatingIncomeLoss": {"USD": [(s, e, 5700.0) for s, e in _YRS[:5]]}})
+kind, r = _verdict(P.ebit_series, p53b, "2026-12-31")
+got = (kind == "value" and r.get("sign") == -1
+       and abs(r["series"][("2026-01-01", "2026-12-31")] - 5700.0) < 1e-9)
+check("P5.3 with a tagged overlap the sign is CERTIFIED and FY2026 EBIT is 5700, not 6300",
+      got, (f"{r.get('basis')}" if kind == "value" else f"{kind}: {r}"))
+kind, r = _verdict(P.ebit_series, p53, None, 1)
+check("P5.3 and a caller-supplied sign is honoured and stamped UNCERTIFIED",
+      kind == "value" and r.get("sign") == 1 and "SUPPLIED" in r["basis"],
+      (r["basis"] if kind == "value" else f"{kind}: {r}"))
+
+# ---- P5.4: next_fy_end reads the RECORDED ends first --------------------------
+print("\nP5.4  next_fy_end on a backtest date")
+p54 = _facts({"Revenues": {"USD": [(f"{y}-01-01", f"{y}-12-31", 1000.0 + y)
+                                   for y in range(2016, 2026)]}})
+kind, r = _verdict(P.next_fy_end, p54, "2021-03-01")
+check("P5.4 as of 2021-03-01 the next FY end is 2021-12-31, not the latest filed 2025-12-31",
+      kind == "value" and r == "2021-12-31", str(r))
+kind, r = _verdict(P.next_fy_end, p54, "2026-03-01")
+check("P5.4 and past the last recorded end it still projects forward",
+      kind == "value" and r == "2026-12-31", str(r))
+
+# ---- P5.5: the identity raise is not swallowed --------------------------------
+# `except SourcingRaise: ident = None` then `ident["breaks"]` — a TypeError with no .code
+# on any filer with EPS facts but no share count, no net income and no tagged split.
+print("\nP5.5  per_share_or_raise when the identity has no inputs")
+p55 = _facts({"EarningsPerShareDiluted": {"USD/shares": [
+    (f"{y}-01-01", f"{y}-12-31", 2.0 + 0.1 * (y - 2020)) for y in range(2020, 2026)]}})
+kind, r = _verdict(P.per_share_or_raise, p55)
+check("P5.5 a filer with no share count and no net income raises "
+      "per_share.identity_no_inputs, not TypeError",
+      kind == "raise" and r.code == "per_share.identity_no_inputs",
+      (r.code if kind == "raise" else f"{kind}: {type(r).__name__}: {r}"))
+
+# ---- P5.14: the two latent no-ops --------------------------------------------
+print("\nP5.14  the latent pair (a returned exception, and a bare None)")
+kind, r = _verdict(P.annual_tag_discontinued, {}, "ebit")
+check("P5.14 annual_tag_discontinued RAISES its SourcingRaise instead of returning it",
+      kind == "raise" and r.code == "annual.tag_discontinued",
+      (r.code if kind == "raise" else f"{kind}: returned {type(r).__name__}"))
+kind, r = _verdict(P.implied_pe_sanity, 100.0, [-1.0, -1.0, -1.0, -1.0])
+check("P5.14 a loss-maker gets a verdict with applicable=False, never a bare None",
+      kind == "value" and isinstance(r, dict) and r.get("applicable") is False
+      and r.get("pe") is None, f"{kind}: {r}")
+kind, r = _verdict(P.implied_pe_sanity, 100.0, [1.0, 1.0, 1.0])
+check("P5.14 and fewer than four quarters is a MISSING INPUT that raises",
+      kind == "raise" and r.code == "per_share.implied_pe_insufficient_quarters",
+      (r.code if kind == "raise" else f"{kind}: {r}"))
+
+# ---- P4.3 (primitives half): as_of is required, never the wall clock -----------
+print("\nP4.3  latest_reported_period took no as_of and filtered on today()")
+kind, r = _verdict(P.latest_reported_period, p54, "2021-06-30")
+check("P4.3 as of 2021-06-30 the latest reported period is 2020-12-31, not 2025-12-31",
+      kind == "value" and r == "2020-12-31", f"{kind}: {r}")
+kind, r = _verdict(P.latest_reported_period, p54, None)
+check("P4.3 a None as-of raises asof.required rather than becoming today",
+      kind == "raise" and r.code == "asof.required",
+      (r.code if kind == "raise" else f"{kind}: {r}"))
+kind, r = _verdict(P.next_fy_end, p54, None)
+check("P4.3 and next_fy_end refuses a None as-of on the same terms",
+      kind == "raise" and r.code == "asof.required",
+      (r.code if kind == "raise" else f"{kind}: {r}"))
+
+
+print("\n-- v63 / P7.9: no runtime module may reach for a reclaimed session's absolute path")
+import glob as _g, re as _re
+_bad = []
+# The register and the suites DESCRIBE the defect, so they legitimately contain the string.
+# A checker that cannot tell an instruction from a description of one is the same mistake C13
+# made on its first run (v60), so this scans LIVE MODULES only.
+_SKIP = ("defects.py",)
+for _f in [f for f in _g.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "*.py"))
+           if not os.path.basename(f).startswith("test_")
+           and os.path.basename(f) not in _SKIP] + \
+          _g.glob(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "*.py")) + \
+          _g.glob(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "harvest", "*.py")):
+    for _i, _l in enumerate(open(_f, encoding="utf-8").read().split("\n"), 1):
+        if "/home/claude" in _l and not _l.strip().startswith("#") and "not in" not in _l:
+            _bad.append(f"{os.path.basename(_f)}:{_i}")
+check("P7.9  no live code reaches for /home/claude — primitives.py fell back to "
+      "'/home/claude/v37/scripts', a path inside a cloud session reclaimed months ago, so on "
+      "any other machine the import failed naming a directory nobody has seen",
+      not _bad, str(_bad))
+
+print(f"\n{'='*58}\n  {ok} passed, {fail} failed\n{'='*58}")
+sys.exit(1 if fail else 0)

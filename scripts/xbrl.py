@@ -1,0 +1,141 @@
+"""
+stock-analysis v34.2 — taxonomy-aware XBRL concept resolver.
+
+WHY. edgar.py and the route-(c) rules read `facts['us-gaap']` only. That is a CODE
+limit, not a data limit, and it silently excluded every foreign private issuer:
+
+    BSX / WDC / MSFT  -> us-gaap    9/9 primitives, history from FY2009-2010
+    SPOT / NVO        -> ifrs-full  the data is present under DIFFERENT tag names
+
+Measured 2026-08-29: NVO's debt is `Borrowings`, not `LongTermDebt`; both NVO and SPOT
+carry SBC as `ExpenseFromSharebasedPaymentTransactionsWithEmployees`, not
+`ShareBasedCompensation`. A resolver that knows one taxonomy reports "not found" and the
+run then states an omission that isn't real.
+
+XBRL itself is close to universal: every SEC domestic filer has filed it since the
+2009-2011 phase-in, and foreign private issuers reporting under IFRS have filed the
+IFRS taxonomy since periods ending on/after ~Dec-2021. Coverage is not the constraint.
+KNOWING WHICH TAXONOMY TO READ is.
+"""
+import json, urllib.request, datetime as _dt
+
+_UA = {"User-Agent": "stock-analysis research (set via set_ua)"}
+
+# Candidate tags per concept, best first, ACROSS BOTH TAXONOMIES.
+CONCEPTS = {
+ "revenue": ["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues",
+             "RevenueFromContractWithCustomerIncludingAssessedTax", "SalesRevenueNet", "Revenue"],
+ "cfo":     ["NetCashProvidedByUsedInOperatingActivities",
+             "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",
+             "CashFlowsFromUsedInOperatingActivities"],
+ "capex":   ["PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets",
+             "PurchaseOfPropertyPlantAndEquipment",
+             "AdditionsOtherThanThroughBusinessCombinationsPropertyPlantAndEquipment",
+             "AcquisitionsOfPropertyPlantAndEquipment"],
+ "cash":    ["CashAndCashEquivalentsAtCarryingValue",
+             "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents", "CashAndCashEquivalents"],
+ "debt":    ["LongTermDebtAndCapitalLeaseObligations", "LongTermDebtNoncurrent", "LongTermDebt",
+             "Borrowings", "NoncurrentPortionOfNoncurrentBorrowings", "CurrentPortionOfLongtermBorrowings"],
+ "sbc":     ["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense",
+             "ExpenseFromSharebasedPaymentTransactionsWithEmployees", "AdjustmentsForSharebasedPayments"],
+ "shares":  ["WeightedAverageNumberOfDilutedSharesOutstanding",
+             "WeightedAverageNumberOfSharesOutstandingBasic", "AdjustedWeightedAverageShares"],
+ "ebit":    ["OperatingIncomeLoss", "ProfitLossFromOperatingActivities", "OperatingIncome"],
+ "equity":  ["StockholdersEquity",
+             "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
+             "EquityAttributableToOwnersOfParent", "Equity"],
+ "leases":  ["OperatingLeaseLiabilityNoncurrent", "NoncurrentLeaseLiabilities", "LeaseLiabilities"],
+}
+
+# Concepts the IFRS taxonomy tags inconsistently. Named so a run states a REAL omission.
+IFRS_WEAK = {
+ "capex": "IFRS cash-flow statements tag capex variably. Fallback, in order: the R-file "
+          "render of the cash-flow statement (edgar.rfiles/rfile_rows), then the PP&E note's "
+          "additions line. Name the route used.",
+}
+
+
+def set_ua(ua):
+    _UA["User-Agent"] = ua
+
+
+def companyfacts(cik):
+    u = f"https://data.sec.gov/api/xbrl/companyfacts/CIK{int(cik):010d}.json"
+    return json.load(urllib.request.urlopen(urllib.request.Request(u, headers=_UA), timeout=90))
+
+
+def taxonomy_of(facts):
+    """'us-gaap' | 'ifrs-full' — which reporting taxonomy this filer uses."""
+    t = facts.get("facts", facts)
+    if "us-gaap" in t:
+        return "us-gaap"
+    if "ifrs-full" in t:
+        return "ifrs-full"
+    raise RuntimeError("neither us-gaap nor ifrs-full present — inspect facts keys before proceeding")
+
+
+def resolve(facts, concept):
+    """-> (taxonomy, tag, points) for the first candidate that exists, else None.
+
+    NEVER report a concept absent without running this: a us-gaap-only lookup reports
+    'not found' for an IFRS filer that has the data under another name.
+    """
+    t = facts.get("facts", facts)
+    for cand in CONCEPTS[concept]:
+        for tax, tags in t.items():
+            if cand in tags:
+                pts = []
+                for unit in tags[cand]["units"].values():
+                    pts += unit
+                return tax, cand, pts
+    return None
+
+
+STALE_DAYS = 400          # ~one reporting year; a concept quieter than this is not "resolved"
+
+
+def _latest_end(points):
+    return max((p.get("end") for p in points if p.get("end")), default=None)
+
+
+def coverage(facts):
+    """Resolution table for all primitives. Print it in the topology block on route (c).
+
+    v37 / P-C13 (entry #13). This used to report `resolved 10/10` for a concept whose tag the
+    issuer ABANDONED years ago -- POOL's `cash` resolved to CashAndCashEquivalentsAtCarrying-
+    Value whose last fact is 2019-09-30, the table printed `fy 2010-2019` beside it, and the
+    concept still scored resolved. One POOL leg caught it and re-sourced from the balance-
+    sheet R-file; the other printed the same span and did not flag it. A resolver that finds
+    a tag but not the DATA is the silent-failure class rule 214 exists for.
+
+    A concept is now `stale` when its most recent fact predates the filer's own latest
+    reported period by more than STALE_DAYS, and stale concepts are counted OUT of
+    `resolved`, listed in `stale`, and marked in the detail rows.
+    """
+    tax = taxonomy_of(facts)
+    out, missing, stale = {}, [], []
+    resolved_pts = {}
+    for c in CONCEPTS:
+        r = resolve(facts, c)
+        if r is None:
+            out[c] = None
+            missing.append(c)
+            continue
+        resolved_pts[c] = r
+        out[c] = {"taxonomy": r[0], "tag": r[1], "n": len(r[2]),
+                  "fy": sorted({p.get("fy") for p in r[2] if p.get("fy")}),
+                  "latest_end": _latest_end(r[2])}
+    latest = max((v["latest_end"] for v in out.values() if v and v["latest_end"]), default=None)
+    if latest:
+        cut = _dt.date.fromisoformat(latest) - _dt.timedelta(days=STALE_DAYS)
+        for c, v in out.items():
+            if v and v["latest_end"] and _dt.date.fromisoformat(v["latest_end"]) < cut:
+                v["stale"] = True
+                v["note"] = (f"tag {v['tag']} stops at {v['latest_end']} against a latest reported "
+                             f"period of {latest} — the issuer changed tags. SOURCE IT ELSEWHERE.")
+                stale.append(c)
+    return {"taxonomy": tax,
+            "resolved": len(CONCEPTS) - len(missing) - len(stale), "of": len(CONCEPTS),
+            "missing": missing, "stale": stale, "latest_reported_period": latest,
+            "notes": {m: IFRS_WEAK[m] for m in missing if tax == "ifrs-full" and m in IFRS_WEAK},
+            "detail": out}

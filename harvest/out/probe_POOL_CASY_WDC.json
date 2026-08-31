@@ -1,0 +1,258 @@
+[
+ {
+  "ticker": "POOL",
+  "cik": 945841,
+  "checks": [
+   {
+    "check": "identity",
+    "status": "PASS",
+    "detail": "CIK 945841 \u00b7 POOL CORP \u00b7 FYend 1231 \u00b7 DE"
+   },
+   {
+    "check": "calendar",
+    "status": "PASS",
+    "detail": "FY end 1231"
+   },
+   {
+    "check": "taxonomy",
+    "status": "PASS",
+    "detail": "us-gaap"
+   },
+   {
+    "check": "coverage",
+    "status": "RAISE",
+    "class": "STRUCTURAL",
+    "detail": "coverage 9/10 \u2014 missing [], stale ['cash'] ({'cash': 'CashAndCashEquivalentsAtCarryingValue'})"
+   },
+   {
+    "check": "quarterly_ebit",
+    "status": "RAISE",
+    "class": "STRUCTURAL",
+    "detail": "the last 8 tagged quarters are not contiguous (max gap 183d) \u2014 missing quarters must be derived before the EPV window is 8 clean quarters"
+   },
+   {
+    "check": "quarterly_rev",
+    "status": "PASS",
+    "detail": "35 discrete revenue quarters"
+   },
+   {
+    "check": "fy_margins_10y",
+    "status": "PASS",
+    "detail": "10 FYs \u00b7 10-yr mean margin 12.146%"
+   },
+   {
+    "check": "ttm_margin",
+    "status": "RAISE",
+    "class": "STRUCTURAL",
+    "detail": "last 4 common quarters not contiguous (max gap 182d)"
+   },
+   {
+    "check": "price_series",
+    "status": "PASS",
+    "detail": "2513 closes 2016-08-30..2026-08-28 \u00b7 last 188.07"
+   },
+   {
+    "check": "corporate_action",
+    "status": "PASS",
+    "detail": "8 >10% days, no share-count step \u2014 severance not triggered"
+   },
+   {
+    "check": "episodes",
+    "status": "PASS",
+    "detail": "8 episodes, 7 completed"
+   },
+   {
+    "check": "results_8k",
+    "status": "PASS",
+    "detail": "57 results 8-Ks, latest 2026-07-23"
+   },
+   {
+    "check": "exhibit_fetch",
+    "status": "PASS",
+    "detail": "30246 chars from 0001193125-26-313430"
+   },
+   {
+    "check": "guidance_present",
+    "status": "PASS",
+    "detail": "guidance language present (the VALUE is a JUDGMENT/extraction ask, not this layer)"
+   },
+   {
+    "check": "dividends",
+    "status": "PASS",
+    "detail": "dividend payer \u00b7 6 item-7.01 8-Ks to enumerate ex-dates from"
+   }
+  ]
+ },
+ {
+  "ticker": "CASY",
+  "cik": 726958,
+  "checks": [
+   {
+    "check": "identity",
+    "status": "PASS",
+    "detail": "CIK 726958 \u00b7 CASEYS GENERAL STORES INC \u00b7 FYend 0430 \u00b7 IA"
+   },
+   {
+    "check": "calendar",
+    "status": "RAISE",
+    "class": "STRUCTURAL",
+    "detail": "non-calendar fiscal year end 0430 \u2014 every 'trailing year', straddle and 10-yr-mean construction needs a calendar map"
+   },
+   {
+    "check": "taxonomy",
+    "status": "PASS",
+    "detail": "us-gaap"
+   },
+   {
+    "check": "coverage",
+    "status": "RAISE",
+    "class": "STRUCTURAL",
+    "detail": "coverage 9/10 \u2014 missing ['ebit'], stale [] ({'ebit': None})"
+   },
+   {
+    "check": "quarterly_ebit",
+    "status": "RAISE",
+    "class": "STRUCTURAL",
+    "detail": "no ebit tag resolved"
+   },
+   {
+    "check": "quarterly_rev",
+    "status": "PASS",
+    "detail": "34 discrete revenue quarters"
+   },
+   {
+    "check": "fy_margins_10y",
+    "status": "RAISE",
+    "class": "ENV",
+    "detail": "KeyError: None"
+   },
+   {
+    "check": "ttm_margin",
+    "status": "RAISE",
+    "class": "STRUCTURAL",
+    "detail": "only 0 quarters with both revenue and ebit \u2014 TTM margin (the corridor FLOOR, i.e. the bear terminal margin) not buildable"
+   },
+   {
+    "check": "price_series",
+    "status": "PASS",
+    "detail": "2513 closes 2016-08-30..2026-08-28 \u00b7 last 755.47"
+   },
+   {
+    "check": "corporate_action",
+    "status": "PASS",
+    "detail": "11 >10% days, no share-count step \u2014 severance not triggered"
+   },
+   {
+    "check": "episodes",
+    "status": "PASS",
+    "detail": "13 episodes, 13 completed"
+   },
+   {
+    "check": "results_8k",
+    "status": "PASS",
+    "detail": "99 results 8-Ks, latest 2026-06-09"
+   },
+   {
+    "check": "exhibit_fetch",
+    "status": "PASS",
+    "detail": "24126 chars from 0000726958-26-000033"
+   },
+   {
+    "check": "guidance_present",
+    "status": "PASS",
+    "detail": "guidance language present (the VALUE is a JUDGMENT/extraction ask, not this layer)"
+   },
+   {
+    "check": "dividends",
+    "status": "PASS",
+    "detail": "dividend payer \u00b7 6 item-7.01 8-Ks to enumerate ex-dates from"
+   }
+  ]
+ },
+ {
+  "ticker": "WDC",
+  "cik": 106040,
+  "checks": [
+   {
+    "check": "identity",
+    "status": "PASS",
+    "detail": "CIK 106040 \u00b7 WESTERN DIGITAL CORP \u00b7 FYend 0703 \u00b7 DE"
+   },
+   {
+    "check": "calendar",
+    "status": "RAISE",
+    "class": "STRUCTURAL",
+    "detail": "non-calendar fiscal year end 0703 \u2014 every 'trailing year', straddle and 10-yr-mean construction needs a calendar map"
+   },
+   {
+    "check": "taxonomy",
+    "status": "PASS",
+    "detail": "us-gaap"
+   },
+   {
+    "check": "coverage",
+    "status": "PASS",
+    "detail": "10/10 clean \u00b7 latest 2026-07-03"
+   },
+   {
+    "check": "quarterly_ebit",
+    "status": "RAISE",
+    "class": "STRUCTURAL",
+    "detail": "the last 8 tagged quarters are not contiguous (max gap 189d) \u2014 missing quarters must be derived before the EPV window is 8 clean quarters"
+   },
+   {
+    "check": "quarterly_rev",
+    "status": "PASS",
+    "detail": "32 discrete revenue quarters"
+   },
+   {
+    "check": "fy_margins_10y",
+    "status": "PASS",
+    "detail": "10 FYs \u00b7 10-yr mean margin 9.406%"
+   },
+   {
+    "check": "ttm_margin",
+    "status": "RAISE",
+    "class": "STRUCTURAL",
+    "detail": "last 4 common quarters not contiguous (max gap 189d)"
+   },
+   {
+    "check": "price_series",
+    "status": "PASS",
+    "detail": "2513 closes 2016-08-30..2026-08-28 \u00b7 last 459.45"
+   },
+   {
+    "check": "corporate_action",
+    "status": "RAISE",
+    "class": "JUDGMENT",
+    "detail": "33 single-day moves beyond +/-10% \u2014 high-volatility name; each must be attributed before the boring-name test can pass"
+   },
+   {
+    "check": "episodes",
+    "status": "RAISE",
+    "class": "STRUCTURAL",
+    "detail": "split_guard RAISED \u2014 a corporate action inside the window requires rule-216 severance before ANY episode object is built: WDC: unexplained >25% single-day move(s) [(datetime.date(2025, 2, 24), -0.28651480969361753)] \u2014 a split inside the window invalida"
+   },
+   {
+    "check": "results_8k",
+    "status": "PASS",
+    "detail": "32 results 8-Ks, latest 2026-08-05"
+   },
+   {
+    "check": "exhibit_fetch",
+    "status": "PASS",
+    "detail": "35988 chars from 0001628280-26-053305"
+   },
+   {
+    "check": "guidance_present",
+    "status": "PASS",
+    "detail": "guidance language present (the VALUE is a JUDGMENT/extraction ask, not this layer)"
+   },
+   {
+    "check": "dividends",
+    "status": "PASS",
+    "detail": "dividend payer \u00b7 6 item-7.01 8-Ks to enumerate ex-dates from"
+   }
+  ]
+ }
+]

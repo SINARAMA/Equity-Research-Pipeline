@@ -1,0 +1,307 @@
+"""
+stock-analysis v16 — macro inputs without an API connector (certified 2026-08-25).
+
+    from macro import *
+    treasury_10y(as_of)     -> (date, yield%) last daily 10-year CMT AT OR BEFORE as_of (treasury.gov XML)
+    treasury_series(as_of)  -> [(date, 10y)] for as_of's month, truncated at as_of
+    damodaran_erp()         -> dict(date, erp_trailing_adj_payout, rf_used, raw_line) from the Stern home page (monthly)
+    damodaran_betas(regex)  -> rows [industry, n, levered beta, D/E, tax, unlevered, cash/firm, unlevered cash-corrected]
+    ff_industry_beta(ind)   -> v27: Fama-French 49-industry portfolio beta, VALUE- and EQUAL-weighted, with R2
+    peer_betas(overviews)   -> v27: peer-set median / equal- / value-weighted beta from Alpha Vantage COMPANY_OVERVIEW
+
+The ERP/rf pairing rule (valuation.md §5): Damodaran's implied ERP pairs with the spot 10-year he prints beside it;
+the treasury.gov figure is the dated daily check for the analysis date. Both are printed with their dates.
+"""
+import re, html, subprocess, datetime as dt, os, time, tempfile
+
+# v61 / P4.14. This was os.environ.get("SEC_CACHE", "/home/claude/_edgar") with an import-time
+# os.makedirs -- the pre-v37 C1 defect verbatim, in the one file the v37 fix did not touch
+# (edgar.py:27-33 documents finding and fixing exactly this). On a host where that absolute path
+# is not writable, `import macro` raised PermissionError before a single function ran, and
+# constants.conformance_report() has no skip() path for macro, so it surfaced mid-run as a raw
+# traceback from an import rather than as an environment SKIP. Worse than edgar's version: .get(k,
+# default) KEEPS an empty string where edgar's `or` discards it, so SEC_CACHE="" broke macro and
+# not edgar -- os.makedirs("") raises FileNotFoundError. This is edgar.py:32 exactly, and the
+# makedirs moved to the first FETCH, where an unwritable cache is actionable and legible.
+_C = os.environ.get("SEC_CACHE") or os.path.join(tempfile.gettempdir(), "stock-analysis-edgar")
+
+def _ensure_cache():
+    try:
+        os.makedirs(_C, exist_ok=True)
+    except OSError as e:
+        raise RuntimeError(f"macro: cache directory {_C!r} could not be created ({type(e).__name__}: {e}). "
+                           f"Set SEC_CACHE to a writable directory and re-run. This is an ENVIRONMENT "
+                           f"failure, not a data failure — do not record it as a source outage.") from e
+
+# v61 / P4.22. The fetch layer swallowed failures at three points at once: curl ran with
+# check=False, so a 403, a 404 or a DNS failure was silent; whatever came back was cached
+# PERMANENTLY; and _get re-used the cache whenever the file merely EXISTED and was non-empty --
+# and an error page is a non-empty file. One throttled fetch therefore poisoned the cache for the
+# rest of that run AND every later run on the same box, with damodaran_erp() returning
+# {'date': None, 'erp_trailing_adj_payout': None, 'rf_used': None} and damodaran_betas()
+# {'vintage': None, 'rows': []} -- both of which read as "the page has nothing today" rather than
+# "the fetch failed", and both of which feed the discount rate. Now: --fail so curl exits non-zero
+# on an HTTP error (without it curl exits 0 on a 403 and check=True would never fire), check=True
+# so that exit is an exception, the failed body DELETED rather than cached, and a required
+# `expect` marker re-checked on every reuse so a poisoned cache re-fetches instead of being served.
+_ERROR_PAGE = re.compile(r'<title>\s*(?:[45]\d\d|Forbidden|Access Denied|Not Found)'
+                         r'|Request Rate Threshold Exceeded'
+                         r'|Your Request Originates from an Undeclared Automated Tool', re.I)
+
+def _payload_ok(path, expect):
+    """Is the CACHED file the document we asked for, or an error page wearing its name?
+
+    `expect` is a str regex (text payloads) or a bytes marker (binary payloads, e.g. a zip's
+    PK magic). A cache entry that fails this is treated as absent, not as data.
+    """
+    if not os.path.exists(path) or os.path.getsize(path) == 0:
+        return False
+    if isinstance(expect, bytes):
+        return expect in open(path, 'rb').read(4096)
+    x = open(path, encoding='utf-8', errors='ignore').read()
+    return not _ERROR_PAGE.search(x[:4096]) and bool(re.search(expect, x))
+
+def _fetch(url, name, expect):
+    """curl to the cache and return the PATH. `expect` is REQUIRED — an unvalidated cache is
+    exactly what P4.22 was, and a default marker would be the same hole with a nicer name."""
+    _ensure_cache()
+    p = os.path.join(_C, name)
+    if _payload_ok(p, expect):
+        return p
+    try:
+        subprocess.run(['curl', '-sS', '-L', '--fail', '-A', 'Mozilla/5.0', url, '-o', p], check=True)
+    except (subprocess.CalledProcessError, OSError) as e:
+        if os.path.exists(p):
+            os.remove(p)                      # never cache a failure: it is served forever after
+        raise RuntimeError(f"macro: FETCH FAILED for {url} ({type(e).__name__}: {e}). Nothing was "
+                           f"cached. Retry once, or take the documented fallback for this input and "
+                           f"say in the memo that it was unavailable — never continue on None.") from e
+    time.sleep(0.3)
+    if not _payload_ok(p, expect):
+        peek = open(p, 'rb').read(160)
+        os.remove(p)
+        raise RuntimeError(f"macro: {url} returned a payload with no {expect!r} in it — an error or "
+                           f"placeholder page, not the document. First bytes: {peek!r}. It was NOT "
+                           f"cached, so a retry is a real retry.")
+    return p
+
+def _get(url, name, expect):
+    return open(_fetch(url, name, expect), encoding='utf-8', errors='ignore').read()
+
+def _get_path(url, name, expect):
+    """Binary-safe sibling of _get: downloads to the cache and returns the PATH.
+    Needed for zip payloads (Fama-French), where _get's text decode corrupts the file."""
+    return _fetch(url, name, expect)
+
+def _as_of_date(as_of, fn):
+    """v61 / P4.3. as_of is REQUIRED on every function that has an upper bound.
+
+    These defaulted the upper bound to dt.date.today(). This skill's stated feature is as-of
+    backtesting ("imagine today is [date]"), and treasury_10y() had no as_of parameter AT ALL,
+    so every backtest built its discount rate from the CURRENT 10-year — the wall clock leaking
+    the future into the answer, silently, in the one input that reprices every scenario. There
+    is no wall-clock default here by design: a caller that wants today passes today, in writing.
+    """
+    if isinstance(as_of, dt.datetime):
+        return as_of.date()
+    if isinstance(as_of, dt.date):
+        return as_of
+    if isinstance(as_of, str):
+        try:
+            return dt.date.fromisoformat(as_of)
+        except ValueError:
+            pass
+    raise ValueError(f"{fn}: as_of must be a datetime.date or a 'YYYY-MM-DD' string, got {as_of!r}. "
+                     f"Pass T0 (the analysis date) explicitly — on a live run that is today, written "
+                     f"down; on a backtest it is the as-of date, and the two must never be confused.")
+
+def treasury_series(as_of, month=None):
+    """[(YYYY-MM-DD, 10-year %)] for as_of's month, TRUNCATED AT as_of. Ascending.
+
+    `month` (YYYYMM) overrides only WHICH monthly file is fetched — treasury_10y's
+    first-days-of-a-month fallback needs the prior month's file. The as_of cut always applies.
+
+    v61 / P4.11. This scraped <d:NEW_DATE> and <d:BC_10YEAR> into two INDEPENDENT lists and
+    zip()ed them. The feed publishes one <entry> per business day and a day can carry a date
+    with no 10-year print, so a single missing BC_10YEAR silently shifted every later pair by
+    one: each date then carried the NEXT day's yield and the last date was dropped by zip's
+    shortest-list rule. treasury_10y() returns s[-1], i.e. a wrong (date, yield) pair, with no
+    length check anywhere. Parsing per <entry> keeps the date and the yield in the same block,
+    so a hole drops that day only and can never shift another.
+    """
+    a = _as_of_date(as_of, 'treasury_series')
+    month = month or a.strftime('%Y%m')
+    x = _get("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml"
+             f"?data=daily_treasury_yield_curve&field_tdr_date_value_month={month}",
+             f"ust_{month}.xml", expect=r'<feed[\s>]|<d:NEW_DATE')
+    entries = re.findall(r'<entry\b.*?</entry>', x, flags=re.S)
+    if not entries and re.search(r'<d:NEW_DATE', x):
+        raise RuntimeError(f"treasury_series({month}): the feed carries <d:NEW_DATE> elements but no "
+                           f"<entry> blocks — the feed shape changed. Do NOT fall back to zipping the "
+                           f"two element lists (P4.11): that misaligns every later date silently.")
+    rows = []
+    for ent in entries:
+        d = re.search(r'<d:NEW_DATE[^>]*>(.*?)</d:NEW_DATE>', ent)
+        v = re.search(r'<d:BC_10YEAR[^>]*>(.*?)</d:BC_10YEAR>', ent)
+        if not d or not (v and v.group(1).strip()):
+            continue                       # that business day has no 10-year print; drop the DAY, not the alignment
+        rows.append((d.group(1)[:10], float(v.group(1))))
+    cut = a.isoformat()
+    return sorted(r for r in rows if r[0] <= cut)
+
+def treasury_10y(as_of):
+    """(date, yield %) — the last daily 10-year CMT print AT OR BEFORE as_of. as_of is REQUIRED.
+
+    v61 / P4.3: this took no argument at all and read dt.date.today() twice (its own month
+    fallback and treasury_series's), so a backtest's risk-free rate was the CURRENT 10-year.
+    """
+    a = _as_of_date(as_of, 'treasury_10y')
+    s = treasury_series(a)
+    if not s:  # first days of a month (or an as_of before the month's first print): fall back one month
+        m = (a.replace(day=1) - dt.timedelta(days=1)).strftime('%Y%m'); s = treasury_series(a, month=m)
+    if not s:
+        raise RuntimeError(f"treasury_10y({a}): no 10-year CMT print at or before {a} in the "
+                           f"{a.strftime('%Y%m')} or prior-month feeds. Widen by hand and state the "
+                           f"date used — never return an undated or a post-as_of yield.")
+    return s[-1]
+
+def damodaran_erp():
+    x = _get("https://pages.stern.nyu.edu/~adamodar/New_Home_Page/home.htm", "damodaran_home.htm",
+             expect=r'Damodaran')
+    t = re.sub(r'\s+', ' ', html.unescape(re.sub('<[^>]+>', ' ', x)))
+    m = re.search(r'Implied ERP on ([A-Z][a-z]+ \d{1,2}, \d{4}) = ?([\d. ]+)% \(Trailing 12 month, with adjusted payout\)', t)
+    rf = re.search(r'US treasury rate of ([\d.]+)% used as the riskfree rate', t)
+    # v61 / P4.22. This returned date=None, erp=None, rf_used=None on a regex miss and let the
+    # caller carry it into the discount rate. An all-None dict is not a reading of the page; it is
+    # the absence of one, and it was indistinguishable from a page that genuinely printed no ERP.
+    # The ERP/rf PAIRING rule (valuation.md sec.5) needs both halves, so both are required here.
+    if not m or not rf:
+        raise RuntimeError(
+            f"damodaran_erp: the Stern home page fetched clean but "
+            f"{'the implied-ERP line' if not m else 'the riskfree-rate line'} did not match. The page "
+            f"was re-fetched and re-checked, so this is a WORDING change, not a cache artefact — "
+            f"re-read the page and fix the regex; do not proceed on a None ERP. First 300 chars: {t[:300]!r}")
+    return dict(date=m.group(1), erp_trailing_adj_payout=float(m.group(2).replace(' ', '')),
+                rf_used=float(rf.group(1)),
+                raw_line=t[t.find('Implied ERP on'):t.find('Implied ERP on') + 300])
+
+def damodaran_betas(pattern):
+    x = _get("https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/Betas.html",
+             "damodaran_betas.html", expect=r'Damodaran|[Uu]nlevered [Bb]eta')
+    # v26: the page renders "Date of Analysis : Data used is as of January 2026" across tags,
+    # so the old tag-anchored regex missed on four consecutive runs. Strip tags, then match.
+    _flat = html.unescape(re.sub(r'\s+', ' ', re.sub('<[^>]+>', ' ', x)))
+    vint = re.search(r'[Dd]ata used is as of\s+([A-Z][a-z]+\s+\d{4})', _flat)
+    out = []
+    first_cells = []
+    for r in re.findall(r'<tr[^>]*>(.*?)</tr>', x, flags=re.S):
+        cells = [re.sub(r'\s+', ' ', html.unescape(re.sub('<[^>]+>', '', c))).strip() for c in re.findall(r'<t[dh][^>]*>(.*?)</t[dh]>', r, flags=re.S)]
+        if not cells:
+            continue
+        first_cells.append(cells[0])
+        if re.search(pattern, cells[0], flags=re.I): out.append(cells[:8])
+    # v61 / P4.22: vintage=None with rows=[] was returned NORMALLY, so a 403 page in the cache and
+    # a real page with a renamed industry produced the same object — and an undated beta table is
+    # unusable anyway (the vintage is what pairs it with the analysis date).
+    if not vint:
+        raise RuntimeError(f"damodaran_betas: no 'Data used is as of <Month Year>' vintage on the page "
+                           f"({len(first_cells)} table rows scanned). An UNDATED beta table cannot be "
+                           f"paired with the analysis date — fix the vintage regex, do not return None.")
+    if not out:
+        raise RuntimeError(f"damodaran_betas: no industry row matched /{pattern}/ across {len(first_cells)} "
+                           f"table rows. Example first cells: {first_cells[:6]}. Widen the pattern "
+                           f"DELIBERATELY — an empty rows list is not 'no such industry'.")
+    return dict(vintage=vint.group(1).strip(), rows=out)
+
+if __name__ == '__main__':
+    import sys
+    # v61 / P4.3: the as-of date is STATED, never defaulted. On a live run it is today, written
+    # down and printed with the answer; on a backtest it is T0, passed as argv[1].
+    _as_of = sys.argv[1] if len(sys.argv) > 1 else dt.date.today().isoformat()
+    print('as_of', _as_of); print(treasury_10y(_as_of)); print(damodaran_erp())
+    print(damodaran_betas(r'Financial Svcs|Software \(System|Total Market$'))
+
+
+# ---------------------------------------------------------------- v27: industry betas
+_FF_BASE = "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/"
+
+def ff_industry_beta(industry, years=5, weighting='both', end=None):
+    """SECOND industry-beta source: regression beta of a Fama-French 49-industry portfolio.
+
+    Free, primary, reproducible, and methodologically INDEPENDENT of Damodaran: French
+    builds one value-weighted (and one equal-weighted) portfolio per industry from CRSP and
+    publishes daily returns back to 1926, so the beta is computed here rather than taken
+    from a table. Data updates monthly with a 1-2 month lag -- print the end date.
+
+    `industry` is a French column name: Drugs, MedEq, Hlth, Softw, Hardw, Chips, Telcm,
+    Banks, Insur, Rtail, Oil, Util, Autos, Trans, ... (49 in total; see the file header).
+
+    RETURNS dict with value_weighted / equal_weighted, each {beta, r2, n}, plus `end`.
+
+    ** The weighting is the whole point (v27). ** On 2026-08-27 the same industry, same
+    window, gave 0.528 value-weighted and 1.129 equal-weighted -- a 0.60 spread that is
+    worth ~2 points of Investment Opportunity Score. Damodaran's table is an equal-weighted
+    average of individual firm regressions, so it sits near the equal-weighted end by
+    construction. For a mega-cap the value-weighted number is the apposite one.
+    """
+    import statistics as st, zipfile, io
+    # v61 / P4.22: the zip MAGIC is the cache marker — a 403 HTML body cached under ff49.zip
+    # used to reach zipfile.ZipFile as a BadZipFile on every later run of this box.
+    ind_zip = _get_path(_FF_BASE + "49_Industry_Portfolios_daily_CSV.zip", "ff49.zip", b'PK\x03\x04')
+    fac_zip = _get_path(_FF_BASE + "F-F_Research_Data_Factors_daily_CSV.zip", "ff_factors.zip", b'PK\x03\x04')
+    def _csv(path):
+        with zipfile.ZipFile(path) as z:
+            return z.read(z.namelist()[0]).decode('latin-1').split('\n')
+    fac = {}
+    for l in _csv(fac_zip):
+        m = re.match(r'^\s*(\d{8}),\s*(-?[\d.]+),\s*(-?[\d.]+),\s*(-?[\d.]+),\s*(-?[\d.]+)\s*$', l)
+        if m: fac[m.group(1)] = (float(m.group(2)), float(m.group(5)))   # Mkt-RF, RF
+    lines = _csv(ind_zip)
+    panels = [i for i, l in enumerate(lines) if l.strip().startswith('Average')]
+    def _panel(i):
+        hdr = [c.strip() for c in lines[i + 1].split(',')]
+        d = {}
+        for l in lines[i + 2:]:
+            if not re.match(r'^\s*\d{8},', l): break
+            p = [c.strip() for c in l.split(',')]
+            d[p[0]] = [float(x) for x in p[1:]]
+        return hdr, d
+    def _beta(hdr, d, start, stop):
+        j = hdr.index(industry) - 1
+        X, Y = [], []
+        for dt_, row in d.items():
+            if not (start <= dt_ <= stop) or dt_ not in fac: continue
+            r = row[j]
+            if r <= -99: continue
+            mkt, rf = fac[dt_]; X.append(mkt); Y.append(r - rf)
+        mx, my = st.mean(X), st.mean(Y)
+        cov = sum((a - mx) * (b - my) for a, b in zip(X, Y)) / (len(X) - 1)
+        vx, vy = st.variance(X), st.variance(Y)
+        return dict(beta=cov / vx, r2=(cov ** 2) / (vx * vy), n=len(X))
+    vw_h, vw_d = _panel(panels[0]); ew_h, ew_d = _panel(panels[1])
+    stop = end or max(vw_d)
+    start = f"{int(stop[:4]) - years}{stop[4:]}"
+    return dict(end=stop, window_years=years, industry=industry,
+                value_weighted=_beta(vw_h, vw_d, start, stop),
+                equal_weighted=_beta(ew_h, ew_d, start, stop))
+
+def peer_betas(overviews):
+    """THIRD industry-beta source: a peer-set beta built from per-company provider betas.
+
+    `overviews` is a list of Alpha Vantage COMPANY_OVERVIEW dicts (the MCP call
+    COMPANY_OVERVIEW is NOT premium-gated -- only the time-series endpoints are, which is
+    why v16 struck Alpha Vantage; it is reinstated for this one field). Each supplies
+    `Beta`, `MarketCapitalization` and `Symbol`.
+
+    Returns median, equal-weighted mean and VALUE-weighted mean. Report all three: the
+    gap between the equal- and value-weighted figures is the same construction effect that
+    ff_industry_beta() isolates, measured on a named, checkable peer set instead of a
+    49-industry bucket. Name the peers in the memo -- an unnamed peer set is not a source.
+    """
+    import statistics as st
+    rows = [(o['Symbol'], float(o['Beta']), float(o['MarketCapitalization']))
+            for o in overviews if o.get('Beta') not in (None, '', 'None')]
+    b = [r[1] for r in rows]; w = [r[2] for r in rows]
+    return dict(n=len(rows), peers=sorted(rows, key=lambda z: -z[2]),
+                median=st.median(b), equal_weighted=st.mean(b),
+                value_weighted=sum(x * y for x, y in zip(b, w)) / sum(w))

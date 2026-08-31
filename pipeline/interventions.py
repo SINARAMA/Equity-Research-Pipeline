@@ -1,0 +1,261 @@
+"""
+pipeline/interventions.py — the exception handler, its log, and the promotion gate.
+
+THE ARCHITECTURE, in one paragraph. Code runs first and does everything it can
+deterministically. Where it cannot, it RAISES with a class and a stable code rather
+than guessing. The handler routes that raise: if a promoted rule already covers the
+code, apply it; otherwise escalate to an LLM resolver. Every resolution is written to
+`interventions.json` as a first-class object. Periodically, resolutions that have
+recurred with the same answer are PROMOTED into code — but only through a gate that
+replays every fixture and refuses any promotion that changes an existing result.
+
+WHY EACH PIECE EXISTS — all three are load-bearing, and none was obvious:
+
+  1. THE LOG IS NOT OPTIONAL. Without it, the LLM's decision happens inside one run,
+     against no counterfactual, and lands in the output looking like a computed
+     number. That is precisely the invisible judgment surface that produced three
+     consecutive acceptance failures (run-log entries #9, #11, #13). Logged, it can be
+     diffed across two legs, replayed, and counted.
+
+  2. STRUCTURAL vs JUDGMENT IS DECIDED AT THE RAISE SITE, AND ONLY STRUCTURAL IS EVER
+     PROMOTED. Structural gaps are finite and converge — a missing tag, an odd
+     calendar, an untagged quarter. Judgment does not: "is this charge one-time" is a
+     fresh instance for every company. Promote a judgment heuristic because it was
+     right five times and it is wrong on the sixth, in code, where nobody re-reads it.
+
+  3. PROMOTION IS GATED BY FIXTURE REPLAY, BECAUSE THE INJECTION RATE IS MEASURED.
+     Tabletop pair #2 found SIX defects inside TWENTY hand-drafted, reviewed fixes —
+     30%. In this session alone I reached for three wrong instruments before the right
+     one (share-count steps, then ratio matching, then filed dates for splits; a
+     filename regex for exhibits). An ungated ratchet promotes those.
+
+The gate's threshold is deliberately conservative: a code must recur with a CONSISTENT
+resolution, and the replay must be clean. Everything else is reported, not promoted.
+"""
+import json, os, hashlib, datetime as _dt
+
+_STATE = os.environ.get("STOCK_ANALYSIS_STATE") or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "state")
+LOG_PATH = os.path.join(_STATE, "interventions.json")
+PROMOTED_PATH = os.path.join(_STATE, "promoted.json")
+PROMOTION_THRESHOLD = 3          # distinct names showing the code, same resolution
+
+
+# ------------------------------------------------------------------ the log
+
+class InterventionLog:
+    """Append-only record of every raise the handler saw and how it was resolved."""
+
+    def __init__(self, path=LOG_PATH):
+        self.path = path
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        self.rows = json.load(open(path)) if os.path.exists(path) else []
+
+    def add(self, *, ticker, code, klass, concept, reason, resolution, resolver,
+            rule_cited=None, check=None, note=None):
+        # v61 · P5.8. `note` IS A SEPARATE COLUMN BECAUSE IT IS A SEPARATE THING. A resolver
+        # returns `(resolution, note)`; the note explains the ATTEMPT and is written whether or
+        # not there was an answer, and it must never be able to stand in for one.
+        row = dict(
+            id=hashlib.sha1(f"{ticker}|{code}|{concept}".encode()).hexdigest()[:12],
+            ts=_dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
+            ticker=ticker, check=check, code=code, klass=klass, concept=concept,
+            reason=reason, resolution=resolution, resolver=resolver, rule_cited=rule_cited,
+            note=note)
+        self.rows.append(row)
+        return row
+
+    def save(self):
+        json.dump(self.rows, open(self.path, "w"), indent=1)
+        return self.path
+
+    def by_code(self):
+        out = {}
+        for r in self.rows:
+            out.setdefault(r["code"], []).append(r)
+        return dict(sorted(out.items(), key=lambda kv: -len(kv[1])))
+
+
+# ------------------------------------------------------------------ handler
+
+class NullResolver:
+    """Records the raise and resolves nothing. Used to build the corpus before any
+    LLM is spent: you cannot ask good questions of an escalation you have not counted."""
+    name = "null"
+
+    def __call__(self, ctx):
+        return None, "not attempted (corpus pass)"
+
+
+class PromotedRules:
+    """Resolutions that have earned their way into code-adjacent config."""
+
+    def __init__(self, path=PROMOTED_PATH):
+        self.path = path
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        self.rules = json.load(open(path)) if os.path.exists(path) else {}
+
+    def get(self, code):
+        return self.rules.get(code)
+
+    def promote(self, code, resolution, evidence):
+        self.rules[code] = dict(resolution=resolution, evidence=evidence,
+                                promoted_at=_dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"))
+        json.dump(self.rules, open(self.path, "w"), indent=1)
+
+
+class Handler:
+    """Route a SourcingRaise: promoted rule first, LLM resolver second, log always."""
+
+    def __init__(self, log=None, promoted=None, resolver=None):
+        self.log = log or InterventionLog()
+        self.promoted = promoted or PromotedRules()
+        self.resolver = resolver or NullResolver()
+
+    def handle(self, exc, *, ticker, check=None):
+        code, klass = getattr(exc, "code", "unclassified"), getattr(exc, "klass", "STRUCTURAL")
+        concept = getattr(exc, "concept", None)
+        reason = getattr(exc, "reason", str(exc))
+        rule = self.promoted.get(code)
+        if rule is not None:
+            row = self.log.add(ticker=ticker, code=code, klass=klass, concept=concept,
+                               reason=reason, resolution=rule["resolution"],
+                               resolver="promoted", check=check)
+            return rule["resolution"], row
+        resolution, note = self.resolver(dict(ticker=ticker, code=code, klass=klass,
+                                              concept=concept, reason=reason))
+        # v61 · P5.8. THIS WAS `resolution or note`, WHICH LOGGED A FAILURE MESSAGE AS A
+        # RESOLUTION. A resolver returning `(None, "LLM call timed out")` made `handle` return
+        # None to the caller -- correctly, there was no answer -- while the LOG recorded
+        # `resolution="LLM call timed out", resolver="llm"`, an answer-shaped string in the
+        # answer column. `promotion_report` then read it as a resolution, agreed with itself
+        # across three names because an outage says the same thing every time, and reported
+        # `eligible=True, resolution='LLM call timed out'`. Combined with P5.7's unrun replay,
+        # A RESOLVER OUTAGE PROMOTED ITS OWN ERROR STRING INTO CODE-ADJACENT CONFIG.
+        # The absence of an answer is now recorded as the absence of an answer.
+        row = self.log.add(ticker=ticker, code=code, klass=klass, concept=concept,
+                           reason=reason, resolution=resolution,
+                           resolver=self.resolver.name, check=check, note=note)
+        return resolution, row
+
+
+# ------------------------------------------------------------------ the gate
+
+def promotion_report(log, fixtures=None, threshold=PROMOTION_THRESHOLD):
+    """What is eligible, what is blocked, and why — the whole gate in one table.
+
+    Eligibility, all four required:
+      (a) klass is STRUCTURAL on every occurrence          — judgment never promotes
+      (b) the code appears on >= threshold DISTINCT names  — one name is an anecdote
+      (c) every recorded resolution agrees                 — disagreement is a defect
+      (d) fixture replay is clean                          — see replay_is_clean()
+
+    `fixtures` is the `(before, after)` pair limb (d) replays. IT IS NOT OPTIONAL IN EFFECT:
+    omitted, every code is blocked, because a gate limb that did not run has not passed.
+    """
+    # v61 · P5.7. LIMB (d) WAS DOCUMENTED, IMPLEMENTED IN `replay_is_clean`, AND NEVER RUN:
+    # this function took `fixtures` and did not read it -- `'fixtures' not in
+    # promotion_report.__code__.co_names` -- so the gate the module's whole docstring is about
+    # ("PROMOTION IS GATED BY FIXTURE REPLAY, BECAUSE THE INJECTION RATE IS MEASURED") was three
+    # limbs, not four. Measured: three names, one code, one consistent resolution, and a replay
+    # reporting `regressions=[('AAA', 'coverage: PASS -> FAIL')]` gave `eligible=True,
+    # blocked_by=[]`. The strongest limb was the one that never executed.
+    #
+    # AND AN UNEVALUATED LIMB IS NOT A PASSED LIMB. `fixtures=None` now BLOCKS rather than
+    # skipping: this package's oldest lesson is that a check which examined nothing must not
+    # report PASS, and a promotion is exactly where that matters most.
+    replay = None
+    if fixtures is None:
+        replay_blocks = ["NO FIXTURE REPLAY SUPPLIED — limb (d) cannot be evaluated, and an "
+                         "unevaluated limb is not a passed one"]
+    elif len(fixtures) != 2:
+        replay_blocks = [f"fixtures must be (before, after); got {len(fixtures)} element(s)"]
+    else:
+        replay = replay_is_clean(fixtures[0], fixtures[1])
+        replay_blocks = [f"replay REGRESSION on {t}: {what}"
+                         for t, what in replay["regressions"]] + \
+                        [f"replay VALUE MOVE on {t}: {what}"
+                         for t, what in replay["value_moves"]]
+    out = []
+    for code, rows in log.by_code().items():
+        names = sorted({r["ticker"] for r in rows})
+        klasses = {r["klass"] for r in rows}
+        # v61 · P5.8. `r["resolution"] is not None` is the second half of the resolver-failure
+        # fix, and it does not depend on the resolver's NAME: a row with no answer is excluded
+        # from the eligibility set whoever failed to produce it, so limb (c) can no longer
+        # "agree" three times about an outage.
+        resolutions = {r["resolution"] for r in rows
+                       if r["resolver"] not in ("null",) and r["resolution"] is not None}
+        blocks = []
+        if "JUDGMENT" in klasses:
+            blocks.append("JUDGMENT — never promotable by construction")
+        if len(names) < threshold:
+            blocks.append(f"only {len(names)} distinct name(s), threshold {threshold}")
+        if not resolutions:
+            blocks.append("no resolution recorded yet (corpus pass only)")
+        elif len(resolutions) > 1:
+            blocks.append(f"{len(resolutions)} DIFFERENT resolutions recorded — "
+                          f"the code is too coarse or the answer is judgment")
+        blocks += replay_blocks
+        out.append(dict(code=code, n=len(rows), names=names, klass="/".join(sorted(klasses)),
+                        eligible=not blocks, blocked_by=blocks,
+                        replay_blind=(replay["blind"] if replay else None),
+                        resolution=list(resolutions)[0] if len(resolutions) == 1 else None))
+    return out
+
+
+def _valkey(c):
+    """A comparable summary of what a check RESOLVED, not merely whether it passed."""
+    v = c.get("value", c.get("values"))
+    if v is None:
+        return None
+    if isinstance(v, float):
+        return round(v, 6)
+    if isinstance(v, dict):
+        return tuple(sorted((k, round(x, 6) if isinstance(x, float) else x)
+                            for k, x in v.items()))
+    if isinstance(v, (list, tuple)):
+        return tuple(round(x, 6) if isinstance(x, float) else x for x in v)
+    return v
+
+
+def replay_is_clean(fixture_before, fixture_after, require_values=True):
+    """The final gate limb. A promotion may only ADD passes; if any check that passed
+    before now fails, OR ANY PREVIOUSLY-RESOLVED VALUE MOVES, the promotion is refused.
+
+    THE VALUE LIMB EXISTS BECAUSE THE STATUS-ONLY VERSION HAD A HOLE AND THE HOLE WAS
+    FOUND BY RUNNING IT. The staleness reordering swapped LMT's capex tag onto a basis
+    ~30% broader in 2009-2011. The replay recorded LMT `coverage` as a GAIN, because the
+    check passes either way. Only the resolver's RISK section saw it; the gate could not.
+    A promotion that silently moves a number on a name it was not aimed at is precisely
+    what this machinery exists to stop, and the status-only limb would have let it through.
+
+    `require_values` reports fixtures that carry no recorded value at all, so the gap
+    cannot quietly reappear as fixtures are regenerated.
+    """
+    regressions, gains, value_moves, unvalued = [], [], [], []
+    for t, before in fixture_before.items():
+        after = fixture_after.get(t)
+        if after is None:
+            regressions.append((t, "name missing from replay"))
+            continue
+        b = {c["check"]: c for c in before["checks"]}
+        a = {c["check"]: c for c in after["checks"]}
+        for k, cb in b.items():
+            ca = a.get(k)
+            sb, sa = cb.get("status"), (ca or {}).get("status")
+            if sb == "PASS" and sa != "PASS":
+                regressions.append((t, f"{k}: PASS -> {sa}"))
+                continue
+            if sb == "RAISE" and sa == "PASS":
+                gains.append((t, k))
+            vb, va = _valkey(cb), _valkey(ca or {})
+            if vb is None:
+                if require_values and sb == "PASS":
+                    unvalued.append((t, k))
+            elif va != vb:
+                value_moves.append((t, f"{k}: {vb!r} -> {va!r}"))
+    return dict(clean=not regressions and not value_moves,
+                regressions=regressions, gains=gains,
+                value_moves=value_moves, unvalued=unvalued,
+                blind=bool(unvalued))

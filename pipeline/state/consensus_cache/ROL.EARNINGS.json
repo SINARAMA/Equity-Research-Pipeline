@@ -1,0 +1,92 @@
+{
+ "symbol": "ROL",
+ "endpoint": "EARNINGS",
+ "fetched_at": "2026-08-30T05:31:29+00:00",
+ "payload": {
+  "symbol": "ROL",
+  "quarterlyEarnings": [
+   {
+    "fiscalDateEnding": "2026-06-30",
+    "reportedDate": "2026-07-22",
+    "estimatedEPS": "0.34",
+    "reportedEPS": "0.32"
+   },
+   {
+    "fiscalDateEnding": "2026-03-31",
+    "reportedDate": "2026-04-22",
+    "estimatedEPS": "0.24",
+    "reportedEPS": "0.24"
+   },
+   {
+    "fiscalDateEnding": "2025-12-31",
+    "reportedDate": "2026-02-11",
+    "estimatedEPS": "0.265",
+    "reportedEPS": "0.25"
+   },
+   {
+    "fiscalDateEnding": "2025-09-30",
+    "reportedDate": "2025-10-29",
+    "estimatedEPS": "0.33",
+    "reportedEPS": "0.35"
+   },
+   {
+    "fiscalDateEnding": "2025-06-30",
+    "reportedDate": "2025-07-23",
+    "estimatedEPS": "0.30",
+    "reportedEPS": "0.30"
+   },
+   {
+    "fiscalDateEnding": "2025-03-31",
+    "reportedDate": "2025-04-23",
+    "estimatedEPS": "0.22",
+    "reportedEPS": "0.22"
+   },
+   {
+    "fiscalDateEnding": "2024-12-31",
+    "reportedDate": "2025-02-12",
+    "estimatedEPS": "0.2318",
+    "reportedEPS": "0.23"
+   },
+   {
+    "fiscalDateEnding": "2024-09-30",
+    "reportedDate": "2024-10-23",
+    "estimatedEPS": "0.30",
+    "reportedEPS": "0.29"
+   },
+   {
+    "fiscalDateEnding": "2024-06-30",
+    "reportedDate": "2024-07-24",
+    "estimatedEPS": "0.27",
+    "reportedEPS": "0.27"
+   },
+   {
+    "fiscalDateEnding": "2024-03-31",
+    "reportedDate": "2024-04-24",
+    "estimatedEPS": "0.20",
+    "reportedEPS": "0.20"
+   },
+   {
+    "fiscalDateEnding": "2023-12-31",
+    "reportedDate": "2024-02-14",
+    "estimatedEPS": "0.21",
+    "reportedEPS": "0.21"
+   },
+   {
+    "fiscalDateEnding": "2023-09-30",
+    "reportedDate": "2023-10-25",
+    "estimatedEPS": "0.25",
+    "reportedEPS": "0.28"
+   }
+  ],
+  "annualEarnings": [
+   {
+    "fiscalDateEnding": "2026-06-30",
+    "reportedEPS": "0.56"
+   },
+   {
+    "fiscalDateEnding": "2025-12-31",
+    "reportedEPS": "1.12"
+   }
+  ]
+ }
+}

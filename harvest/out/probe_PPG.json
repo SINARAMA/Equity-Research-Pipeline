@@ -1,0 +1,90 @@
+[
+ {
+  "ticker": "PPG",
+  "cik": 79879,
+  "checks": [
+   {
+    "check": "identity",
+    "status": "PASS",
+    "detail": "CIK 79879 \u00b7 PPG INDUSTRIES INC \u00b7 10-K \u00b7 FYend 1231"
+   },
+   {
+    "check": "taxonomy",
+    "status": "PASS",
+    "detail": "us-gaap"
+   },
+   {
+    "check": "calendar",
+    "status": "PASS",
+    "detail": "calendar \u00b7 last 2025-12-31 \u00b7 next FY end 2026-12-31 (207b straddle arg)"
+   },
+   {
+    "check": "coverage",
+    "status": "PASS",
+    "detail": "10/10 stitched clean \u00b7 latest 2026-04-28"
+   },
+   {
+    "check": "quarterly_ebit",
+    "status": "RAISE",
+    "class": "STRUCTURAL",
+    "detail": "last 8 not contiguous after derivation (max gap 182d)"
+   },
+   {
+    "check": "quarterly_rev",
+    "status": "PASS",
+    "detail": "72 revenue quarters (6 derived)"
+   },
+   {
+    "check": "fy_margins_10y",
+    "status": "PASS",
+    "detail": "15 FYs stitched \u00b7 10-yr mean margin 14.959%"
+   },
+   {
+    "check": "ttm_margin",
+    "status": "RAISE",
+    "class": "STRUCTURAL",
+    "detail": "last 4 common quarters not contiguous (182d)"
+   },
+   {
+    "check": "price_series",
+    "status": "PASS",
+    "detail": "2513 closes 2016-08-30..2026-08-28 \u00b7 last 114.22"
+   },
+   {
+    "check": "corporate_action",
+    "status": "PASS",
+    "detail": "5 >10% days, no share-count step \u2014 severance not triggered"
+   },
+   {
+    "check": "per_share_convention",
+    "status": "PASS",
+    "detail": "one convention \u00b7 10 mixed periods found, 49 rescaled by filed-date, factors [2.0]"
+   },
+   {
+    "check": "episodes",
+    "status": "PASS",
+    "detail": "4 episodes, 3 completed"
+   },
+   {
+    "check": "results_8k",
+    "status": "PASS",
+    "detail": "17 results 8-Ks, latest 2026-07-28"
+   },
+   {
+    "check": "exhibit_fetch",
+    "status": "PASS",
+    "detail": "EX-99 exhibit99-2q2026earningsre.htm \u00b7 29413 chars \u00b7 verified"
+   },
+   {
+    "check": "guidance_present",
+    "status": "PASS",
+    "detail": "guidance language present (the VALUE is a JUDGMENT/extraction ask, not this layer)"
+   },
+   {
+    "check": "dividends",
+    "status": "PASS",
+    "detail": "dividend payer \u00b7 1 item-7.01 8-Ks to enumerate ex-dates from"
+   }
+  ]
+ }
+]

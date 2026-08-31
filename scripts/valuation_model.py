@@ -1,0 +1,657 @@
+"""
+stock-analysis v35 — valuation method library (rule 203).
+
+A LIBRARY, not a template: each run fills a per-company INPUTS block and calls
+ONLY the methods that pass the suitability and independence gates (valuation.md
+S4); the memo prints which were called and why (admissibility screen). Nothing
+here changes a rule or a judgment — it removes arithmetic slips and makes every
+worked number recomputable (rule 47).
+
+Generic by construction: NO ticker-specific constants anywhere. All $ figures in
+billions unless stated. Certified machinery implemented here:
+  - owner-earnings / FCFF / FCFE DCF variants (one engine, basis switch)
+  - residual income (ROE-path spec)
+  - EPV growth-free floor with add-back audit table
+  - DDM (where payout is the value driver)
+  - expected-return decomposition (rule 205 — mandatory post-lock line)
+  - discount-rate build-up + beta band sensitivity (rules 124-130, 188)
+  - composite scenario lattice, decision-tree weights (rule 211)
+  - Monte Carlo post-lock diagnostic (rule 212)
+  - warranted-multiple horizon bridge helpers (rules 38-44)
+
+Usage sketch (per company):
+    from valuation_model import *
+    inp = Inputs(r=..., g=..., shares=..., net_cash=..., ...)
+    scen = {"base": Scenario(...), "bear": Scenario(...), "bull": Scenario(...)}
+    v = dcf(inp, scen["base"])              # one cell
+    lat = lattice(inp, scen, legs, probs)   # rule 211 composite
+    mc_out = mc(inp, scen, corr, n=10000)   # rule 212 diagnostic
+"""
+
+from dataclasses import dataclass, field
+import itertools, math, random
+
+# ---------------------------------------------------------------- inputs
+
+@dataclass
+class Inputs:
+    r: float                    # cost of equity (or WACC where basis="fcff")
+    g: float                    # terminal growth, g <= rf (rule 130)
+    shares: float               # diluted, TSM (rule 132)
+    net_cash: float = 0.0       # cash + investments - debt (equity bridge)
+    book0: float = 0.0          # opening book equity (residual income)
+    tax: float = 0.21
+    roll_days: int = 0          # valuation-date roll from balance-sheet date
+    basis: str = "oe"           # "oe" | "fcfe" (cost of equity) or "fcff" (WACC)
+
+@dataclass
+class Scenario:
+    """One operating path = one lattice cell (rule 20(c): cause, revenue,
+    margin and cash paths — never a haircut)."""
+    rev0: float                 # YEAR-0 (latest actual) revenue — dcf() applies growth[0]
+                                # to it before the first cash flow. (v35: this docstring
+                                # said "year-1" while the code treated it as year-0 — the
+                                # WDC route-(c) leg caught the drift, worth a full growth
+                                # year had the docstring been followed. The gate checks it.)
+    growth: list = field(default_factory=list)   # yr1..yrN growth rates
+    opm: list = field(default_factory=list)      # operating margin path
+    capex: list = field(default_factory=list)    # capex path ($ or %rev, see capex_pct)
+    da: list = field(default_factory=list)       # D&A path
+    capex_pct: bool = False
+    da_pct: bool = False
+    term_opm: float = 0.0
+    term_roic: float = 0.0      # 0 = USE THE DISCOUNT RATE (218z row 18, v60).
+                                # reinvestment = g / term_roic (rule 130)
+    label: str = ""
+
+# ---------------------------------------------------------------- units guard (v61 / P4.15)
+
+def _assert_decimal_rate(name, x, allow_zero=False):
+    """Every rate that crosses into this module is a DECIMAL. v61/P4.15: it was not
+    checked anywhere, and the boundary it crosses is real — `macro.py` emits PERCENT
+    (`4.25`) while `dcf()`, `rates()` and `cost_of_equity()` require `0.0425`. The two
+    readings differ by 100x and NEITHER side raised: `rates(4.25, 1.10, 4.33)` returned
+    ke = 9.013 as if it were a 901% cost of equity, and `dcf()` at r = 9.7 returned
+    $0.02/share against $2.43 at r = 0.097 — a number that looks like a valuation.
+    This is the assertion both sides were missing; it names the unit in the message
+    because the caller's mistake is a unit, not a magnitude."""
+    numeric = isinstance(x, (int, float)) and x == x          # x != x catches NaN
+    lo_ok = numeric and ((x >= 0.0) if allow_zero else (x > 0.0))
+    if not (numeric and lo_ok and x < 1.0):
+        bound = "0 <= " if allow_zero else "0 < "
+        raise ValueError(
+            f"{name} = {x!r} is not a DECIMAL rate ({bound}{name} < 1 is required). This "
+            f"module takes rates as decimals — 4.25% is 0.0425, never 4.25 — while macro.py "
+            f"and every published yield table emit PERCENT. Divide by 100 at the boundary. "
+            f"A percent gets through silently otherwise: dcf() at r = 9.7 returns $0.02/share "
+            f"against $2.43 at r = 0.097, and rates(4.25, 1.10, 4.33) returns ke = 9.013.")
+
+
+# ---------------------------------------------------------------- core DCF
+
+def dcf(inp: Inputs, s: Scenario, r=None, g=None):
+    """Owner-earnings (or FCFF/FCFE) DCF. Returns per-share value + audit dict.
+
+    ⚠ v32 WARNING (caught mid-run on the TMUS route-(c) certification, worth $81.90/share).
+    `inp.net_cash` is an EQUITY BRIDGE and belongs ONLY to an ENTERPRISE stream discounted at WACC.
+    Passing net debt here while discounting an EQUITY stream (CFO-derived owner earnings, FCFE) at the
+    COST OF EQUITY double-charges the debt: once inside the cash flow, once again in the bridge.
+    SKILL.md's cash-flow/rate-matching table forbids it. The signature invites the error — check the
+    pairing before every call: enterprise stream + WACC + net_cash, or equity stream + Ke + net_cash=0.
+    """
+    r = inp.r if r is None else r
+    g = inp.g if g is None else g
+    # v61 / P4.15. Nothing checked the UNIT of r or g here, and this function is where a
+    # percent does its damage quietly: at r = 9.7 (i.e. 9.7% written as a percent) the
+    # discounting collapses and ps comes back $0.02/share against $2.43 at r = 0.097 —
+    # a plausible-looking number, no warning, and the whole chain downstream of it moves.
+    _assert_decimal_rate("dcf(): r", r)
+    if not -1.0 < g < 1.0:
+        raise ValueError(
+            f"dcf(): g = {g!r} is not a DECIMAL growth rate (-1 < g < 1 required). 2% terminal "
+            f"growth is 0.02, never 2.0 — the same percent/decimal boundary as r (v61/P4.15).")
+    rev, pv, rows = s.rev0, 0.0, []
+    n = len(s.growth)
+    for i in range(n):
+        rev = rev * (1 + s.growth[i])
+        nopat = rev * s.opm[i] * (1 - inp.tax)
+        cap = rev * s.capex[i] if s.capex_pct else s.capex[i]
+        d_a = rev * s.da[i] if s.da_pct else s.da[i]
+        oe = nopat + d_a - cap
+        t = i + 1
+        pv += oe / (1 + r) ** t
+        rows.append(dict(year=t, rev=rev, nopat=nopat, capex=cap, da=d_a, oe=oe))
+    nopat_T1 = rev * (1 + g) * s.term_opm * (1 - inp.tax)
+    # 218z ROW 18, REPINNED v60 BY THE OWNER (2026-08-31). It used to pin `term_roic` to ZERO,
+    # and the zero-guard on that pin then made the reinvestment charge 0.0 -- so the terminal
+    # capitalised PRE-CAPEX NOPAT with no reinvestment at all: growth was free forever.
+    # Leg B measured it at +14.4% of base on WM. The pin's INTENT was right (do not charge
+    # capex twice, it is already in the owner-earnings cell of the EXPLICIT years) but the
+    # terminal does not use that cell -- it capitalises NOPAT -- so zero was the wrong value
+    # for this engine.
+    # THE NEW PIN: term_roic = the discount rate. ROIC = WACC in perpetuity, i.e. NO EXCESS
+    # RETURNS FOREVER. Chosen over the company's own terminal ROIC because it is the standard
+    # convention, it is the conservative one, and above all it introduces NO FREE PARAMETER:
+    # a per-name terminal ROIC would be one more place two legs can diverge, which is the
+    # failure mode this project has spent six acceptance pairs on.
+    # `s.term_roic` is retained ONLY as an explicit override and must be positive.
+    troic = s.term_roic if s.term_roic else r
+    if troic <= g:
+        raise ValueError(
+            f"terminal ROIC {troic:.4f} <= terminal growth {g:.4f}: the reinvestment charge "
+            f"g/ROIC reaches or exceeds 1 and the terminal value is zero or negative. State "
+            f"a lower g or a higher ROIC; do not let this pass as a number.")
+    reinv = g / troic
+    tv = nopat_T1 * (1 - reinv) / (r - g)
+    pv_tv = tv / (1 + r) ** n
+    equity = pv + pv_tv + inp.net_cash
+    ps = equity / inp.shares * (1 + r) ** (inp.roll_days / 365)
+    return dict(ps=ps, equity=equity, pv_explicit=pv, pv_tv=pv_tv,
+                tv_share=pv_tv / (pv + pv_tv), reinv=reinv, rows=rows)
+
+# ---------------------------------------------------------------- residual income
+
+def residual_income(inp: Inputs, roe_path, payout_path, omega, r=None):
+    """RI = NI - r*B; TV = last RI * omega / (1 + r - omega). Book-quality
+    trap (rule 133): impaired book overstates RI — audit before weighting."""
+    r = inp.r if r is None else r
+    B, pv = inp.book0, 0.0
+    for i, roe in enumerate(roe_path):
+        ni = B * roe
+        ri = ni - r * B
+        pv += ri / (1 + r) ** (i + 1)
+        B = B + ni - payout_path[i]
+    tv = ri * omega / (1 + r - omega)
+    pv += tv / (1 + r) ** len(roe_path)
+    equity = inp.book0 + pv
+    return dict(ps=equity / inp.shares * (1 + r) ** (inp.roll_days / 365), equity=equity)
+
+# ---------------------------------------------------------------- EPV floor
+
+def epv(inp: Inputs, ebit_norm_lines: dict, r=None):
+    """Growth-free floor (rule 119; gate-exempt, NOT one of the four central
+    methods). ebit_norm_lines: {label: amount} — print as the add-back audit
+    table (rule 134); each line carries its own disclosed/estimated tag.
+    NOTE (v35): the lines passed here must already be ANNUAL amounts. For the
+    rule-211 trailing-8Q construction use epv_floor(), which owns the ÷2
+    annualization and is conformance-gated — do not re-derive that bridge."""
+    r = inp.r if r is None else r
+    ebit = sum(ebit_norm_lines.values())
+    ops = ebit * (1 - inp.tax) / r
+    equity = ops + inp.net_cash
+    return dict(ps=equity / inp.shares * (1 + r) ** (inp.roll_days / 365),
+                equity=equity, ebit_norm=ebit, audit=ebit_norm_lines)
+
+
+def epv_floor(ebit_8q_sum, tax, wacc, net_cash, shares, addback_lines=None,
+              quarters=None, roll_days=0):
+    """Rule 211/211b growth-free floor — THE certified constructor (v35).
+
+    *** v35 FIX — the annualization lived in a worked example, not in the rule. ***
+    Rule 211 defined the window as "trailing 8 quarters, summed" and the ÷2 appeared
+    only in the TMUS worked numbers, which acceptance legs are told not to copy. On the
+    WDC pair (run-log entry #11) one leg capitalized the two-year sum as an annual
+    perpetuity flow: floors $151.44 vs $66.69 — a 2.0x error in a bear-adequacy
+    reference. This function owns the bridge arithmetic; the conformance gate calls it
+    (rule 214). Nothing outside it should re-derive the bridge by hand.
+
+    ebit_8q_sum:   trailing-8-quarter reported EBIT, summed (continuing ops as restated).
+    addback_lines: {label: amount} SIGNED — closed-list charges add back positive; the
+                   sign-mirror clause (v35) removes one-time GAINS as negatives.
+    quarters:      window length (default constants.EPV_WINDOW_QUARTERS = 8; the >=6
+                   clean-run clause passes its n and the annualization scales x 4/n).
+    shares:        the CURRENT DILUTED count — the same count as the equity bridge,
+                   never a period average (v35; a WDC leg's bridge silently used a
+                   FY-average count, ~1.5% of the floor).
+    roll_days:     valuation-date compounding — rule 211b default NONE (0).
+    Returns the printable bridge, every line visible (rule 211: a floor a reader
+    cannot reconstruct is not a floor)."""
+    from constants import EPV_WINDOW_QUARTERS
+    q = EPV_WINDOW_QUARTERS if quarters is None else quarters
+    lines = dict(addback_lines or {})
+    adj = ebit_8q_sum + sum(lines.values())
+    ebit_annual = adj * 4.0 / q
+    nopat = ebit_annual * (1 - tax)
+    ops = nopat / wacc
+    equity = ops + net_cash
+    ps = equity / shares * (1 + wacc) ** (roll_days / 365)
+    ann_label = "÷ 2 = normalized ANNUAL EBIT" if q == 8 else f"× 4/{q} = normalized ANNUAL EBIT"
+    return dict(ps=ps, equity=equity, ops=ops, nopat=nopat, ebit_annual=ebit_annual,
+                ebit_8q_adj=adj, addbacks=lines,
+                bridge=[("8Q reported EBIT (summed)", ebit_8q_sum),
+                        *[(k, v) for k, v in lines.items()],
+                        (ann_label, ebit_annual),
+                        (f"× (1 − marginal tax {tax:.0%})", nopat),
+                        (f"÷ WACC {wacc:.2%}", ops),
+                        ("± net cash / (net debt)", net_cash),
+                        ("÷ CURRENT DILUTED shares", ps)])
+
+# ---------------------------------------------------------------- DDM
+
+def ddm(inp: Inputs, div_path, g_term, r=None):
+    """Dividend discount — Tier 1 only where payout is the actual value driver;
+    buyback trap per rule 133 (count net buybacks or don't use DDM)."""
+    r = inp.r if r is None else r
+    pv = sum(d / (1 + r) ** (i + 1) for i, d in enumerate(div_path))
+    tv = div_path[-1] * (1 + g_term) / (r - g_term)
+    pv += tv / (1 + r) ** len(div_path)
+    return dict(ps=pv / inp.shares * (1 + r) ** (inp.roll_days / 365))
+
+# ---------------------------------------------------------------- rule 211: lattice
+
+def lattice(values: dict, leg_probs: dict, cond: dict = None, overrides: dict = None):
+    """Composite scenario per rule 211.
+    values:    {cell: per-share value} for every non-empty combination of legs,
+               cell key = sorted leg letters, e.g. {"g":..,"m":..,"gm":..,"gmc":..}
+    leg_probs: {leg: p} conditional on the regime (evidenced -> justified;
+               unevidenced -> <=0.6 per rule 72)
+    cond:      optional named conditional probabilities {("m","c"): p_m_given_c, ...}
+               — a stated dependency, never a silent correlation. Applied as
+               p(m | c in cell) where provided.
+    overrides: optional {cell: weight} judgment re-weights (stated reason in memo);
+               renormalized to sum 1 with the computed cells.
+    Returns dict(composite=..., table=[(cell, weight, value)...]).
+    """
+    legs = sorted(leg_probs)
+    norm = lambda cell: ''.join(sorted(cell))
+    values = {norm(k): v for k, v in values.items()}
+    cells = [''.join(c) for r in range(1, len(legs) + 1)
+             for c in itertools.combinations(legs, r)]
+    w = {}
+    for cell in cells:
+        p = 1.0
+        for leg in legs:
+            inc = leg in cell
+            pl = leg_probs[leg]
+            if cond:
+                for (a, b), pab in cond.items():
+                    if leg == a and b in cell:
+                        pl = pab
+            p *= pl if inc else (1 - pl)
+        w[cell] = p
+    # v61 / P4.16. `values` was normalised through norm() and `overrides` was not, so an
+    # override keyed "mg" instead of "gm" did not REPLACE the gm weight — w.update() added a
+    # FOURTH entry that nothing reads, which still counted in Z. The three real cells were
+    # then divided by an inflated denominator: composite 20.00 -> 15.00 on equal $20 cells,
+    # with the printed weights summing to 0.75 and no error anywhere. Overrides now go
+    # through the same norm(), and a key that is not a cell RAISES rather than joining Z:
+    # a re-weight naming a cell that does not exist is a mis-specification, not a new cell.
+    for k, wt in (overrides or {}).items():
+        cell = norm(k)
+        if cell not in w:
+            raise ValueError(
+                f"lattice(): override key {k!r} (normalised {cell!r}) is not one of the "
+                f"{len(cells)} cells {cells}. Re-weights name an EXISTING cell; a key that "
+                f"matches none of them was silently added to the normaliser until v61, "
+                f"understating every real cell. Fix the key or add the leg to leg_probs.")
+        w[cell] = wt
+    Z = sum(w.values())            # empty cell renormalizes into base
+    table = [(c, w[c] / Z, values[c]) for c in cells]
+    composite = sum(wt * v for _, wt, v in table)
+    return dict(composite=composite, table=sorted(table, key=lambda x: -x[1]))
+
+# ---------------------------------------------------------------- rule 212: Monte Carlo
+
+def _chol3(rgm, rgc, rmc):
+    """Lower Cholesky factor of [[1,rgm,rgc],[rgm,1,rmc],[rgc,rmc,1]], VALIDATED.
+
+    v61 / P4.10. The factorisation used to be inlined in mc() behind two
+    `math.sqrt(max(1e-12, ...))` guards, and those guards FAIL OPEN: they do not stop a
+    non-positive-definite correlation set or a |rho| > 1, they replace the impossible
+    quantity with 1e-12 and carry on. The run then produced a full, clean-looking quantile
+    table whose draws are not the stated correlation structure — the same species of silent
+    failure as the v32 empty-list return, and worse here because the output is a printed
+    diagnostic that a reader has no way to distrust. A correlation set that is not a
+    correlation matrix is an INPUT ERROR and is now named as one."""
+    for pair, x in (("(g,m)", rgm), ("(c,g)", rgc), ("(c,m)", rmc)):
+        if x != x or not -1.0 <= x <= 1.0:
+            raise ValueError(
+                f"rule 212: correlation rho{pair} = {x!r} is outside [-1, 1] and is not a "
+                f"correlation. Until v61 a max(1e-12, 1 - rho^2) guard absorbed it and the "
+                f"quantile table printed anyway. State a rho in [-1, 1].")
+    d2 = 1.0 - rgm ** 2
+    if d2 <= 0:
+        raise ValueError(
+            f"rule 212: rho(g,m) = {rgm} is perfectly correlated, so the 2x2 leading minor is "
+            f"singular and the factor divides by zero. The old max(1e-12, ...) guard turned "
+            f"that division into a ~1e6 multiplier on the third driver instead of raising. "
+            f"State drivers that are not the same driver twice.")
+    l22 = math.sqrt(d2)
+    l31, l32 = rgc, (rmc - rgm * rgc) / l22
+    d3 = 1.0 - l31 ** 2 - l32 ** 2
+    if d3 < 0:
+        raise ValueError(
+            f"rule 212: the stated correlation set (g,m {rgm} · c,g {rgc} · c,m {rmc}) is NOT "
+            f"positive definite — 1 - l31^2 - l32^2 = {d3:.6f} < 0, i.e. no joint distribution "
+            f"has these three pairwise correlations. Restate a consistent set (the third "
+            f"correlation is bounded by the other two); do not let a quantile table be built "
+            f"from it, which is what the max(1e-12, ...) guard did until v61.")
+    return l22, l31, l32, math.sqrt(d3)
+
+
+def mc(inp: Inputs, scen: dict, corr: dict = None, n: int = 10000,
+       r_band=(None, None), seed: int = 7, price: float = None,
+       locked_base: float = None, single_method_reason: str = None):
+    """Post-lock diagnostic (rule 212). Draws each driver continuously between
+    the locked bear and bull rails (clipped — tails beyond the rails are NOT
+    modeled), correlations stated per pair, r uniform on the beta band.
+
+    *** v61 / P4.23 — THE BASIS LINE SAID SOMETHING THIS FUNCTION CANNOT DO. ***
+    rule 212 (`references/valuation.md:146`, memo.md:132) pins the basis to THE LOCKED
+    BLEND. This function draws every path through `dcf()` and nothing else, so it CANNOT
+    return a locked-blend distribution — and it nonetheless returned
+    `basis="DCF (drivers parameterize it directly)"`, a label that reads like a stated
+    convention rather than a breach, under a docstring claiming "v40 fixes the line".
+    Three ways out were available: (a) silently rescale the DCF draws onto the blend —
+    refused, because a DCF distribution multiplied by a constant is not the blend's
+    distribution and the arithmetic must not change under a comment; (b) build the blend
+    inside mc(), which needs the other three cells' functions, their weights and their
+    own draws — a real feature, not a defect repair; (c) SAY WHAT IT IS. (c) is taken.
+    The output now states in its own fields that it is DCF-parameterised and is NOT rule
+    212's basis, and the rule's own escape — "where a single method is used for a stated
+    reason, a mismatch line naming the method and the direction is mandatory" — is
+    ENFORCED: `single_method_reason` and `locked_base` are required, because the direction
+    cannot be computed without the locked blend to compare against. A caller who wants the
+    rule's basis has to build it; a caller who runs the DCF alone now says so in print.
+
+    NEVER sets or moves locked values. Divergence = consistency alarm only.
+    scen: {"base": Scenario, "bear": Scenario, "bull": Scenario}
+    corr: {("g","m"): rho, ...} for drivers g(growth)/m(margin)/c(capex+da+roic)
+    locked_base:          the LOCKED BLEND base value per share — the object rule 212
+                          names as the basis, and what the mismatch line measures against.
+    single_method_reason: why this run is a single-method (DCF-only) simulation.
+    """
+    if not single_method_reason or locked_base is None:
+        raise ValueError(
+            "mc(): rule 212 pins the Monte Carlo basis to the LOCKED BLEND "
+            "(references/valuation.md:146), and this function draws every path through "
+            "dcf() alone — so what it returns is a DCF-parameterised distribution and NOT "
+            "the rule's basis. Until v61 it said so in a `basis` string that read like a "
+            "convention. The rule's escape is a stated reason plus a mandatory mismatch "
+            "line naming the METHOD and the DIRECTION, so both are now required: pass "
+            "`single_method_reason=<why the DCF alone>` and `locked_base=<the locked blend "
+            "base per share>` (the direction cannot be computed without it). Both POOL legs "
+            "ran this on one cell and reported a median 30% above the locked base.")
+    rng = random.Random(seed)
+    base, bear, bull = scen["base"], scen["bear"], scen["bull"]
+    rho = {tuple(sorted(k)): v for k, v in (corr or {}).items()}
+    # Factor ONCE, before any draw: the correlation set is an input, not a per-path event,
+    # and a bad one must stop the run before it has produced 10,000 plausible numbers.
+    _l22, _l31, _l32, _l33 = _chol3(rho.get(("g", "m"), 0.0),
+                                    rho.get(("c", "g"), 0.0),
+                                    rho.get(("c", "m"), 0.0))
+    _rgm = rho.get(("g", "m"), 0.0)
+
+    def draws():
+        # correlated normals via the validated Cholesky factor above
+        g_ = rng.gauss(0, 1); m_ = rng.gauss(0, 1); c_ = rng.gauss(0, 1)
+        m2 = _rgm * g_ + _l22 * m_
+        c2 = _l31 * g_ + _l32 * m_ + _l33 * c_
+        return [max(-1, min(1, x * 0.55)) for x in (g_, m2, c2)]
+
+    def blend(a, b, t):
+        return [x + (y - x) * t for x, y in zip(a, b)] if isinstance(a, list) else a + (b - a) * t
+
+    vals = []
+    for _ in range(n):
+        zg, zm, zc = draws()
+        def mix(attr, z):
+            tgt = bull if z > 0 else bear
+            return blend(getattr(base, attr), getattr(tgt, attr), abs(z))
+        s = Scenario(rev0=mix("rev0", zg), growth=mix("growth", zg), opm=mix("opm", zm),
+                     capex=mix("capex", zc), da=mix("da", zc),
+                     capex_pct=base.capex_pct, da_pct=base.da_pct,
+                     term_opm=mix("term_opm", zm), term_roic=mix("term_roic", zc))
+        r = inp.r if r_band[0] is None else rng.uniform(*r_band)
+        vals.append(dcf(inp, s, r=r)["ps"])
+    vals.sort()
+    q = lambda p: vals[min(n - 1, int(p * n))]
+    p50 = q(.50)
+    # v61 / P4.23. The basis is stated as the BREACH it is, not as a convention, and the
+    # mismatch line rule 212 makes mandatory is COMPUTED here rather than hand-written in
+    # the memo — the direction is the half a hand-written line drops.
+    gap = p50 / locked_base - 1
+    out = dict(n=n, p5=q(.05), p10=q(.10), p50=p50, p90=q(.90), p95=q(.95),
+               mean=sum(vals) / n,
+               basis="DCF cell ONLY — NOT rule 212's locked-blend basis (valuation.md:146)",
+               basis_is_locked_blend=False,
+               single_method_reason=single_method_reason,
+               locked_base=locked_base,
+               mismatch_line=(
+                   f"BASIS MISMATCH (rule 212): simulation run on the owner-earnings DCF cell "
+                   f"alone, not the locked blend. Median {p50:,.2f} is {abs(gap):.1%} "
+                   f"{'ABOVE' if gap > 0 else 'BELOW'} the locked blend base {locked_base:,.2f}. "
+                   f"Reason given: {single_method_reason}"))
+    if price:
+        out["p_below_price"] = sum(v < price for v in vals) / n
+    return out
+
+# ---------------------------------------------------------------- rule 205: ER decomposition
+
+def expected_return_decomposition(oe_yield, growth, mult_change, net_buyback_yield):
+    """Mandatory post-lock line: E[r] ~ starting owner-earnings yield + growth
+    + annualized multiple change + net buyback yield. Contradiction with the
+    DCF is resolved in the memo, never averaged away."""
+    total = oe_yield + growth + mult_change + net_buyback_yield
+    return dict(oe_yield=oe_yield, growth=growth, mult_change=mult_change,
+                net_buyback=net_buyback_yield, total=total)
+
+# ---------------------------------------------------------------- discount rate
+
+def cost_of_equity(rf, beta, erp, crp=0.0, size=0.0, illiq=0.0):
+    """rf + beta*ERP + CRP + size + illiquidity (rule 124: same-provider ERP/rf
+    pairing; size: micro<$300M +2.0pp / small $300M-2B +1.0pp / else 0; illiquidity
+    +3.0pp separate condition — ALL of them DECIMALS here: +2.0pp is 0.02.
+    Never reverse-engineered).
+
+    v61 / P4.15: the premia in that sentence are quoted in PERCENTAGE POINTS and were
+    consumed as decimals, with nothing checking which arrived. A size premium passed as
+    2.0 adds 200 points of cost of equity and the function returned it without comment."""
+    _assert_decimal_rate("cost_of_equity(): rf", rf)
+    _assert_decimal_rate("cost_of_equity(): erp", erp, allow_zero=True)
+    _assert_decimal_rate("cost_of_equity(): crp", crp, allow_zero=True)
+    _assert_decimal_rate("cost_of_equity(): size", size, allow_zero=True)
+    _assert_decimal_rate("cost_of_equity(): illiq", illiq, allow_zero=True)
+    return rf + beta * erp + crp + size + illiq
+
+def beta_band(inp: Inputs, scen_base: Scenario, rf, erp, beta, band=0.15, crp=0.0,
+              size=0.0, illiq=0.0):
+    """Rule 128: base value at both band ends (plus centre).
+
+    *** v61 / P4.9 — THE BAND BRACKETED A VALUATION THE RUN NEVER LOCKED. ***
+    This function could not take the size or illiquidity premia, so on any name carrying
+    either one it rebuilt the rate WITHOUT them and the mandatory rule-128 sensitivity
+    bracketed a different valuation than the locked one: measured centre 2.43 against the
+    run's own base 2.14, +13.5%, with the two band ends inheriting the same shift. A
+    sensitivity around the wrong centre is not a sensitivity. The premia are now passed
+    through, AND the centre is asserted to reproduce `dcf(inp, scen_base)["ps"]` — the
+    band's job is to move ONE input around the locked value, so a centre that does not
+    land on it means the build-up handed here is not the build-up that produced `inp.r`."""
+    centre_r = cost_of_equity(rf, beta, erp, crp, size, illiq)
+    out = {}
+    for b in (beta - band, beta, beta + band):
+        out[round(b, 2)] = dcf(inp, scen_base, r=cost_of_equity(rf, b, erp, crp, size, illiq))["ps"]
+    locked_ps = dcf(inp, scen_base)["ps"]          # at inp.r — the rate the run locked
+    centre_ps = out[round(beta, 2)]
+    if abs(centre_ps - locked_ps) > 1e-6 * max(1.0, abs(locked_ps)):
+        raise ValueError(
+            f"beta_band(): the band's CENTRE prices at {centre_ps:,.4f} but the locked base "
+            f"at inp.r = {inp.r:.6f} prices at {locked_ps:,.4f} — the band is bracketing a "
+            f"different valuation than the one locked (rule 128). The build-up passed here "
+            f"(rf {rf} + beta {beta} x erp {erp} + crp {crp} + size {size} + illiq {illiq} "
+            f"= {centre_r:.6f}) does not reproduce inp.r. Pass EVERY premium that built "
+            f"inp.r — omitting size/illiquidity was measured at +13.5% of base (v61/P4.9).")
+    return out
+
+# ---------------------------------------------------------------- horizon bridge
+
+def bear_exit_multiple(current_fwd, warranted, own_trough_5y, eps_cut, full_scale_cut):
+    """Rules 40-44: ceiling = min(current, warranted); floor = 0.75 x own 5-yr
+    trough; position = ceiling - (ceiling-floor) * min(1, cut/full_scale);
+    floor governs if floor > ceiling. full_scale_cut bracketed [0.10, 0.50]."""
+    ceiling = min(current_fwd, warranted)
+    floor = 0.75 * own_trough_5y
+    fsc = min(0.50, max(0.10, full_scale_cut))
+    if floor >= ceiling:
+        return floor
+    # v61 / P4.8. The position term was `min(1.0, eps_cut / fsc)` — capped ABOVE at 1 and
+    # unbounded BELOW. Rule 40's clause reads "ceiling - (ceiling - floor) x min(1, EPS cut
+    # / full-scale cut)": it INTERPOLATES between the ceiling and the floor, so the
+    # fraction is a position in [0, 1] and a negative one walks back out through the top.
+    # A bear case modelling EPS GROWTH (eps_cut = -0.30, i.e. a cut of minus thirty
+    # percent) returned a bear exit of 15.60 against this function's own stated ceiling of
+    # 12.00 — a BEAR exit above the bull exit, with no raise anywhere. Clamped at both
+    # ends: no cut means the bear sits AT the ceiling, which is the harshest-rule ceiling
+    # and already the right answer for a bear whose earnings do not fall.
+    return ceiling - (ceiling - floor) * min(1.0, max(0.0, eps_cut / fsc))
+
+# v61 / P4.24: `valuation_model.horizon_price` was REMOVED here. It was called from nowhere.
+# Its formula was `fwd_metric * exit_multiple * (1 + buyback_yield) + distributions`, and
+# both of the terms it added beyond the engine's own `ntm_horizon[k] * ex[k]` are already
+# accounted for elsewhere in the scored chain:
+#   * the net buyback yield — `ntm_horizon` is a PER-SHARE metric measured from the horizon
+#     date (f1_engine's INPUTS schema; rule 207b's equity bridge is price / per-share
+#     metric; SKILL.md:848's "adjusted for expected share-count change"). A per-share metric
+#     at the horizon is divided by the HORIZON share count, so the buyback is inside it
+#     already; multiplying by (1 + buyback_yield) charges it a second time. The separate
+#     net-buyback term in `expected_return_decomposition` is NOT this term — that
+#     decomposition starts from aggregate growth, where the buyback still has to be added.
+#   * distributions — `f1_block` adds `divs_window` exactly once, and says so in its own
+#     docstring ("hp_prices: horizon prices EXCLUDING dividends; divs added here once").
+# So the term is not missing from the engine; the FUNCTION was wrong for the engine's unit,
+# and a dead helper that looks load-bearing is its own defect (P4.24's second limb). It is
+# deleted rather than wired in — wiring it in would have double-counted both terms.
+
+
+# ---------------------------------------------------------------- exit plan (rule 223, design A)
+
+def _interp(x, table):
+    """Anchor tables read as continuous piecewise-linear (rule 61); top band flat.
+
+    *** v61 / P4.5 — NaN USED TO RETURN 0.0, WHICH IS THE PROHIBITED READING. ***
+    An unresolvable input arriving here (a division by zero upstream, a missing cell, a
+    NaN locked bull) was scored as the LOWEST band of the table — maximally unfavourable —
+    which is exactly what rule 209a(iii) and `f1_at_price`'s own docstring below forbid in
+    the same words: "not 10, and not 0 — zero is a penalty; the quantity is unmeasurable,
+    which is a different thing". Measured on a NaN locked bull: F1 4.6 against 7.5, and
+    the run printed a score rather than a failure. The n/m branch is the mechanism for a
+    genuinely undefined leg; a NaN reaching the TABLE is an input defect, and it raises."""
+    if x != x:  # NaN
+        raise ValueError(
+            "anchor-table lookup received NaN. Scoring it 0.0 (the v34 defect at the other "
+            "end of the same rule) treats an UNMEASURABLE quantity as maximally unfavourable, "
+            "which rule 209a(iii) prohibits — measured at F1 4.6 against 7.5 on a NaN locked "
+            "bull. Resolve the input: a NaN here means an upstream division by zero or an "
+            "unresolved cell. Where the leg is genuinely undefined, route it through the n/m "
+            "branch (price <= bear), which redistributes the weight instead of penalising it.")
+    if x <= table[0][0]:
+        return table[0][1]
+    for (x0, y0), (x1, y1) in zip(table, table[1:]):
+        if x <= x1:
+            return y0 + (y1 - y0) * (x - x0) / (x1 - x0) if x1 > x0 else y1
+    return table[-1][1]
+
+T_HOLD = [(-0.10, 0), (-0.10 + 1e-9, 2), (0.0, 4), (0.06, 5), (0.12, 6), (0.18, 7), (0.25, 8), (0.35, 9), (0.45, 10)]
+T_INT  = [(-0.20, 0), (-0.20 + 1e-9, 2), (-0.05, 4), (0.05, 5), (0.15, 6), (0.25, 7), (0.35, 8), (0.45, 9), (0.60, 10)]
+# v37 / rule 209b (C2, entry #13). The old table was [(0.5, 0), (0.5+1e-9, 2), ...] --
+# a STEP at ratio 0.5 with a flat zero beneath it. Combined with the n/m branch that
+# fires when price >= bull, that made F1 DISCONTINUOUS AND NON-MONOTONE in the locked
+# bull: every bull in (price, price + 0.5*(price-bear)] scored 0 at a 15% weight, while
+# a bull one cent BELOW price went n/m and recovered E / 0.85. Measured on the POOL pair:
+# locked bull $188.16 -> F1 3.0, locked bull $187.20 -> F1 3.5. A WORSE bull scored HIGHER.
+# The table is now continuous through the origin and the above-bull case is scored by the
+# defined branch (floored at 0), not redistributed. n/m survives for price <= bear ONLY,
+# which is the case scoring.md's justification was actually written about.
+T_ASYM = [(0.0, 0), (0.5, 2), (1.0, 4), (1.5, 5.5), (2.0, 7), (3.0, 8.5), (4.0, 10)]
+
+def f1_at_price(price, values, hp_prices, probs, divs=0.0):
+    """F1 at a given price. In range: 0.60 hold + 0.25 intrinsic + 0.15 asymmetry.
+
+    *** v34 FIX — the script contradicted the rulebook and the gap was 1.05 of E. ***
+    Through v33 this function scored an out-of-range asymmetry leg at 0.0 x 0.15, while
+    scoring.md and SKILL.md rule 209a(iii) mandate that an UNDEFINED asymmetry redistributes
+    pro-rata onto the two return legs and explicitly PROHIBIT zero-leg scoring ("not 10, and
+    not 0" — zero is a penalty; the quantity is unmeasurable, which is a different thing).
+    Found by the route-(c) leg of the v33 acceptance pair, which measured both readings on the
+    same run: 6.99 (redistribution, the rule) vs 5.94 (zero-leg, this script). It printed both
+    and flagged that the rulebook did not name the governing treatment. v34 names it, and this
+    is the code catching up to it.
+
+    *** v37 FIX (rule 209b, C2 from entry #13) — the two branches used to CROSS. ***
+    v34/v35 removed the zero-leg haircut from the n/m branch and left the defined branch's
+    table bottoming out at 0 beneath ratio 0.5, so the haircut survived as a DISCONTINUITY
+    at bull ~ price and F1 stopped being monotone in the locked bull. The POOL acceptance
+    pair landed on opposite sides of it and the artefact cancelled most of a real 8.5%
+    base-value gap. From v37 the sides are asymmetric BY CASE, which is what scoring.md's
+    reasoning actually says:
+
+      price <= bear  -> n/m, 0.15 redistributes 0.706/0.294. The market sits under even the
+                        pessimistic case: FAVOURABLE, and genuinely unmeasurable. Zero-leg
+                        scoring stays prohibited here (209a(iii)).
+      price >  bear  -> DEFINED. ratio = (bull - price) / (price - bear), positive below the
+                        bull and negative at or above it; T_ASYM is continuous through the
+                        origin and floors at 0. An above-bull price is not unmeasurable --
+                        it is maximally unfavourable, and it is scored that way.
+    """
+    # v60: `divs` WAS ABSENT. The scored chain's `f1_engine.f1_block` uses
+    # (hp + divs - price)/price and this used (hp - price)/price, so every delivered
+    # buy/T1/T2 price answered a DIFFERENT EQUATION than the score it is named for.
+    # With divs = 2.50 on a $100 stock: E 7.3786 here against 7.5929 there — 0.15 of
+    # total score, and `exit_targets` returned a buy price at which the run's own
+    # chain scores 6.14, not 6.00.
+    pw6 = sum(probs[k] * (hp_prices[k] + divs - price) / price for k in probs)
+    pwiv = sum(probs[k] * values[k] for k in probs)
+    hold_s = _interp(pw6, T_HOLD)
+    int_s = _interp(pwiv / price - 1, T_INT)
+    if price > values["bear"]:
+        asym = _interp((values["bull"] - price) / (price - values["bear"]), T_ASYM)
+        from constants import E_HOLD, E_INT, E_ASYM
+        return E_HOLD * hold_s + E_INT * int_s + E_ASYM * asym
+    # price <= bear: asymmetry n/m -> pro-rata redistribution, rule 209a(iii). NEVER 0.0 x 0.15.
+    # Weights come from constants.py, derived, never hand-typed: hand-typing 0.706/0.294
+    # is what put this number in three files at once and is why they drift.
+    from constants import E_HOLD_NM, E_INT_NM
+    return E_HOLD_NM * hold_s + E_INT_NM * int_s
+
+def exit_targets(values, hp_prices, probs, q_score, wE=0.70, wQ=0.30,
+                 targets=(6.0, 5.0, 4.0), step=0.01, others_contrib=None,
+                 divs=0.0):
+    """Rule 223 (design A), re-weighted v33. Solve the prices at which the total score
+    reaches each target, Factor Q held at the run's value.
+    Weights v6 (owner-set 2026-08-29, v33): Score = 0.70E + 0.30Q. TWO factors.
+      q_score = Factor Q (durability, terminal & structural risk), weighted wQ = 0.30
+
+    *** v33 BREAK — `others_contrib` IS GONE. ***
+    Factors M and S no longer exist (SKILL.md rules 205-206): S's receptivity moved into
+    the convergence fraction c, M's acceleration into the scenario growth paths, its
+    dispersion and revisions into the year-1 anchor, and its leading-indicator divergence
+    into a cap on E. Passing a v31-era others_contrib adds weight for factors that are no
+    longer in the score and inflates every target -- so it now RAISES rather than being
+    silently absorbed. Callers must drop the argument.
+    The convergence fraction c lives upstream, inside hp_prices -- run this once per c
+    when producing the mandatory c = 1/6 / 1/3 / 1/2 sensitivity.
+    Returns {target: price or None}.
+    v16 fix: the score-vs-price curve is NOT monotone at the bear boundary (asymmetry
+    drops to 0 below the bear value), so a bisection can land on a spurious root far
+    below the bear value. We scan downward from 1.5 x bull and return the HIGHEST price
+    at which the score first reaches the target (the crossing the exit plan means);
+    None where no price in (0.5 x bear, 1.5 x bull) reaches it — the memo then says so.
+    Buy price = the 6.0 solution; T1 = 5.0 (sell half); T2 = 4.0 (sell the rest)."""
+    if others_contrib is not None:
+        raise TypeError(
+            "exit_targets(): `others_contrib` was removed in v33 -- Factors M and S no longer "
+            "exist (rules 205-206). Passing it inflates every target. Drop the argument.")
+
+    def total(price):
+        return wE * f1_at_price(price, values, hp_prices, probs, divs) + wQ * q_score
+    out = {}
+    hi, lo = 1.5 * values["bull"], 0.5 * values["bear"]
+    n = int((hi - lo) / step)
+    for tgt in targets:
+        found = None
+        for i in range(n + 1):
+            p = hi - i * step
+            if total(p) >= tgt:
+                found = round(p, 2); break
+        out[tgt] = found
+    return out

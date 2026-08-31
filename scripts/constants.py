@@ -1,0 +1,241 @@
+"""
+stock-analysis v37 — THE SINGLE SOURCE OF TRUTH for every number that appears in
+both a prose rule and a script. (v37 adds rule 209b's monotonicity + boundary-continuity limbs, P-C13's staleness check and P-C14's raise; v36 added the engine selftest:
+the whole deterministic layer is now code, certified against the WDC pair's chain.)
+
+WHY THIS FILE EXISTS. Four defects of the same class have now been found, each a
+constant or a step that lived in two places (or in an example instead of a rule)
+and drifted:
+
+  v32  edgar.filing_files() returned [] where the rulebook's silent-failure principle
+       demands a raise -- it would have dropped the year-1 anchor with no error.
+  v33  exit_targets() still took `others_contrib` after Factors M and S were dissolved;
+       a stale value inflated every exit target by ~$14 with no warning.
+  v34  f1_at_price() scored an out-of-range asymmetry leg 0.0 x 0.15 while scoring.md
+       and rule 209a(iii) mandate pro-rata redistribution and PROHIBIT zero-leg.
+       Measured gap: exactly 15% of E -- 1.11 points on the certification run.
+  v35  rule 211's 8-quarter EPV window said "summed" and the /2 annualization lived
+       only in a worked example acceptance legs are told not to copy; one WDC leg
+       capitalized the two-year sum as an annual flow -- floors $151.44 vs $66.69,
+       a 2.0x error in a bear-adequacy reference (run-log entry #11).
+       epv_floor() now owns the bridge and this gate calls it.
+
+None was caught by review. All four were caught by an agent running the skill in anger.
+A rulebook and a codebase that restate the same number in two places will drift, and the
+drift is silent because both sides look right on their own.
+
+THE RULE (v34.1): a numeric constant that appears in BOTH a prose rule and a script is
+declared HERE, once. The prose cites it by NAME. The script imports it. Neither restates
+the digits. This is SKILL.md's "each rule lives in exactly one place" applied across the
+prose/code boundary, where it was never enforced.
+"""
+
+# ---- Score weights (SKILL.md, "The Four-Factor..." block; scoring.md header) ----
+W_E = 0.70                  # Factor E
+W_Q = 0.30                  # Factor Q
+                            # v33: M and S dissolved (rules 205-206)
+
+# ---- Factor E leg weights (scoring.md sec.2; rule 55) ----
+E_HOLD = 0.60               # holding-period return leg
+E_INT  = 0.25               # intrinsic return leg
+E_ASYM = 0.15               # asymmetry leg
+
+# ---- Asymmetry n/m redistribution (SKILL.md rule 209a(iii); scoring.md) ----
+# When the asymmetry ratio is undefined, its weight redistributes PRO RATA onto the two
+# legs that remain defined. Zero-leg scoring is PROHIBITED: zero is a penalty, and the
+# quantity is unmeasurable, which is a different thing. Derived, never hand-typed --
+# hand-typing is how 0.706/0.294 came to exist in three files at once.
+_E_DEFINED = E_HOLD + E_INT                 # 0.85
+E_HOLD_NM  = E_HOLD / _E_DEFINED            # 0.7059
+E_INT_NM   = E_INT  / _E_DEFINED            # 0.2941
+# NOTE the consequence, measured on the v33 certification run: scoring the leg zero
+# instead of redistributing multiplies the WHOLE score by _E_DEFINED = 0.85. It is not a
+# judgement about asymmetry; it is a silent 15% haircut for having price outside the range.
+
+# ---- Scenario probability prior (SKILL.md, "Scenario probabilities") ----
+PRIOR = {"bear": 0.25, "base": 0.50, "bull": 0.25}
+PROB_STEP = 0.05            # ledger moves in 5pp increments
+
+# ---- Convergence fraction c (SKILL.md rule 205) ----
+C_LADDER = (0.0, 1/6, 1/3, 0.5)
+C_DEFAULT = 1/3
+C_RECEPTIVITY_MAX_RUNGS = 1  # receptivity axis moves at most one rung
+
+# ---- Method-group weighting (valuation.md rule 213) ----
+GROUP_W_START = (0.50, 0.50)
+GROUP_W_STEP  = 0.05
+GROUP_W_CAP   = (0.60, 0.40)
+
+# ---- Bear exit multiple floor (valuation.md rules 40-44) ----
+BEAR_FLOOR_MULT = 0.75      # x own 5-yr trough forward multiple
+
+# ---- EPV window (valuation.md rule 211; v35) ----
+EPV_WINDOW_QUARTERS = 8     # summed, then annualized x 4/8 -- epv_floor() owns the bridge
+
+# ---- Corporate-action severance (SKILL.md rule 216; v35) ----
+SEVERANCE_GAP = 0.10        # single-day raw-close gap from a distribution/spin that
+                            # severs the price series on BOTH routes -- episodes,
+                            # analogue, troughs and sigma run post-event only
+
+# ---- Leading-indicator cap on E (SKILL.md rule 206) ----
+E_CAP = 6.0
+E_CAP_MIN_QUARTERS = 2      # consecutive YoY deteriorations
+
+# ---- Split guard (public_px.py, rule 203) ----
+SPLIT_GUARD_TOL = 0.25      # unexplained single-day move that raises
+
+# ---- Budgets (data-sources.md sec.8c, sec.12a-budget) ----
+AV_CALLS_PER_RUN     = 25
+FIRECRAWL_MONTHLY    = 1000
+FIRECRAWL_CONCURRENCY = 2
+
+
+def conformance_report():
+    """Phase-0 gate. Print this in the topology block; a FAIL stops the run.
+
+    Checks that the scripts actually behave the way the rulebook says -- not that the
+    constants exist, which proves nothing, but that the FUNCTIONS consuming them produce
+    the documented result. Each check is a defect that has actually happened.
+    """
+    import inspect
+    rows, ok = [], True
+
+    def chk(name, passed, detail):
+        nonlocal ok
+        ok = ok and passed
+        rows.append(f"  {'PASS' if passed else 'FAIL'}  {name:44s} {detail}")
+
+    def skip(name, detail):
+        """v37 / C1 (entry #13). An ENVIRONMENT failure is not a conformance failure.
+        edgar.py used to makedirs an absolute cache path at import; on a host where that
+        path was unwritable the gate printed *** FAIL -- STOP THE RUN *** for a filesystem
+        permission, and under rule 214 that stops a run whose rulebook is perfectly sound.
+        The cache default is fixed; this status exists so the NEXT such case is legible
+        instead of fatal. A SKIP never sets ok = False -- but it always prints."""
+        rows.append(f"  SKIP  {name:44s} {detail}")
+
+    chk("weights sum to 1", abs(W_E + W_Q - 1.0) < 1e-9, f"{W_E} + {W_Q}")
+    chk("E legs sum to 1", abs(E_HOLD + E_INT + E_ASYM - 1.0) < 1e-9,
+        f"{E_HOLD} + {E_INT} + {E_ASYM}")
+    chk("n/m redistribution sums to 1", abs(E_HOLD_NM + E_INT_NM - 1.0) < 1e-9,
+        f"{E_HOLD_NM:.4f} + {E_INT_NM:.4f}")
+    chk("prior sums to 1", abs(sum(PRIOR.values()) - 1.0) < 1e-9, str(PRIOR))
+
+    # The v34 defect: does f1_at_price REDISTRIBUTE out of range, or score the leg zero?
+    try:
+        import valuation_model as vm
+        v  = {"bear": 100.0, "base": 150.0, "bull": 200.0}
+        hp = {"bear": 95.0,  "base": 150.0, "bull": 190.0}
+        pr = dict(PRIOR)
+        p_out = 95.0                                   # price BELOW bear -> asymmetry n/m
+        got = vm.f1_at_price(p_out, v, hp, pr)
+        h = vm._interp(sum(pr[k]*(hp[k]-p_out)/p_out for k in pr), vm.T_HOLD)
+        i = vm._interp(sum(pr[k]*v[k] for k in pr)/p_out - 1, vm.T_INT)
+        want_redis, want_zero = E_HOLD_NM*h + E_INT_NM*i, E_HOLD*h + E_INT*i
+        chk("f1_at_price redistributes when n/m", abs(got - want_redis) < 1e-6,
+            f"got {got:.3f} · redistribute {want_redis:.3f} · zero-leg {want_zero:.3f}"
+            f" (zero-leg = {_E_DEFINED:.2f}x -- a silent haircut)")
+        sig = inspect.signature(vm.exit_targets)
+        chk("exit_targets on v6 weights",
+            sig.parameters["wE"].default == W_E and sig.parameters["wQ"].default == W_Q,
+            f"wE={sig.parameters['wE'].default} wQ={sig.parameters['wQ'].default}")
+        raised = False
+        try:
+            vm.exit_targets(v, hp, pr, 5.0, others_contrib=0.8)
+        except TypeError:
+            raised = True
+        chk("exit_targets rejects others_contrib", raised, "removed v33; must raise, not absorb")
+
+        # The v35 defect: rule 211's annualization lived in a worked example, not the rule.
+        ef = vm.epv_floor(ebit_8q_sum=8000.0, tax=0.25, wacc=0.10, net_cash=0.0, shares=1000.0)
+        chk("epv_floor annualizes the 8Q window", abs(ef["ps"] - 30.0) < 1e-9,
+            f"8000 summed -> {ef['ebit_annual']:.0f}/yr -> ps {ef['ps']:.1f};"
+            f" un-annualized would print 60.0 (a 2.0x floor, entry #11)")
+        ef2 = vm.epv_floor(ebit_8q_sum=8000.0, tax=0.25, wacc=0.10, net_cash=0.0,
+                           shares=1000.0, addback_lines={"one-time gain (mirror)": -500.0})
+        chk("epv_floor takes signed add-backs", ef2["ps"] < ef["ps"],
+            f"gain removed -> ps {ef2['ps']:.3f} < {ef['ps']:.1f} (211's list is sign-symmetric, v35)")
+
+        # The v35 docstring/code drift: rev0 is YEAR-0; growth[0] is year-1.
+        s0 = vm.Scenario(rev0=100.0, growth=[0.10], opm=[0.10], capex=[0.0], da=[0.0],
+                         term_opm=0.10, term_roic=0.20)
+        i0 = vm.Inputs(r=0.10, g=0.02, shares=1.0, tax=0.0)
+        r0 = vm.dcf(i0, s0)["rows"][0]["rev"]
+        chk("dcf applies growth[0] to rev0", abs(r0 - 110.0) < 1e-9,
+            f"rev0=100 -> year-1 rev {r0:.0f} (rev0 is year-0; docstring corrected v35)")
+    except Exception as e:
+        chk("valuation_model checks", False, f"{type(e).__name__}: {e}")
+
+    # v36 / rule 217: the engine owns the deterministic layer. Its selftest reproduces
+    # the WDC pair's published downstream chain (entry #11 controls, the rule-203
+    # pattern) plus the constructions that historically diverged in prose.
+    try:
+        import f1_engine
+        sub = f1_engine.selftest()
+        n_ok = sum(1 for _, p, _ in sub if p)
+        chk(f"f1_engine selftest ({len(sub)} controls)", n_ok == len(sub),
+            f"{n_ok}/{len(sub)} — WDC chain, 202c, 207b day-count, 197-q glide, 213 cap, n/m")
+        for name, p, detail in sub:
+            if not p:
+                rows.append(f"        FAIL  {name}: {detail}")
+    except Exception as e:
+        chk("f1_engine selftest", False, f"{type(e).__name__}: {e}")
+
+    # The v34.2 defect: a us-gaap-only lookup excluded every foreign private issuer.
+    try:
+        import xbrl
+        chk("xbrl resolver knows both taxonomies",
+            any("ifrs" in t.lower() or t in ("Borrowings", "Revenue",
+                "ExpenseFromSharebasedPaymentTransactionsWithEmployees",
+                "ProfitLossFromOperatingActivities")
+                for cands in xbrl.CONCEPTS.values() for t in cands),
+            "IFRS candidate tags present (rule 215)")
+        chk("xbrl names its weak concepts", bool(xbrl.IFRS_WEAK),
+            f"documented fallbacks for {sorted(xbrl.IFRS_WEAK)}")
+    except Exception as e:
+        chk("xbrl checks", False, f"{type(e).__name__}: {e}")
+
+    # The v32 defect: silent-empty must raise.
+    try:
+        import edgar
+        src = inspect.getsource(edgar.filing_files)
+        chk("edgar.filing_files raises on empty", "raise RuntimeError" in src,
+            "silent [] dropped the year-1 anchor on BSX")
+        # v37 / P-C14: exhibit_text returned None on a non-match -- indistinguishable from
+        # "the exhibit had no text", and a widened pattern silently yields R1.htm cover XBRL.
+        xsrc = inspect.getsource(edgar.exhibit_text)
+        chk("edgar.exhibit_text raises on no match",
+            "raise RuntimeError" in xsrc and "return None" not in xsrc,
+            "None is a silent failure; POOL's `xer` naming missed the old default (P-C14)")
+    except (OSError, PermissionError) as e:
+        skip("edgar checks", f"ENVIRONMENT, not conformance: {type(e).__name__}: {e}")
+    except Exception as e:
+        chk("edgar checks", False, f"{type(e).__name__}: {e}")
+
+    # v37 / P-C13: coverage() reported `resolved 10/10` while returning a tag the issuer
+    # abandoned in 2019 (POOL `cash`). A resolver that finds the TAG but not the DATA is
+    # the silent-failure class this gate exists for. Synthetic facts -- no network.
+    try:
+        import xbrl as _x
+        _cash = _x.CONCEPTS["cash"][0]
+        _ebit = _x.CONCEPTS["ebit"][0]
+        _facts = {"facts": {"us-gaap": {
+            _cash: {"units": {"USD": [{"end": "2019-09-30", "val": 1.0, "fy": 2019}]}},
+            _ebit: {"units": {"USD": [{"end": "2026-03-31", "val": 2.0, "fy": 2026}]}}}}}
+        _cov = _x.coverage(_facts)
+        chk("xbrl.coverage flags an abandoned tag",
+            "cash" in _cov.get("stale", []) and _cov["detail"]["cash"].get("stale") is True
+            and "cash" not in _cov["missing"],
+            f"cash stops {_cov['detail']['cash']['latest_end']} vs latest "
+            f"{_cov['latest_reported_period']} -> stale, OUT of resolved (POOL, entry #13)")
+    except Exception as e:
+        chk("xbrl staleness check", False, f"{type(e).__name__}: {e}")
+
+    head = f"CONFORMANCE (constants.py) — {'PASS' if ok else '*** FAIL — STOP THE RUN ***'}"
+    return head + "\n" + "\n".join(rows), ok
+
+
+if __name__ == "__main__":
+    report, ok = conformance_report()
+    print(report)
+    raise SystemExit(0 if ok else 1)
