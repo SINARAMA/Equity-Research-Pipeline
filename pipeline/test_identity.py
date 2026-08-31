@@ -20,6 +20,7 @@ Recorded here so the reasoning survives:
   LIN   PASS   The gate's zero-event control (2018 Praxair merger, no split).
 """
 import sys, os
+import urllib.error
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 # v63 / P7.9: was "/home/claude/v37/scripts", a path from a reclaimed cloud session.
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
@@ -31,15 +32,60 @@ CASES = [("FAST", "0000815556", "RAISE", 1, 0), ("AOS",  "0000091142", "PASS", 0
          ("ORLY", "0000898173", "PASS",  0, 0), ("CAT",  "0000018230", "PASS", 0, 0),
          ("LIN",  "0001707925", "PASS",  0, 0)]
 
-ok = fail = 0
+ok = fail = skipped = 0
+_skip_reasons = []
+
 def check(name, cond, detail=""):
     global ok, fail
     print(f"  {'PASS' if cond else 'FAIL'}  {name}" + (f"   {detail}" if detail else ""))
     ok, fail = ok + bool(cond), fail + (not cond)
 
+
+# v64 / P8.1: the check that never ran is printed, counted and named. It was silently absent
+# — the file died at the first fetch — so a vanished check looked exactly like a check that
+# had never been written. SKIP is its own word and its own counter: it can never reach `ok`.
+def skip(name, why):
+    global skipped
+    print(f"  SKIP  {name}   {why}")
+    skipped += 1
+    _skip_reasons.append(why)
+
+
+# v64 / P8.1: the LIVE half's seven data.sec.gov fetches were bare calls, so the first
+# URLError off-network killed the whole file at line 41 and took the entire synthetic half
+# — P5.1, P5.3, P5.4, P5.5, P5.14, P4.3 and the P7.9 sweep, none of which touch the network
+# — down with it. release.sh runs this suite as step 1, so the only sanctioned build path
+# could not build at all off-network. The fetch is now its own statement behind this helper.
+#
+# The handler catches TRANSPORT ONLY: urllib.error.URLError and OSError (URLError is an
+# OSError subclass; both are named so the narrowness is legible to a reader and to the
+# P8.1 source check in test_regression.py). Everything else — a SourcingRaise, a KeyError,
+# a JSON decode error, a wrong verdict — propagates and fails the suite exactly as before.
+# The assertions stay OUTSIDE this helper for the same reason: a handler wide enough to
+# cover an assert is a handler that can hide a real regression as "network trouble".
+def _live_fetch(cik):
+    """-> (facts, None) on success, (None, transport_error) if data.sec.gov was unreachable."""
+    try:
+        return xbrl.companyfacts(cik), None
+    except (urllib.error.URLError, OSError) as e:
+        return None, e
+
+
+def _why(cik, e):
+    return f"CIK {cik}: {type(e).__name__}: {e}"
+
+
 print("\nper_share_or_raise, gated on the accounting identity")
 for tk, cik, want, n_in, n_out in CASES:
-    f = xbrl.companyfacts(cik)
+    f, _e = _live_fetch(cik)
+    if _e is not None:
+        # v64 / P8.1: every check that vanished is printed on its own line. A single blanket
+        # "network down" banner would hide HOW MANY checks stopped running, which is the same
+        # invisibility the unhandled URLError had; the counts are now per-check, like ok/fail.
+        for _nm in (f"{tk} verdict {want}", f"{tk} in-window failures == {n_in}",
+                    f"{tk} out-of-window recorded == {n_out}"):
+            skip(_nm, _why(cik, _e))
+        continue
     try:
         P.per_share_or_raise(f); got = "PASS"
     except SourcingRaise:
@@ -52,24 +98,45 @@ for tk, cik, want, n_in, n_out in CASES:
           f"got {len(r['out_of_window'])}")
 
 print("\ninstrument soundness")
-aos = P.per_share_identity(xbrl.companyfacts("0000091142"), window_years=None)
-yrs = {b["period"][:4] for b in aos["breaks"]}
-check("AOS flags 2015 (the real 2:1)", "2015" in yrs, str(sorted(yrs)))
-check("AOS does NOT flag 2009 (the ratio instrument's false positive)", "2009" not in yrs)
-check("AOS breaks corroborated by a tagged factor",
-      all(b["kind"] == "CONVENTION (tagged)" for b in aos["breaks"]))
-pool = P.per_share_identity(xbrl.companyfacts("0000945841"), window_years=None)
-check("POOL's units defect classified SCALE, not CONVENTION",
-      all(b["kind"] == "SCALE" for b in pool["breaks"] + pool["scale"]) or
-      all(b["kind"] == "SCALE" for b in pool["scale"]))
-check("POOL has no tagged split (so a split-gated check would miss it)",
-      pool["tagged_factors"] == [])
+# v64 / P8.1: these two also called xbrl.companyfacts() bare, below the loop. They go through
+# the same helper so that a live half that skipped does not then crash here instead.
+_aos_f, _e = _live_fetch("0000091142")
+if _e is not None:
+    for _nm in ("AOS flags 2015 (the real 2:1)",
+                "AOS does NOT flag 2009 (the ratio instrument's false positive)",
+                "AOS breaks corroborated by a tagged factor"):
+        skip(_nm, _why("0000091142", _e))
+else:
+    aos = P.per_share_identity(_aos_f, window_years=None)
+    yrs = {b["period"][:4] for b in aos["breaks"]}
+    check("AOS flags 2015 (the real 2:1)", "2015" in yrs, str(sorted(yrs)))
+    check("AOS does NOT flag 2009 (the ratio instrument's false positive)", "2009" not in yrs)
+    check("AOS breaks corroborated by a tagged factor",
+          all(b["kind"] == "CONVENTION (tagged)" for b in aos["breaks"]))
+
+_pool_f, _e = _live_fetch("0000945841")
+if _e is not None:
+    for _nm in ("POOL's units defect classified SCALE, not CONVENTION",
+                "POOL has no tagged split (so a split-gated check would miss it)"):
+        skip(_nm, _why("0000945841", _e))
+else:
+    pool = P.per_share_identity(_pool_f, window_years=None)
+    check("POOL's units defect classified SCALE, not CONVENTION",
+          all(b["kind"] == "SCALE" for b in pool["breaks"] + pool["scale"]) or
+          all(b["kind"] == "SCALE" for b in pool["scale"]))
+    check("POOL has no tagged split (so a split-gated check would miss it)",
+          pool["tagged_factors"] == [])
 
 
 # =============================================================================
 # The primitives-layer defects. Every fixture below is a SYNTHETIC companyfacts
 # shell rather than a live filer: each defect is a shape, not a name, and pinning
 # the shape is what stops it coming back under a ticker nobody has fetched yet.
+#
+# v64 / P8.1: this is where the file is partitioned. Everything ABOVE reaches
+# data.sec.gov and may SKIP; everything from here down — including the P7.9 sweep
+# at the foot — needs no network and ALWAYS runs. It used to be unreachable off
+# the one machine that wrote the suite, because the live half above died first.
 # =============================================================================
 
 def _facts(tags):
@@ -233,5 +300,11 @@ check("P7.9  no live code reaches for /home/claude — primitives.py fell back t
       "any other machine the import failed naming a directory nobody has seen",
       not _bad, str(_bad))
 
-print(f"\n{'='*58}\n  {ok} passed, {fail} failed\n{'='*58}")
+# v64 / P8.1: the summary read "N passed, N failed" and had no third column, so a run that
+# had lost twenty-six live checks was indistinguishable from a run that had made them. The
+# skip count and the transport reason are now on the line. Exit is still governed by `fail`
+# alone — a skip is not a pass, but it is not a failure of the CODE either, and failing the
+# build on an unreachable host is what made release.sh unusable off-network.
+_reason = f" (data.sec.gov unreachable: {_skip_reasons[0]})" if _skip_reasons else ""
+print(f"\n{'='*58}\n  {ok} passed, {fail} failed, {skipped} skipped{_reason}\n{'='*58}")
 sys.exit(1 if fail else 0)

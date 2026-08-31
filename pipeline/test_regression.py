@@ -125,5 +125,122 @@ ok(_rs.index("fail()") < _rs.index("OUT="),
    "P7.8  and `fail` is defined before its first use, or the outdir guard would be a "
    "'command not found' instead of an abort")
 
+print("\n-- v64 / P8.1: test_identity must survive an unreachable data.sec.gov")
+import re as _re
+_PIPE = os.path.dirname(os.path.abspath(__file__))
+_TI = os.path.join(_PIPE, "test_identity.py")
+
+# HERMETIC BY CONSTRUCTION. The injected sitecustomize.py loads the REAL scripts/xbrl.py from
+# disk, replaces ONLY companyfacts, and parks it in sys.modules under the name "xbrl" before
+# the suite runs a line. So the substitution does not depend on this machine's network policy:
+# it fires identically on a host with full data.sec.gov access, which is the whole point — the
+# first attempt to test P8.1 "by just running it here" proved nothing about a networked box.
+# sitecustomize is used rather than a PYTHONPATH-shadowed xbrl.py because test_identity does
+# `sys.path.insert(0, scripts)` and would import the real module straight past any PYTHONPATH
+# stub; sys.modules wins over sys.path unconditionally. os.environ[...] is indexed, not .get(),
+# so a mis-wired harness raises KeyError here instead of quietly testing the live network.
+_SITE = '''
+import os, sys, urllib.error, importlib.util
+_real = os.environ["SA_P81_XBRL_PATH"]
+_mode = os.environ["SA_P81_XBRL_MODE"]
+_spec = importlib.util.spec_from_file_location("xbrl", _real)
+_mod = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_mod)
+def _companyfacts(cik):
+    if _mode == "urlerror":
+        raise urllib.error.URLError("Tunnel connection failed: 403 Forbidden [P8.1 injected]")
+    raise ValueError("P8.1 injected NON-transport failure")
+_mod.companyfacts = _companyfacts
+sys.modules["xbrl"] = _mod
+'''
+
+def _run_identity(mode, stubdir):
+    env = dict(os.environ)
+    env["PYTHONPATH"] = stubdir + os.pathsep + env.get("PYTHONPATH", "")
+    env["SA_P81_XBRL_PATH"] = os.path.join(HERE, "scripts", "xbrl.py")
+    env["SA_P81_XBRL_MODE"] = mode
+    return _sp.run([sys.executable, _TI], cwd=_PIPE, env=env,
+                   capture_output=True, text=True, timeout=300)
+
+_stub = tempfile.mkdtemp()
+try:
+    open(os.path.join(_stub, "sitecustomize.py"), "w").write(_SITE)
+    _r = _run_identity("urlerror", _stub)
+    _out = _r.stdout + _r.stderr
+    _lines = _out.split("\n")
+    _sum = [l for l in _lines if "passed," in l and "failed" in l]
+    _m = _re.search(r"(\d+) passed, (\d+) failed, (\d+) skipped", _sum[-1] if _sum else "")
+    _npass, _nfail, _nskip = (int(_m.group(1)), int(_m.group(2)), int(_m.group(3))) if _m else (-1, -1, -1)
+
+    ok(_r.returncode == 0,
+       "P8.1  test_identity EXITS 0 with data.sec.gov unreachable — seven bare "
+       "xbrl.companyfacts() calls opened the file and the first URLError was unhandled, so the "
+       "suite died at line 41 and release.sh step 1 could not run off-network",
+       f"rc={_r.returncode} tail={_out.strip().splitlines()[-3:]}")
+    ok("PASS  P7.9" in _out,
+       "P8.1  and the SYNTHETIC half beneath the live fetches actually ran — the P7.9 sweep's "
+       "result line is the proof; it sits at the very foot of the file, past every fetch, and "
+       "it was the last thing lost when line 41 threw",
+       _out[-400:])
+    ok("PASS  P5.14 annual_tag_discontinued" in _out and "PASS  P5.5" in _out,
+       "P8.1  including the P5.14 and P5.5 fixtures, which need no network at all")
+    ok(_m is not None and _nskip > 0,
+       "P8.1  the summary reports a NON-ZERO skip count in its own column — 'N passed, N failed' "
+       "had no third column, so a run that lost 26 live checks looked like one that made them",
+       _sum[-1] if _sum else "no summary line")
+    _skip_lines = [l for l in _lines if "  SKIP  " in l]
+    ok(len(_skip_lines) == _nskip and _nskip > 1,
+       "P8.1  and every skipped check is printed individually, not hidden behind one blanket "
+       "'network down' banner — a banner would conceal HOW MANY checks vanished, which is the "
+       "same invisibility the unhandled URLError had",
+       f"{len(_skip_lines)} SKIP lines vs skip count {_nskip}")
+    # `all()` over an EMPTY list is True, so this asserted nothing at all against the original
+    # file — which prints zero SKIP lines because it dies at the first fetch. The non-emptiness
+    # is now the first conjunct: a vacuous pass is the failure mode this whole register exists
+    # to stop, and it showed up in this very check on its first run.
+    ok(_skip_lines and all("CIK" in l and "URLError" in l for l in _skip_lines),
+       "P8.1  each SKIP names the CIK and the transport error, so it cannot be read as a pass",
+       str(_skip_lines[:1]))
+    _sn = {l.split("SKIP  ", 1)[1].split("   ")[0] for l in _skip_lines}
+    _pn = {l.split("PASS  ", 1)[1].split("   ")[0] for l in _lines if "  PASS  " in l}
+    ok(_sn and not (_sn & _pn) and _npass == len(_pn),
+       "P8.1  a SKIPPED case is NEVER counted as a pass — the skip counter is separate from ok, "
+       "and no skipped check name appears on a PASS line",
+       f"overlap={sorted(_sn & _pn)} npass={_npass} PASS lines={len(_pn)}")
+
+    # THE NEGATIVE DIRECTION, done hermetically rather than argued. Same injection, but
+    # companyfacts raises a ValueError — not a transport error. If the handler were widened to
+    # `except Exception` the suite would print SKIPs and exit 0, which is exactly the failure
+    # mode a degrade-to-skip fix invites: it would hide a real SourcingRaise or a wrong verdict
+    # as "network trouble". It must still abort.
+    _n = _run_identity("valueerror", _stub)
+    ok(_n.returncode != 0,
+       "P8.1  a NON-transport failure still FAILS the suite — an injected ValueError out of "
+       "companyfacts must not degrade to a SKIP; only URLError/OSError may",
+       f"rc={_n.returncode}")
+    ok("SKIP" not in _n.stdout.split("instrument soundness")[0],
+       "P8.1  and it is not reported as a skip on the way past", _n.stdout[:300])
+finally:
+    shutil.rmtree(_stub, ignore_errors=True)
+
+# The source check, on top of the behavioural pair above: read the handler and confirm it names
+# ONLY transport types. Comment lines are stripped FIRST — this file and test_identity both
+# DESCRIBE the defect in prose, and a checker that cannot tell an instruction from a description
+# of one is the mistake C13 made on its first run (v60).
+_ti_code = "\n".join(l for l in open(_TI, encoding="utf-8").read().split("\n")
+                     if not l.lstrip().startswith("#"))
+_body = _ti_code.split("def _live_fetch(", 1)[-1].split("\ndef ", 1)[0]
+_named = set()
+for _clause in _re.findall(r"except\s+([^:]+):", _body):
+    _named |= {t.strip() for t in _clause.split(" as ")[0].strip().strip("()").split(",") if t.strip()}
+ok(_named and _named <= {"urllib.error.URLError", "OSError", "urllib.error.HTTPError"},
+   "P8.1  the transport handler's except clause names ONLY transport exception types — no bare "
+   "except, no `except Exception`, which would swallow a SourcingRaise as network trouble",
+   str(sorted(_named)))
+ok("per_share" not in _body and _body.count("try:") == 1,
+   "P8.1  and the FETCH is the only statement inside the try — per_share_or_raise and "
+   "per_share_identity are called outside it, so an assertion failure cannot be caught",
+   f"per_share in handler={'per_share' in _body} try count={_body.count('try:')}")
+
 print(f"\n  test_regression: {P}/{P+F}")
 sys.exit(1 if F else 0)
