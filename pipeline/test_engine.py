@@ -270,7 +270,7 @@ import constants as CONST
 print("\n-- P8.6 · the OTHER four rate entry points guard the percent/decimal boundary")
 _RIN = VM.Inputs(r=0.10, g=0.02, shares=SHARES, tax=0.21, book0=1000.0)
 def _p8_6():
-    return (raised(lambda: VM.epv(_RIN, {"normalized EBIT": 5000.0}, r=10.0), ValueError)
+    return (raised(lambda: VM.epv(_RIN, {"normalized EBIT": 5000.0}, wacc=10.0), ValueError)
             and raised(lambda: VM.epv_floor(8000.0, 0.25, 10.0, 0.0, 1000.0), ValueError)
             and raised(lambda: VM.ddm(_RIN, [3.0] * 5, 0.02, r=10.0), ValueError)
             and raised(lambda: VM.ddm(_RIN, [3.0] * 5, 2.0, r=0.10), ValueError)
@@ -431,6 +431,293 @@ ok(holds(_p8_28),
    "which re-score 5.2469 and 4.5352 — 2.75% and 6.84% LOW, one-directional for every name "
    "and every c < 1, so the position is sold early",
    str(attempt(lambda: VM.exit_targets(_RT_I, 6.0, False))[1])[:110])
+
+# ---------------------------------------------------------------------------
+# The SECOND LEG of pass 5, landed from PR #2. Both legs read the same corpus
+# under lens L1 without seeing each other, so some checks below re-prove a defect
+# the block above also proves, from different evidence. Neither is deleted: two
+# independent reproductions of one defect are worth more than one.
+# ---------------------------------------------------------------------------
+# ================================================================ v64 · the engine and model rows
+# Same discipline as the block above: every check here was run against the STASHED pre-fix
+# scripts/f1_engine.py and scripts/valuation_model.py first and FAILS there. The numbers in
+# the failure clauses are what the original code actually returned on these exact inputs.
+
+import inspect as _inspect
+
+print("\n-- P8.78 · the reverse rate is solved on the LOCKED BLEND, not on one DCF cell")
+RR_INP = VM.Inputs(r=0.09, g=0.02, shares=100.0, book0=400.0, tax=0.21)
+RR_SCEN = VM.Scenario(rev0=1000.0, growth=[0.05]*5, opm=[0.12]*5, capex=[0.05]*5,
+                      da=[0.04]*5, capex_pct=True, da_pct=True, term_opm=0.12, label="base")
+RR_BLEND = [(0.60, lambda r: VM.dcf(RR_INP, RR_SCEN, r=r)["ps"]),
+            (0.40, lambda r: VM.residual_income(RR_INP, [0.15]*5, [5.0]*5, 0.60, r=r)["ps"])]
+RR_PRICE = 9.6875
+def _p8_34():
+    out = E.solve_reverse_rate(RR_INP, RR_SCEN, RR_PRICE, blend=RR_BLEND)
+    blended = lambda r: sum(w * c(r) for w, c in RR_BLEND)
+    return (abs(blended(out["r_star"]) - RR_PRICE) < 1e-6          # solved ON the blend
+            and abs(out["r_star"] - 0.0914626) < 1e-5              # the mandated answer
+            and abs(out["r_star_single_dcf"] - 0.1160307) < 1e-5   # the diagnostic, kept
+            and abs(out["delta_r"] - (out["r_star"] - RR_INP.r)) < 1e-12
+            and out["r_star"] != out["r_star_single_dcf"]
+            # a blend that is not stated RAISES; there is no single-cell fallback
+            and raised(lambda: E.solve_reverse_rate(RR_INP, RR_SCEN, RR_PRICE), ValueError)
+            and raised(lambda: E.solve_reverse_rate(RR_INP, RR_SCEN, RR_PRICE,
+                                                    blend=[(0.6, RR_BLEND[0][1])]), ValueError))
+ok(holds(_p8_34),
+   "P8.78  solve_reverse_rate bisects the LOCKED BLEND (SKILL.md:1029, 'The rule: solve on "
+   "the blend') and returns all three objects rule 209 requires printed — r* 9.1463%, the "
+   "single-DCF r* 11.6031% beside it as the DIAGNOSTIC, and the delta-r — where it used to "
+   "return the single-cell number alone, 245.7bp away, under a docstring calling it 'the "
+   "MIB's rate'; a blend that is not stated now RAISES instead of falling back to one cell",
+   str(attempt(lambda: E.solve_reverse_rate(RR_INP, RR_SCEN, RR_PRICE, blend=RR_BLEND))[1])[:150])
+
+print("\n-- P8.3 · f1_at_price IS f1_block, under the rule-206 cap as well as without it")
+_R35 = E.run(INPUTS(cap_bound=True))
+_V35, _HP35, _PR35 = _R35["locked"], _R35["horizon_prices"], _R35["probs"]
+def _p8_35():
+    from constants import E_CAP
+    # THE STRUCTURAL CHECK: the two F1s are one function, swept over price, for BOTH values
+    # of cap_bound. This closes P8.3 and guards P3.2's dividend term at the same time.
+    for cb in (False, True):
+        for k in range(1, 401):
+            p = 40.0 + k * 0.5
+            a = VM.f1_at_price(p, _V35, _HP35, _PR35, 2.50, cap_bound=cb)
+            b = E.f1_block(p, _V35, _HP35, 2.50, _PR35, cap_bound=cb)
+            if abs(round(a, 1) - b["f1"]) > 1e-9:
+                return False
+            if abs(a - (min(b["e_uncapped"], E_CAP) if cb else b["e_uncapped"])) > 1e-12:
+                return False
+    # MERGE NOTE: the second leg wrote this against the pre-P8.28 signature
+    # exit_targets(values, hp_prices, probs, q, divs=, cap_bound=) and pinned {6.0: 90.56,
+    # 5.0: 98.46, 4.0: 107.05}. P8.28 replaced that scan: the targets are now solved by
+    # RE-RUNNING f1_engine.run() at each candidate price, so the horizon prices move with the
+    # price and those three constants are the OLD curve's. The claim under test is unchanged
+    # and is the one the register row states — under the cap the maximum attainable total is
+    # 4.2 + 0.3Q, so at Q = 2.0 the 6.0 and 5.0 targets have NO solution and the function owes
+    # None by its own docstring, where it used to publish a price for each.
+    capped = VM.exit_targets(INPUTS(cap_bound=True), 2.0, True)
+    return capped[6.0] is None and capped[5.0] is None
+ok(holds(_p8_35),
+   "P8.3  f1_at_price(p, ...) == f1_block(p, ...)['f1'] over an 800-point price sweep for "
+   "BOTH values of cap_bound, and exit_targets returns None for a target the cap makes "
+   "unreachable — on this cap_bound run at Q = 2.0 it used to publish {6.0: 90.56, 5.0: "
+   "98.46}, and 90.56 scores 0.70 x 6.0 + 0.30 x 2.0 = 4.80 on the run's own f1_block chain, "
+   "1.20 below the target it was named for (98.46 likewise 0.20 below 5.0)",
+   str(attempt(lambda: VM.exit_targets(INPUTS(cap_bound=True), 2.0, True))[1])[:150])
+
+print("\n-- P8.6 · EVERY public entry point that takes a rate refuses a percent (enumerated)")
+# The functions are found by inspect.signature, NEVER re-typed: P4.15's guard was applied
+# from a hand-written list of three and the four entry points that were not on that list
+# survived for three releases. A public callable carrying a rate-named parameter with no
+# entry in _P836_CALLS FAILS this check — adding one is how a new entry point gets covered.
+_P836_INP = VM.Inputs(r=0.10, g=0.02, shares=1000.0, net_cash=0.0, book0=400.0, tax=0.25)
+_P836_SCEN = VM.Scenario(rev0=1000.0, growth=[0.05]*5, opm=[0.12]*5, capex=[0.05]*5,
+                         da=[0.04]*5, capex_pct=True, da_pct=True, term_opm=0.12)
+_merge = lambda base, kw: dict(base, **kw)
+_P836_CALLS = {
+    "Inputs":          lambda **kw: VM.Inputs(**_merge(dict(r=0.10, g=0.02, shares=1000.0), kw)),
+    "dcf":             lambda **kw: VM.dcf(_P836_INP, _P836_SCEN, **kw),
+    "residual_income": lambda **kw: VM.residual_income(_P836_INP, [0.15]*5, [5.0]*5, 0.60, **kw),
+    "epv":             lambda **kw: VM.epv(_P836_INP, {"normalized EBIT": 4000.0}, **kw),
+    "epv_floor":       lambda **kw: VM.epv_floor(**_merge(
+        dict(ebit_8q_sum=8000.0, tax=0.25, wacc=0.075, net_cash=0.0, shares=1000.0), kw)),
+    "ddm":             lambda **kw: VM.ddm(**_merge(
+        dict(inp=_P836_INP, div_path=[100.0]*5, g_term=0.02), kw)),
+    "cost_of_equity":  lambda **kw: VM.cost_of_equity(**_merge(
+        dict(rf=0.042, beta=1.10, erp=0.05), kw)),
+    "beta_band":       lambda **kw: VM.beta_band(**_merge(
+        dict(inp=INP, scen_base=SBASE, rf=RF, erp=ERP, beta=BETA, size=SIZE, illiq=ILLIQ), kw)),
+    "rates":           lambda **kw: E.rates(**_merge(dict(rf=0.042, beta=1.10, erp=0.05), kw)),
+}
+def _p8_36_targets():
+    found = []
+    for mod in (VM, E):
+        for name, obj in list(vars(mod).items()):
+            if name.startswith("_") or not (_inspect.isfunction(obj) or _inspect.isclass(obj)):
+                continue
+            if getattr(obj, "__module__", None) != mod.__name__:
+                continue
+            try:
+                params = set(_inspect.signature(obj).parameters)
+            except (TypeError, ValueError):
+                continue
+            for p in sorted(params & set(VM.RATE_PARAMS)):
+                found.append((name, p))
+    return found
+def _p8_36():
+    targets = _p8_36_targets()
+    if len(targets) < 15:                       # the enumeration must actually find them
+        return False
+    for name, p in targets:
+        call = _P836_CALLS.get(name)
+        if call is None:
+            return False                        # a rate-taking entry point with no coverage
+        if not raised(lambda: call(**{p: 7.5}), ValueError):
+            return False
+    # and the three measured 100x readings from the register row, as calls that are legal
+    # against BOTH the pre-fix and the post-fix signatures
+    return (raised(lambda: VM.epv_floor(8000.0, 0.25, 7.5, 0.0, 1000.0), ValueError)
+            and raised(lambda: VM.residual_income(_P836_INP, [0.15]*5, [5.0]*5, 0.60, r=7.5),
+                       ValueError)
+            and raised(lambda: VM.ddm(VM.Inputs(r=7.5, g=0.02, shares=100.0), [100.]*5, 0.02),
+                       ValueError))
+ok(holds(_p8_36),
+   "P8.6  every public entry point carrying a rate-named parameter — found through "
+   "inspect.signature over both modules, not from a list — RAISES on a percent. P4.15 guarded "
+   "dcf/rates/cost_of_equity from a hand-written list of three and left epv_floor(), epv(), "
+   "ddm() and residual_income() taking a percent silently: epv_floor(8000.0, 0.25, 7.5, 0.0, "
+   "1000.0)['ps'] returned 0.40 against 40.00 at 0.075 — a 100x error in the constructor rule "
+   "211 names as owning the structural floor — epv(inp, {'EBIT': 4000.0}, 7.5)['ps'] 0.40 "
+   "against 40.00, ddm(Inputs(r=7.5), [100.]*5, 0.02)['ps'] 0.0133 against 1.6964",
+   str(attempt(lambda: f"{len(_p8_36_targets())} rate-taking (function, param) pairs: "
+                       f"{sorted(set(n for n, _ in _p8_36_targets()))}")[1])[:220])
+
+print("\n-- P8.37 · the two shipped EPV constructors build one object and now agree")
+_EPV_INP = VM.Inputs(r=0.097, g=0.02, shares=1000.0, net_cash=-8000.0, tax=0.25)
+def _p8_37():
+    # THE CROSS-CONSTRUCTOR CHECK: the same earnings base through both, at the same WACC.
+    a = VM.epv(_EPV_INP, {"normalized EBIT": 4000.0}, wacc=0.075)["ps"]
+    b = VM.epv_floor(8000.0, 0.25, 0.075, -8000.0, 1000.0)["ps"]
+    return (abs(a - b) < 1e-9 and abs(a - 32.0) < 1e-9
+            # and an enterprise stream will not be capitalised at inp.r on an EQUITY basis
+            and raised(lambda: VM.epv(_EPV_INP, {"normalized EBIT": 4000.0}), ValueError)
+            and abs(VM.epv(VM.Inputs(r=0.075, g=0.02, shares=1000.0, net_cash=-8000.0,
+                                     tax=0.25, basis="fcff"),
+                           {"normalized EBIT": 4000.0})["ps"] - 32.0) < 1e-9)
+ok(holds(_p8_37),
+   "P8.37  epv() capitalises its ENTERPRISE stream at the WACC and agrees with epv_floor() on "
+   "the same earnings base — 32.0000 = 32.0000 — where it used to default to inp.r, the COST "
+   "OF EQUITY on the module's own basis='oe', and return 22.9278: $9.07/share, 39.6%, between "
+   "two shipped constructors of one object, the exact enterprise-stream + Ke + net_cash "
+   "pairing dcf()'s own v32 warning names as forbidden. inp.r is taken only on basis='fcff'",
+   str(attempt(lambda: VM.epv(_EPV_INP, {"normalized EBIT": 4000.0}, wacc=0.075))[1])[:150])
+
+print("\n-- P8.38 · a VALUE-object binding reference rebuilds BOTH rails, then caps")
+_REFS38 = dict(floor=85.0, analogue=90.0, mib=95.0)
+def _p8_38():
+    if not raised(lambda: E.run(INPUTS(references=_REFS38)), ValueError, "BOTH RAILS"):
+        return False
+    reb = 51.46875 * 85.0 / 78.0                # the bear horizon out of the same rebuild
+    r = E.run(INPUTS(references=_REFS38, bear_horizon_override=reb))
+    if not (abs(r["horizon_prices"]["bear"] - reb) < 1e-9 and r["rails"]["rebuilt"] is True
+            and abs(r["core"]["pw6"] - 0.0898027) < 1e-6 and r["core"]["f1"] == 6.5):
+        return False
+    # the drawdown-analogue cap is ADDITIONAL to the rebuild, never instead of it
+    r2 = E.run(INPUTS(references=_REFS38, bear_horizon_override=120.0))
+    return (abs(r2["horizon_prices"]["bear"] - 90.0) < 1e-9
+            and abs(r2["rails"]["capped_at_analogue"] - 90.0) < 1e-9
+            and abs(r2["rails"]["before_cap"] - 120.0) < 1e-9)
+ok(holds(_p8_38),
+   "P8.38  a floor-bound adequacy result demands the bear HORIZON rebuild and then caps it at "
+   "the drawdown analogue — the branch used to apply only the cap, which is a no-op wherever "
+   "the analogue sits above the unrebuilt rail (min(51.4688, 90.0)), while rails stamped "
+   "rebuilt=True over it: intrinsic 78.00 -> 85.00 with the horizon rail unmoved, pw6 0.07826 "
+   "and F1 6.3 against the rebuild's 56.0877, pw6 0.08980 and F1 6.5 — 0.2 of F1, "
+   "systematically downward, on the leg that is 60% of E",
+   str(attempt(lambda: E.run(INPUTS(references=_REFS38)))[1])[:150])
+
+print("\n-- P8.39 · an absent terminal margin RAISES; it is never taken as 0.0")
+_S39 = lambda **kw: VM.Scenario(rev0=1000.0, growth=[0.05]*5, opm=[0.12]*5, capex=[0.05]*5,
+                                da=[0.04]*5, capex_pct=True, da_pct=True, **kw)
+def _p8_39():
+    inp = VM.Inputs(r=0.09, g=0.02, shares=100.0, tax=0.21)
+    stated = VM.dcf(inp, _S39(term_opm=0.12))
+    return (abs(stated["ps"] - 12.7075) < 5e-4 and abs(stated["tv_share"] - 0.7013) < 5e-4
+            and raised(lambda: _S39(), ValueError, "term_opm")
+            # term_roic = 0.0 on the next line IS a documented sentinel and still is
+            and abs(VM.dcf(inp, _S39(term_opm=0.12, term_roic=0.0))["ps"] - stated["ps"]) < 1e-9)
+ok(holds(_p8_39),
+   "P8.39  a Scenario built without term_opm RAISES — it used to default to 0.0, which makes "
+   "nopat_T1 and therefore the WHOLE TERMINAL BLOCK exactly zero with no error: ps $3.7954 "
+   "with pv_tv 0.00 and tv_share 0.0000, against $12.7075 and tv_share 0.7013 at term_opm = "
+   "0.12, +234.8%. dcf() already raised on a percent r, a percent g and term_roic <= g and "
+   "accepted the one input that silently deletes 70% of the value; term_roic = 0.0 stays the "
+   "documented 'use the discount rate' sentinel it is (218z row 18)",
+   str(attempt(lambda: _S39())[1])[:150])
+
+print("\n-- P8.40 · a 366-day straddle is degenerate, not inadmissible")
+def _p8_40():
+    over = attempt(lambda: E.ntm_weights("2027-02-28", "2029-02-28"))[1]
+    return (E.ntm_weights("2027-02-28", "2028-02-29") == (1.0, 0.0)
+            and E.ntm_weights("2027-03-01", "2028-02-29") == (1.0, 0.0)
+            and isinstance(over, ValueError)
+            # P7.6, closed on the same line: the raise carries a .code Handler can route
+            and getattr(over, "code", "unclassified") == "F1-207B-STRADDLE-WINDOW"
+            and abs(E.ntm_weights("2026-08-29", "2027-07-02")[0] - 0.841) < 0.001)
+ok(holds(_p8_40),
+   "P8.40  ntm_weights('2027-02-28', '2028-02-29') returns (1.0, 0.0) instead of raising — the "
+   "366-day case is a fiscal year end with a Feb 29 in the next twelve months, the whole NTM "
+   "window falls inside the current FY, and the neighbouring '2027-03-01' start already "
+   "returned (1.0, 0.0); a MANDATORY 207b construction used to hard-stop on that calendar. "
+   "Past 366 days the raise stands and now carries code='F1-207B-STRADDLE-WINDOW', which is "
+   "P7.6 on the same line — an unclassified exception cannot be routed by interventions.Handler",
+   str(attempt(lambda: E.ntm_weights("2027-02-28", "2028-02-29"))[1])[:150])
+
+print("\n-- P8.41 · the beta band rounds OUTWARD, so it still spans what it was widened for")
+def _p8_41():
+    for named in ([2.1549], [0.7451], [2.155], [1.0450001]):
+        b = E.beta_blend(1.20, [1.10, 1.30], override_fired=False, other_named_estimates=named)
+        lo, hi = b["band"]
+        if not all(lo <= e <= hi for e in [1.20, 1.10, 1.30, *named]):
+            return False
+    # the existing at-lock control, which passed only because round(2.157, 2) rounds UP
+    b3 = E.beta_blend(1.646, [1.16, 1.35], override_fired=False,
+                      other_named_estimates=[2.157, 2.103])
+    return b3["beta"] == 1.45 and b3["band"][1] >= 2.157 and b3["band"][0] <= 1.16
+ok(holds(_p8_41),
+   "P8.41  the band spans every named estimate AFTER rounding — the ends were widened and "
+   "then rounded to nearest, which rounds back INSIDE them: a named 2.1549 gave a band ending "
+   "2.15 and 2.15 < 2.1549, breaking the one property the docstring promises. The low end is "
+   "floored and the high end ceiled to 2dp; the selftest control passed only because "
+   "round(2.157, 2) happens to round up",
+   str(attempt(lambda: E.beta_blend(1.20, [1.10, 1.30], override_fired=False,
+                                    other_named_estimates=[2.1549])["band"])[1])[:150])
+
+print("\n-- P8.42 · p(margin | no capex) is stated with its own evidence, never substituted")
+_LV42 = {"g": 110.0, "m": 115.0, "gm": 140.0}
+_LP42 = {"g": 0.5, "m": 0.6}
+def _p8_42():
+    # MERGE NOTE: the second leg pinned the composite at 131.9231 against 128.7500. Both are
+    # PRE-P8.4 numbers — that lattice dropped the EMPTY cell and renormalised its 20% of the
+    # mass pro rata across the leg cells. With the empty cell valued at base (P8.4, the first
+    # leg's fix on the line above) the same two lattices read 120.75 and 123.00. The DEFECT is
+    # unchanged and so is its direction and shape: substituting the unconditional leg_probs[m]
+    # = 0.60 for a stated p(m | not g) = 0.30 moves the composite by +2.25 (1.86%), and lifts
+    # the effective marginal p(m) from the stated 0.60 to 0.75. The two fixes are on different
+    # arguments of one function and both are kept; only the arithmetic they share moved.
+    both = VM.lattice(_LV42, _LP42, 100.0, cond={("m", "g"): 0.9, ("m", "!g"): 0.30})
+    fiat = VM.lattice(_LV42, _LP42, 100.0, cond={("m", "g"): 0.9, ("m", "!g"): 0.60})
+    return (abs(both["composite"] - 120.75) < 5e-4
+            and abs(fiat["composite"] - both["composite"] - 2.25) < 5e-4
+            and raised(lambda: VM.lattice(_LV42, _LP42, 100.0, cond={("m", "g"): 0.9}), ValueError)
+            and raised(lambda: VM.lattice(_LV42, _LP42, 100.0, cond={("m", "!g"): 0.30}), ValueError))
+ok(holds(_p8_42),
+   "P8.42  lattice() takes BOTH branches of a stated dependency and a half-supplied pair "
+   "RAISES — it accepted only p(m | c) and silently used the UNCONDITIONAL leg_probs[m] for "
+   "the not-c branch, so p(margin | no capex) could not be entered and was fixed by fiat: "
+   "composite 123.00 against 120.75 with p(m | not g) stated at 0.30 — +2.25, 1.86% — and the "
+   "substitution lifts the effective marginal p(m) from a stated 0.60 to 0.75 — past "
+   "SKILL.md:840's 0.6 ceiling for an unevidenced leg. SKILL.md:794: never a silent correlation",
+   str(attempt(lambda: VM.lattice(_LV42, _LP42, 100.0, cond={("m", "g"): 0.9}))[1])[:150])
+
+print("\n-- P8.43 · the 40c 75th percentile is a required object, not something to substitute")
+def _p8_43():
+    good = E.exit_multiples(12.5, 12.0, 8.0, 0.25, 0.40, 1/3, bull_choice=15.0, pct75=16.0)
+    return (abs(good["cap"] - 16.0) < 1e-9 and abs(good["bull"] - 15.0) < 1e-9
+            and raised(lambda: E.exit_multiples(12.5, 12.0, 8.0, 0.25, 0.40, 1/3,
+                                                bull_choice=15.0), ValueError, "pct75")
+            and raised(lambda: E.run({k: v for k, v in INPUTS().items() if k != "pct75"}),
+                       KeyError, "pct75"))
+ok(holds(_p8_43),
+   "P8.43  a missing pct75 RAISES naming pct75 and rule 40c, at exit_multiples and at run() — "
+   "it used to substitute `warranted` for the absent percentile, which does not loosen the "
+   "cap but turns a legitimate bull into a FALSE RAISE: exit_multiples(12.5, 12.0, 8.0, 0.25, "
+   "0.40, 1/3, bull_choice=15.0) refused with 'rule 40: bull exit above max(75th pct, "
+   "warranted) needs a named structural argument', while the real pct75 of 16.0 makes the cap "
+   "16.0 and the same call clean. Same reasoning as divs_window (P4.1) and P4.19",
+   str(attempt(lambda: E.exit_multiples(12.5, 12.0, 8.0, 0.25, 0.40, 1/3,
+                                        bull_choice=15.0))[1])[:150])
 
 print(f"\n  test_engine: {P}/{P+F}")
 sys.exit(1 if F else 0)

@@ -7,7 +7,9 @@ stock-analysis v16 — macro inputs without an API connector (certified 2026-08-
     damodaran_erp()         -> dict(date, erp_trailing_adj_payout, rf_used, raw_line) from the Stern home page (monthly)
     damodaran_betas(regex)  -> rows [industry, n, levered beta, D/E, tax, unlevered, cash/firm, unlevered cash-corrected]
     ff_industry_beta(ind)   -> v27: Fama-French 49-industry portfolio beta, VALUE- and EQUAL-weighted, with R2
-    peer_betas(overviews)   -> v27: peer-set median / equal- / value-weighted beta from Alpha Vantage COMPANY_OVERVIEW
+    peer_betas(overviews)   -> RAISES. NOT A DISCOUNT-RATE SOURCE (P6.6, v61): the peer-set beta leg is DELETED,
+                               the industry beta has exactly two legs, and v64 / P8.75 makes the code say so.
+                               This line used to advertise it as the third source; see the function.
 
 The ERP/rf pairing rule (valuation.md §5): Damodaran's implied ERP pairs with the spot 10-year he prints beside it;
 the treasury.gov figure is the dated daily check for the analysis date. Both are printed with their dates.
@@ -48,6 +50,21 @@ _ERROR_PAGE = re.compile(r'<title>\s*(?:[45]\d\d|Forbidden|Access Denied|Not Fou
                          r'|Request Rate Threshold Exceeded'
                          r'|Your Request Originates from an Undeclared Automated Tool', re.I)
 
+class MacroRaise(RuntimeError):
+    """A RuntimeError that interventions.Handler can ROUTE: it carries a stable .code and .klass.
+
+    v64 / P8.72. Every raise in this module was a bare RuntimeError, which the handler reads as
+    code='unclassified' and cannot route to a promoted rule or count across names. The stale-cache
+    condition below is structural, machine-identifiable and recurring — exactly the shape the
+    taxonomy exists to carry — so it is classified AT the raise site. It subclasses RuntimeError
+    so every existing `except RuntimeError` and every existing test still catches it.
+    """
+    def __init__(self, msg, code, klass="STRUCTURAL"):
+        super().__init__(msg)
+        self.code = code
+        self.klass = klass
+
+
 def _payload_ok(path, expect):
     """Is the CACHED file the document we asked for, or an error page wearing its name?
 
@@ -61,6 +78,34 @@ def _payload_ok(path, expect):
     x = open(path, encoding='utf-8', errors='ignore').read()
     return not _ERROR_PAGE.search(x[:4096]) and bool(re.search(expect, x))
 
+def _download(url, dest, expect):
+    """Fetch UNCONDITIONALLY to `dest` and return it. `dest` is written only on success.
+
+    v64 / P8.72. The curl used to write straight over the cache path, so a failed refresh
+    destroyed a payload that was still the best copy on the box. It goes to a `.part` file and is
+    os.replace()d in, which is what lets treasury_series REFUSE a stale month file and still raise
+    the same coded raise on the next run instead of a bare "nothing was cached".
+    """
+    _ensure_cache()
+    part = dest + '.part'
+    try:
+        subprocess.run(['curl', '-sS', '-L', '--fail', '-A', 'Mozilla/5.0', url, '-o', part], check=True)
+    except (subprocess.CalledProcessError, OSError) as e:
+        if os.path.exists(part):
+            os.remove(part)                   # never cache a failure: it is served forever after
+        raise RuntimeError(f"macro: FETCH FAILED for {url} ({type(e).__name__}: {e}). Nothing was "
+                           f"cached. Retry once, or take the documented fallback for this input and "
+                           f"say in the memo that it was unavailable — never continue on None.") from e
+    time.sleep(0.3)
+    if not _payload_ok(part, expect):
+        peek = open(part, 'rb').read(160)
+        os.remove(part)
+        raise RuntimeError(f"macro: {url} returned a payload with no {expect!r} in it — an error or "
+                           f"placeholder page, not the document. First bytes: {peek!r}. It was NOT "
+                           f"cached, so a retry is a real retry.")
+    os.replace(part, dest)
+    return dest
+
 def _fetch(url, name, expect):
     """curl to the cache and return the PATH. `expect` is REQUIRED — an unvalidated cache is
     exactly what P4.22 was, and a default marker would be the same hole with a nicer name."""
@@ -68,22 +113,7 @@ def _fetch(url, name, expect):
     p = os.path.join(_C, name)
     if _payload_ok(p, expect):
         return p
-    try:
-        subprocess.run(['curl', '-sS', '-L', '--fail', '-A', 'Mozilla/5.0', url, '-o', p], check=True)
-    except (subprocess.CalledProcessError, OSError) as e:
-        if os.path.exists(p):
-            os.remove(p)                      # never cache a failure: it is served forever after
-        raise RuntimeError(f"macro: FETCH FAILED for {url} ({type(e).__name__}: {e}). Nothing was "
-                           f"cached. Retry once, or take the documented fallback for this input and "
-                           f"say in the memo that it was unavailable — never continue on None.") from e
-    time.sleep(0.3)
-    if not _payload_ok(p, expect):
-        peek = open(p, 'rb').read(160)
-        os.remove(p)
-        raise RuntimeError(f"macro: {url} returned a payload with no {expect!r} in it — an error or "
-                           f"placeholder page, not the document. First bytes: {peek!r}. It was NOT "
-                           f"cached, so a retry is a real retry.")
-    return p
+    return _download(url, p, expect)
 
 def _get(url, name, expect):
     return open(_fetch(url, name, expect), encoding='utf-8', errors='ignore').read()
@@ -115,6 +145,43 @@ def _as_of_date(as_of, fn):
                      f"Pass T0 (the analysis date) explicitly — on a live run that is today, written "
                      f"down; on a backtest it is the as-of date, and the two must never be confused.")
 
+def _month_end(month):
+    """Last calendar day of a YYYYMM string."""
+    y, m = int(month[:4]), int(month[4:6])
+    return dt.date(y + (m == 12), (m % 12) + 1, 1) - dt.timedelta(days=1)
+
+def _month_file_covers(path, as_of, month):
+    """None if the cached ust_YYYYMM.xml can answer for `as_of`; else why it cannot.
+
+    v64 / P8.72. _fetch re-used ust_YYYYMM.xml whenever the `expect` marker matched, and the
+    marker matches on day 1 of the month. But the treasury monthly file GROWS THROUGH THE MONTH:
+    a cache written on the 5th was served for the rest of that month, and for every later run on
+    the box, so treasury_10y('2026-08-28') returned ('2026-08-04', 4.21) — a print 24 days before
+    as_of — while its own docstring promises "the LAST daily 10-year CMT print AT OR BEFORE
+    as_of" and this function promises "for as_of's month, TRUNCATED AT as_of". The returned list
+    was truncated by the CACHE, not by as_of, and in this module's own fixture the 10-year moves
+    4.10 -> 4.99 inside one month: up to 79bp of risk-free rate into Ke and every DCF.
+
+    The test has two limbs and no magic tolerance:
+      * the file carries a print at or after the coverage deadline — min(as_of, month end) —
+        so nothing between the last print and as_of can be missing; or
+      * the file was FETCHED after the month ended, so it cannot grow again. That is what makes
+        a backtest cheap: the March file downloaded in August is complete by construction, and
+        mtime is the fetch time, not a guess about it.
+    Anything else re-fetches. A re-fetch that cannot happen RAISES in _fetch — it does not serve
+    the short file, because a truncated series reads exactly like a complete one.
+    """
+    end = _month_end(month)
+    deadline = min(as_of, end)
+    prints = re.findall(r'<d:NEW_DATE[^>]*>(\d{4}-\d{2}-\d{2})', open(path, encoding='utf-8', errors='ignore').read())
+    latest = max(prints) if prints else None
+    if latest is not None and latest >= deadline.isoformat():
+        return None
+    if dt.date.fromtimestamp(os.path.getmtime(path)) > end:
+        return None                            # fetched after the month closed: it cannot grow again
+    return (f"its latest <d:NEW_DATE> is {latest or 'absent'} but this call needs coverage through "
+            f"{deadline.isoformat()}, and the {month} file was still growing when it was cached")
+
 def treasury_series(as_of, month=None):
     """[(YYYY-MM-DD, 10-year %)] for as_of's month, TRUNCATED AT as_of. Ascending.
 
@@ -131,9 +198,30 @@ def treasury_series(as_of, month=None):
     """
     a = _as_of_date(as_of, 'treasury_series')
     month = month or a.strftime('%Y%m')
-    x = _get("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml"
-             f"?data=daily_treasury_yield_curve&field_tdr_date_value_month={month}",
-             f"ust_{month}.xml", expect=r'<feed[\s>]|<d:NEW_DATE')
+    url = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml"
+           f"?data=daily_treasury_yield_curve&field_tdr_date_value_month={month}")
+    name, expect = f"ust_{month}.xml", r'<feed[\s>]|<d:NEW_DATE'
+    p = os.path.join(_C, name)
+    # v64 / P8.72. THE CACHE GATE IS HERE, not in _fetch, because the question "is this payload
+    # old?" is only answerable by the caller that knows what as_of it needs. _fetch re-used
+    # ust_YYYYMM.xml on the `expect` marker alone, and that marker matches on day 1 of the month.
+    # A stale-but-valid month file is refused and re-fetched; a re-fetch that cannot happen is a
+    # CODED raise, never a silently truncated series — that is the "a missing input RAISES"
+    # doctrine, and it is load-bearing in the one input that reprices every scenario.
+    stale = _month_file_covers(p, a, month) if _payload_ok(p, expect) else None
+    if stale:
+        try:
+            _download(url, p, expect)
+        except RuntimeError as e:
+            raise MacroRaise(
+                f"treasury_series({month}): the cached {name} is STALE for as_of {a} ({stale}) and "
+                f"the re-fetch FAILED ({str(e)[:120]}). It was NOT served: the treasury monthly file "
+                f"GROWS THROUGH THE MONTH, so serving it returns a print dated before as_of as though "
+                f"it were the last one at or before as_of — in this module's own fixture that is up "
+                f"to 79bp of risk-free rate into Ke and every DCF. Restore the fetch and re-run, or "
+                f"state in the memo which print date was used and why.",
+                code="macro.treasury_cache_stale") from e
+    x = _get(url, name, expect)
     entries = re.findall(r'<entry\b.*?</entry>', x, flags=re.S)
     if not entries and re.search(r'<d:NEW_DATE', x):
         raise RuntimeError(f"treasury_series({month}): the feed carries <d:NEW_DATE> elements but no "
@@ -285,23 +373,36 @@ def ff_industry_beta(industry, years=5, weighting='both', end=None):
                 value_weighted=_beta(vw_h, vw_d, start, stop),
                 equal_weighted=_beta(ew_h, ew_d, start, stop))
 
+# NOT A DISCOUNT-RATE SOURCE (P6.6, v61)
 def peer_betas(overviews):
-    """THIRD industry-beta source: a peer-set beta built from per-company provider betas.
+    """RAISES. The peer-set beta leg is DELETED from the discount rate (P6.6, v61).
 
-    `overviews` is a list of Alpha Vantage COMPANY_OVERVIEW dicts (the MCP call
-    COMPANY_OVERVIEW is NOT premium-gated -- only the time-series endpoints are, which is
-    why v16 struck Alpha Vantage; it is reinstated for this one field). Each supplies
-    `Beta`, `MarketCapitalization` and `Symbol`.
+    It used to be documented here as the "THIRD industry-beta source", returning a peer-set
+    median, equal-weighted mean and value-weighted mean off Alpha Vantage COMPANY_OVERVIEW,
+    with the instruction to "report all three".
 
-    Returns median, equal-weighted mean and VALUE-weighted mean. Report all three: the
-    gap between the equal- and value-weighted figures is the same construction effect that
-    ff_industry_beta() isolates, measured on a named, checkable peer set instead of a
-    49-industry bucket. Name the peers in the memo -- an unnamed peer set is not a source.
+    v64 / P8.75. P6.6 struck this leg from four prose sites — SKILL.md:445, SKILL.md:370,
+    valuation.md §5.3b and data-sources.md §8c row 3 — and marked itself FIXED, but the
+    function went on shipping with the old docstring, so a leg following the CODE built a
+    three-source industry composite where every rule now pins exactly two (`sources.COMPOSITES`
+    composes beta_industry from two legs). A third source moves the mean by (c-(a+b)/2)/3:
+    0.10 of beta at valuation.md:345's own materiality threshold, in a rulebook that prices
+    0.03 of beta as worth pinning. The leg also runs on COMPANY_OVERVIEW, which rule 202 makes
+    POST-LOCK, so it was unreachable at the moment the industry composite is built. A FIXED row
+    with a live counter-example is worse than an OPEN one, so the counter-example is removed:
+    the peer legs are ff_industry_beta() and damodaran_betas(), and this raises if called.
+
+    The function is NOT deleted, deliberately: C11 fails a build on a token that vanishes with
+    no deletion marker, and this raise IS the deletion marker, at the site, where a caller
+    reaching for the old third source lands on it.
     """
-    import statistics as st
-    rows = [(o['Symbol'], float(o['Beta']), float(o['MarketCapitalization']))
-            for o in overviews if o.get('Beta') not in (None, '', 'None')]
-    b = [r[1] for r in rows]; w = [r[2] for r in rows]
-    return dict(n=len(rows), peers=sorted(rows, key=lambda z: -z[2]),
-                median=st.median(b), equal_weighted=st.mean(b),
-                value_weighted=sum(x * y for x, y in zip(b, w)) / sum(w))
+    raise MacroRaise(
+        f"macro.peer_betas is DELETED from the discount rate (P6.6, v61; enforced in code v64 / "
+        f"P8.75) and was called with {len(overviews) if hasattr(overviews, '__len__') else '?'} "
+        f"overview(s). The industry beta has EXACTLY TWO legs — macro.ff_industry_beta (VW and EW) "
+        f"and macro.damodaran_betas — exactly as sources.COMPOSITES composes beta_industry; where "
+        f"they disagree by more than ~0.3, valuation.md §5.3b's print-all-and-treat-the-range-as-a-"
+        f"judgment rule governs, never a third source. COMPANY_OVERVIEW.Beta is POST-LOCK "
+        f"corroboration only (rule 202). Peers are retained for the fundamental cross-check "
+        f"(research.md §1) — that is a different use and it does not run through here.",
+        code="macro.peer_betas_deleted")

@@ -111,6 +111,28 @@ CONTRADICTIONS = [
      ["the gate's nine checks"]),
     ("C12 fences the version header only", "223 (v60)",
      ["the version header may contain NO SECURITY PRICE**, and that is the whole check"]),
+    # v64 additions. P8.66 is the reason this list exists at all: 209a(ii) superseded the
+    # backstop's target in v34 and NOBODY WROTE THE REGRESSION ENTRY, so the dead phrase sat
+    # eighteen lines above its own correction for four releases while the engine did the other
+    # thing. Every rule this release changed gets its entry in the commit that changed it.
+    ("the backstop replaces with the deepest reference", "209a(ii) / v64 P8.66",
+     ["use **the deepest reference that sits below price**"]),
+    ("the bear-exit position term has no lower clamp", "40 / v64 P8.30",
+     ["× min(1, EPS cut ÷ full-scale cut)**"]),
+    # NOT the bare "of the guided expansion assumed achieved" — that phrase is CORRECT live text
+    # in the expansion branch now, and entering it would fail the build on the fix itself.
+    ("the terminal-margin line divides by a giveback", "valuation Rule 4 / v64 P8.68",
+     ["i.e. **n%** of the guided expansion", "**, as a percentage of the gap closed"]),
+    ("the price-history table on the rejected basis", "203 / v64 P8.69",
+     ["| Share price (split-adj) |"]),
+    ("rule 210's compounded example overstated", "210 / v64 P8.33",
+     ["an implied **−55%** total decline"]),
+    ("Factor S's dissolution evidence miscounts the list", "205 / v64 P8.32",
+     ["— four identical —"]),
+    ("the calibration protocol's stale factor count", "backtesting / v64 P8.70",
+     ["quantities: four factor weights"]),
+    ("rule 214's drift evidence overstated 17x", "214 / v64 P8.71",
+     ["Two thousandths, immaterial to any score"]),
 ]
 
 # ---------------------------------------------------------------- C2 · enumerations
@@ -150,13 +172,34 @@ MANDATED = [("primitives", "quarterly"), ("primitives", "stitched_or_raise"),
 # v60: C7, C10 and C12's RUNTIME limb declared no denominator at all, so C0 -- whose whole
 # contract is "a check that examined nothing FAILS" -- could not see them. C10 was in fact
 # examining nothing, for seven releases.
-FLOORS = {"C1 docs": 5, "C2 docs": 5, "C3 docs": 5, "C4 modules named": 5,
-          "C5 mandated calls": 39, "C6 source modules": 12, "C6 fixtures": 8,
+FLOORS = {"C1 docs": 5, "C3 docs": 5,
+          # v64 / P8.60: `C2 docs` was the DOCUMENT count — the same number C1 and C3 declare,
+          # and not a quantity C2's verdict depends on. C2 matching zero enumeration segments
+          # printed PASS with a floor of 5 satisfied by documents it had merely opened. The
+          # floor is now on SEGMENTS MATCHED. It is 1 because the ENUMERATIONS table carries
+          # one entry: the floor states "at least one entry found its anchor", and it rises
+          # with the table, not with the corpus.
+          "C2 enum segments": 1,
+          "C4 modules named": 5, "C5 mandated calls": 39, "C6 source modules": 12, "C6 fixtures": 8,
           "C8 files compared": 60, "C9 pinned fields": 20, "C10 composites": 2,
           "C12 header chars": 400, "C12 runtime chars": 300_000,
           # v61: the register may not quietly shrink. A row deleted is a defect lost,
           # and losing findings between versions is this project's oldest failure.
-          "C14 defects tracked": 85}
+          # v64 / P8.57: this floor was the WHOLE of that protection, and it could not bind —
+          # 85 against a register of 98 is thirteen rows of slack, and only eight rows are
+          # OPEN. Deleting every OPEN row, both BLOCKING ones included, left 90 and the gate
+          # returned PASS. The floor stays as a coarse shrink alarm; the row-level guard is
+          # `C14 prior OPEN rows` below, which compares ID SETS against the previous package.
+          "C14 defects tracked": 85,
+          # The count of previous-release ids actually compared. A comparison that examined
+          # nothing may not print PASS: that is C0's whole contract, and this limb is exactly
+          # the shape of check that had been evading it.
+          # v64 / P8.48: `C14 prior OPEN rows` was the only denominator here, which declared
+          # the size of the OPEN subset and said nothing about the ninety rows the comparison
+          # was not making. The whole-register denominator is the one that binds now; the OPEN
+          # count stays beside it because the OPEN promise is worded separately and is checked
+          # separately, and a reader is entitled to see both numbers.
+          "C14 prior rows compared": 1, "C14 prior OPEN rows": 1}
 
 
 # ---------------------------------------------------------------- C12 · the price-blind wall
@@ -198,12 +241,24 @@ KNOWN_TICKERS = (
 # site says "A PRICE is a currency amount WITH CENTS"; C12's dollar branch demanded `\d{2}`,
 # C12's currency branch allowed `\d{1,2}`, and this pattern demanded `\d{2}` on both. So
 # `$ 1,306.3` in the Phase-0 version header was INVISIBLE to the wall while the identical
-# `USD 1,306.3` failed the build, and C12b saw neither. FactSet renders one-decimal currency
-# amounts -- the shell the v60 comment below quotes -- which is why the currency branch was
-# widened in v60 and the `$` branch was left behind. The decimal class is stated ONCE now.
-# Verified against the shipped v63 corpus: the wider class adds zero hits in 555,505 runtime
-# chars, so it flags nothing that was already there.
-_PRICE = re.compile(r"(?:\$\s*|\b(?:USD|CAD|EUR|GBP)\s*)\d[\d,]*\.\d{1,2}\b")
+# `USD 1,306.3` failed the build, and C12b saw neither. Worse in that direction than in this
+# one: the limb that let a one-decimal quote through is the 555k-char RUNTIME limb, the one
+# that actually stands between a locked valuation and a price. FactSet renders one-decimal
+# currency amounts -- the shell the v60 comment below quotes -- which is why the currency
+# branch was widened in v60 and the `$` branch was left behind. The decimal class is stated
+# ONCE now, and it is one-or-two, NOT one-or-more: a threshold is a round magnitude ($10bn,
+# $50/month) and the trailing \b already refuses "$10.5bn".
+# P1.9 (this regex once carried the very hole it was written to catch) and P2.3 (a regex fix
+# that silently narrowed while its test watched a dead detector) are why the widening was
+# MEASURED rather than argued. Verified against the shipped v63 corpus: the wider class adds
+# ZERO hits in 555,505 runtime characters, on a ticker line or off one, so it flags nothing
+# that was already there.
+# The amount is a NAMED literal, byte-identical to `sources._PRICE_AMOUNT`, and
+# pipeline/test_sources.py asserts the two are equal string-for-string (P8.49). Two copies
+# that merely agree today is exactly how the gate came to refuse a price the RUNTIME wall
+# accepted — the wall has two halves and they must be one predicate.
+_PRICE_AMOUNT = r"\d[\d,]*\.\d{1,2}\b"
+_PRICE = re.compile(r"\$\s*" + _PRICE_AMOUNT + r"|\b(?:USD|CAD|EUR|GBP)\s*" + _PRICE_AMOUNT)
 
 
 def contaminated_names(root):
@@ -268,10 +323,104 @@ def _import_from(root, mod):
     return json.loads(r.stdout), None
 
 
+class GateError(RuntimeError):
+    """The gate could not be run as specified — as distinct from the artifact being bad.
+
+    v64 / P8.57: the new C14 limb reads a SECOND package, and every way that can go wrong used
+    to have no vocabulary here. An unclassified RuntimeError cannot be routed by
+    `interventions.Handler`, so this carries a `.code`; a caller can tell "you pointed me at a
+    package that is not there" (fix the invocation) from "this release deleted an OPEN row"
+    (fix the release). It is raised, never swallowed: a gate that cannot run has not passed."""
+
+    def __init__(self, code, msg):
+        super().__init__(f"{code}: {msg}")
+        self.code = code
+
+
+PREV_PACKAGE_ENV = "STOCK_ANALYSIS_PREV_PACKAGE"
+
+
+def _version_key(path):
+    """(major, minor, ...) from `stock-analysis-vNN[.N].skill`, or None if unparseable."""
+    m = re.search(r"-v([0-9]+(?:\.[0-9]+)*)\.skill$", os.path.basename(path))
+    return tuple(int(x) for x in m.group(1).split(".")) if m else None
+
+
+def _previous_package(package):
+    """The package this release is compared against, and why. Returns (path, reason).
+
+    WHERE IT COMES FROM, AND WHY (v64 / P8.57). C14's new limb needs the PREVIOUS release's own
+    register, and there is exactly one place in this repository that already answers "which
+    package came before this one": release.sh's C11 step, which lists
+    `stock-analysis-v*.skill` NEXT TO THE PACKAGE IT JUST BUILT, drops the one under test and
+    takes the highest version left. This mirrors that rule deliberately — C11 and C14 must
+    judge the SAME PAIR, or the two release-over-release checks are reporting on two different
+    histories and the build's own narration ("no silent loss, against v62") is a lie about C14.
+    Discovery is therefore relative to the package under test, not to the working tree: rule
+    219 says the gate looks at packages, and a working-tree-relative search would have found
+    whatever happened to be lying in the repo.
+
+    `STOCK_ANALYSIS_PREV_PACKAGE` overrides it for a caller that knows better (a test, a
+    re-gate of an old artifact). An override that names a file which is not there RAISES — it
+    does NOT quietly fall back to discovery, because the whole failure mode this limb exists to
+    stop is a comparison that silently examined nothing.
+    """
+    if PREV_PACKAGE_ENV in os.environ:
+        p = os.environ[PREV_PACKAGE_ENV]
+        if not os.path.isfile(p):
+            raise GateError("C14-PREV-NOT-FOUND",
+                            f"{PREV_PACKAGE_ENV}={p!r} names no file. Point it at the previous "
+                            f"release's .skill, or unset it to let the gate find the package "
+                            f"beside the one under test.")
+        return p, f"{PREV_PACKAGE_ENV}={os.path.basename(p)}"
+    if not package:
+        return None, ("no package under test — the gate is inspecting a working tree, which is "
+                      "not a release verdict for anything")
+    here = os.path.dirname(os.path.abspath(package))
+    mine = os.path.realpath(package)
+    cands = [(k, p) for p in sorted(glob.glob(os.path.join(here, "stock-analysis-v*.skill")))
+             for k in [_version_key(p)]
+             if k is not None and os.path.realpath(p) != mine]
+    if not cands:
+        return None, (f"no other stock-analysis-v*.skill sits beside {os.path.basename(package)} "
+                      f"in {here} — there is no previous register to compare against")
+    return max(cands)[1], f"highest-versioned sibling in {here}"
+
+
+def _register_rows(root, whose):
+    """The defect register AS SHIPPED IN THAT PACKAGE, or a raise naming which package failed.
+
+    v64 / P8.57: read in a subprocess for the same reason `_import_from` does — this file's own
+    directory is on sys.path[0] and would otherwise answer with the DEVELOPER'S register, which
+    is the exact substitution rule 219 exists to forbid, and which would make the comparison
+    compare the working tree with itself.
+    """
+    path = os.path.join(root, "pipeline", "defects.py")
+    if not os.path.exists(path):
+        raise GateError("C14-REGISTER-ABSENT",
+                        f"{whose} carries no pipeline/defects.py. If that package predates the "
+                        f"register, gate against one that does not; if it does not, the "
+                        f"register was deleted and that is the finding.")
+    code = ("import sys, json;"
+            f"sys.path[:] = [{os.path.join(root, 'pipeline')!r}];"
+            "import defects as X;"
+            "print(json.dumps(X.DEFECTS))")
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        raise GateError("C14-REGISTER-UNREADABLE",
+                        f"{whose}'s pipeline/defects.py did not import: "
+                        f"{(r.stderr.strip().splitlines() or ['no stderr'])[-1][:160]}")
+    return json.loads(r.stdout)
+
+
 def check(package=None, root=None, tree=TREE, verbose=True):
     """Run the gate. `package` is the .skill under test and is REQUIRED for a real verdict:
     without it the gate can only inspect a working tree, which is not what ships."""
-    fails, counts, tmp = [], {}, None
+    # `skipped` — a limb that COULD NOT RUN, with the reason. v64 / P8.57: the C14 comparison
+    # needs a second package, and a gate run standalone may not have one. A limb in here is
+    # neither PASS nor FAIL: C0 prints it as SKIP with its reason and the verdict banner
+    # repeats the count, so "nothing was compared" can never read as "nothing was wrong".
+    fails, counts, skipped, tmp = [], {}, {}, None
 
     def say(s):
         if verbose:
@@ -287,7 +436,14 @@ def check(package=None, root=None, tree=TREE, verbose=True):
 
     try:
         docs = _docs(root)
-        counts["C1 docs"] = counts["C2 docs"] = counts["C3 docs"] = len(docs)
+        # v64 / P8.60: `C2 docs` used to be assigned here alongside C1 and C3, which meant C0's
+        # declared denominator for C2 was THE NUMBER OF DOCUMENTS OPENED — a quantity C2's own
+        # verdict does not depend on. C2's pattern is case-sensitive and anchored on one
+        # sentence; lower-case that sentence and C2 matches zero segments, examines nothing,
+        # and prints PASS while C0 prints "C2 docs 12 (floor 5)" beside it. C2 now declares
+        # `C2 enum segments` — what it actually looked at — and the doc count stays only as
+        # C1's and C3's, which is whose it always was.
+        counts["C1 docs"] = counts["C3 docs"] = len(docs)
 
         say("\nC1  contradictions — a rule changed and its old text survived")
         for label, rule, phrasings in CONTRADICTIONS:
@@ -304,19 +460,26 @@ def check(package=None, root=None, tree=TREE, verbose=True):
                 fails.append(("C1", label, live))
 
         say("\nC2  enumerations that must be complete wherever they appear")
+        segments = 0
         for label, members, pattern in ENUMERATIONS:
-            bad = []
+            bad, hits = [], 0
             for path, text in docs.items():
                 for m in re.finditer(pattern, text):
+                    hits += 1
                     seg = m.group(0)
                     missing = [x for x in members if x not in seg]
                     if missing:
                         bad.append(f"{path}: missing {missing} in '{seg[:60]}...'")
-            say(f"  {'PASS' if not bad else 'FAIL'}  {label}")
+            segments += hits
+            say(f"  {'PASS' if not bad else 'FAIL'}  {label}  ({hits} segment(s) examined)")
             for h in bad[:3]:
                 say(f"          {h}")
             if bad:
                 fails.append(("C2", label, bad))
+        # The denominator C0 must see: a list that appears NOWHERE cannot be incomplete, so an
+        # enumeration check with zero matched segments is the vacuous pass P1.1 and P1.8 exist
+        # for, one check further along (v64 / P8.60).
+        counts["C2 enum segments"] = segments
 
         say("\nC3  explicit deletions must not appear as live text")
         for label, phrase in DELETIONS:
@@ -487,7 +650,8 @@ def check(package=None, root=None, tree=TREE, verbose=True):
         # Currency-coded amounts count as well: `USD 63,410.2` is a quote wearing a hat.
         # v64 / P8.25: this limb held its OWN two regexes, whose decimal classes disagreed with
         # each other and with C12b's -- `$ 1,306.3` passed the header wall, `USD 1,306.3` on the
-        # same line failed the build. Both limbs now read the single `_PRICE` above.
+        # same line failed the build. Both limbs now read the single `_PRICE` above; there is
+        # one definition of "a price" in the module and no second copy left to drift.
         prices = _PRICE.findall(hdr_txt)
         say(f"  {'PASS' if not prices else 'FAIL'}  {len(hdr_txt):,} header chars scanned; "
             f"security prices: {sorted(set(prices)) or 'none'}")
@@ -520,13 +684,13 @@ def check(package=None, root=None, tree=TREE, verbose=True):
             bad_reg.append(f"defects register unimportable: {rerr[:60]}")
             counts["C14 defects tracked"] = 0
         else:
-            code = ("import sys, json;"
-                    f"sys.path[:] = [{os.path.join(root,'pipeline')!r}];"
-                    "import defects as X;"
-                    "print(json.dumps(X.DEFECTS))")
-            r = subprocess.run([sys.executable, "-c", code], capture_output=True,
-                               text=True, timeout=60)
-            rows = json.loads(r.stdout) if r.returncode == 0 else []
+            # v64 / P8.57: the reader here used to substitute an EMPTY LIST whenever the
+            # subprocess exited non-zero. A register that crashed on read therefore became a
+            # register with no rows — no duplicate ids, no FIXED row missing a test, no OPEN
+            # row to lose — so C14 printed "PASS 0 defects tracked" and only C0's floor stood
+            # between that and a shipped release. It raises now, named, and the raise IS the
+            # finding: a register that cannot be read has not been checked.
+            rows = _register_rows(root, os.path.basename(package) if package else f"tree {root}")
             counts["C14 defects tracked"] = len(rows)
             seen = set()
             for d in rows:
@@ -550,6 +714,83 @@ def check(package=None, root=None, tree=TREE, verbose=True):
                          if d["status"] == "OPEN" and d["severity"] == "BLOCKING")
             say(f"  {'PASS' if not bad_reg else 'FAIL'}  {len(rows)} defects tracked · "
                 f"{nfix} FIXED with a named test · {nopen} OPEN ({nblock} BLOCKING)")
+
+            # ---- v64 / P8.57 · THE OPEN-ROW SET, AGAINST THE PREVIOUS RELEASE'S OWN REGISTER
+            # CLAUDE.md and this register's own docstring both promise that a row marked OPEN,
+            # deleted, FAILS THE BUILD. Nothing enforced it. The whole protection was C0's
+            # floor on the TOTAL row count -- 85 against a register of 98, thirteen rows of
+            # slack, when only eight rows are OPEN -- so the guard could not bind: deleting
+            # every OPEN row, both BLOCKING ones included, left 90 rows and the gate returned
+            # PASS. Reproduced against the real v63 package. C11 was no help either; DEFECTS is
+            # a list of calls, not one of REGISTRY_DICTS, and a row id matches none of its
+            # PATTERNS.
+            # A count cannot see a deletion. An ID SET can: a row legitimately leaving OPEN
+            # does so by becoming FIXED or SUPERSEDED, and both keep the row -- so every id
+            # that was OPEN in the previous package must still be SOMEWHERE in this one,
+            # whatever its status. Absent means deleted, and deleted is the finding.
+            # v64 / P8.48: the comparison landed for P8.57 covering the OPEN rows ONLY, and that
+            # left the other ninety rows guarded by nothing but the coarse total-count floor
+            # this limb was written because it could not bind. A FIXED row IS the record that a
+            # repair has a test — id, test file and probe string — so deleting one deletes the
+            # only thing C14 checks a repair against, and the row's own claim with it. Every id
+            # in the previous register is compared now, whatever its status. The two failures
+            # stay worded apart: an OPEN row deleted breaks the promise CLAUDE.md makes in so
+            # many words, a FIXED or SUPERSEDED row deleted breaks the register's other one,
+            # and a message that blurred them would leave the reader guessing which.
+            prev_pkg, prev_why = _previous_package(package)
+            if prev_pkg is None:
+                counts["C14 prior rows compared"] = counts["C14 prior OPEN rows"] = 0
+                skipped["C14 prior rows compared"] = prev_why
+                skipped["C14 prior OPEN rows"] = prev_why
+                say(f"  SKIP  the previous-release OPEN-row comparison DID NOT RUN: {prev_why}. "
+                    f"Nothing here can see an OPEN row deleted, so the register is UNVERIFIED "
+                    f"for this run — set {PREV_PACKAGE_ENV} or gate beside the prior package.")
+            else:
+                proot, ptmp = _extract(prev_pkg)
+                try:
+                    prev_rows = _register_rows(proot, os.path.basename(prev_pkg))
+                finally:
+                    shutil.rmtree(ptmp, ignore_errors=True)
+                pname = os.path.basename(prev_pkg)
+                # d["status"] indexed, never .get: a prior row with no status is a broken
+                # register, and guessing a status for it would be inventing the very fact the
+                # comparison turns on.
+                prev_status = {d["id"]: d["status"] for d in prev_rows}
+                prev_open = sorted(i for i, s in prev_status.items() if s == "OPEN")
+                prev_ids = sorted(prev_status)
+                counts["C14 prior rows compared"] = len(prev_ids)
+                counts["C14 prior OPEN rows"] = len(prev_open)
+
+                lost_open = [i for i in prev_open if i not in seen]
+                lost_other = [i for i in prev_ids if i not in seen and i not in prev_open]
+                for i in lost_open:
+                    bad_reg.append(
+                        f"{i}: was OPEN in {pname} and is GONE from "
+                        f"this register — a row leaves OPEN by becoming FIXED or "
+                        f"SUPERSEDED, which keeps it visible; deleting it loses the defect")
+                for i in lost_other:
+                    bad_reg.append(
+                        f"{i}: stood in {pname} as {prev_status[i]} and is GONE from this "
+                        f"register — a row may change status, it may not disappear. A FIXED "
+                        f"row is the record that the repair has a test, and C14 cannot check "
+                        f"a test it can no longer see named")
+                say(f"  {'PASS' if not (lost_open or lost_other) else 'FAIL'}  "
+                    f"{len(prev_ids)} row(s) in {pname} ({prev_why}); still present here: "
+                    f"{len(prev_ids) - len(lost_open) - len(lost_other)}; "
+                    f"DELETED: {sorted(lost_open + lost_other) or 'none'}")
+                if not prev_open:
+                    # Not a pass and not a failure: the prior register had nothing OPEN to
+                    # lose. Saying so beats a floor that fails a release for a clean history --
+                    # a gate that cries wolf is a gate people learn to bypass (P7.7). The
+                    # WHOLE-SET line above still binds, so the register is not unwatched here;
+                    # only this one sub-limb has nothing to look at (v64 / P8.48).
+                    skipped["C14 prior OPEN rows"] = (
+                        f"{pname} carries {len(prev_rows)} row(s), none OPEN")
+                    say(f"  SKIP  {pname} has no OPEN rows to compare "
+                        f"against ({len(prev_rows)} rows read)")
+                else:
+                    say(f"  {'PASS' if not lost_open else 'FAIL'}  {len(prev_open)} of them "
+                        f"OPEN; DELETED: {lost_open or 'none'}")
             for h in bad_reg[:5]:
                 say(f"          {h}")
         if bad_reg:
@@ -558,6 +799,12 @@ def check(package=None, root=None, tree=TREE, verbose=True):
         say("\nC0  vacuity guard — did each check actually examine anything?")
         thin = []
         for k, floor in FLOORS.items():
+            # v64 / P8.57: a limb that could not run at all is reported as SKIP, not scored
+            # against its floor. It is still printed, by name, with the reason — the one thing
+            # a limb that examined nothing may never be is invisible.
+            if k in skipped:
+                say(f"  SKIP  {k:22s}  --  {skipped[k]}")
+                continue
             n = counts.get(k, 0)
             mark = "PASS" if n >= floor else "FAIL"
             say(f"  {mark}  {k:22s} {n:3d}  (floor {floor})")
@@ -567,7 +814,14 @@ def check(package=None, root=None, tree=TREE, verbose=True):
             fails.append(("C0", "a check examined too little to mean anything", thin))
 
         say("\n" + "=" * 62)
-        say(f"  CONSISTENCY GATE: {'PASS' if not fails else 'FAIL — ' + str(len(fails)) + ' problem(s)'}")
+        # v64 / P8.57: the banner used to say PASS or FAIL and nothing else, so a limb that had
+        # not run left no trace in the one line a reader actually reads. A skipped limb is
+        # named here as well as at C0.
+        verdict = 'PASS' if not fails else 'FAIL — ' + str(len(fails)) + ' problem(s)'
+        if skipped:
+            verdict += (f"  [{len(skipped)} limb(s) SKIPPED, NOT VERIFIED: "
+                        + ", ".join(sorted(skipped)) + "]")
+        say(f"  CONSISTENCY GATE: {verdict}")
         say("=" * 62)
         return fails
     finally:

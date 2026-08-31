@@ -320,10 +320,24 @@ def fy_containing(d, month):
     and the annual cross-check still passed at 1.5%, so a 2.9% error in the year-1 anchor
     arrived stamped 'verified'. A check that agrees while the inputs beneath it disagree
     is the exact failure species this project has failed three acceptance tests on.
+
+    IT SNAPPED TO THE MONTH END WITH NO DRIFT ALLOWANCE, WHICH PUT A JANUARY-CROSSING
+    FISCAL YEAR END A WHOLE YEAR OUT (v64 / P8.64). The lattice point is a calendar month
+    end, but a 52/53-week filer's year end wanders either side of it — JNJ closed FY2025 on
+    2026-01-03 — and `d <= end` sent that date to 2026-12-31, twelve months from the year
+    it ends, while its own quarters mapped to 2025-12-31. Nothing matched anything and
+    drop_ytd_stubs' V3 never fired. A date falling within FY_END_TOL_DAYS AFTER a lattice
+    point now belongs to the year ending at that point — the same drift allowance
+    quarters_of_fy already applies, so the two functions agree about where a year ends.
+    Dates more than a week past a month end are unaffected: 2025-11-30 on an August filer
+    still belongs to FY2026, and 2026-09-30 still belongs to FY2027.
     """
     d = _d(str(d))
+    prev = _last_day(d.year - 1, month)
+    if (d - prev).days <= FY_END_TOL_DAYS:
+        return prev
     end = _last_day(d.year, month)
-    return end if d <= end else _last_day(d.year + 1, month)
+    return end if (d - end).days <= FY_END_TOL_DAYS else _last_day(d.year + 1, month)
 
 
 FY_END_TOL_DAYS = 7            # a 52/53-week year end drifts up to a week either side
@@ -354,10 +368,13 @@ def quarters_of_fy(qdates, fy_end, month=None):
     64-day margin, so no widening of the tolerance is being traded against correctness.
     `month` is still accepted for compatibility and is deliberately NOT consulted —
     reading a calendar month instead of the filer's own reported end IS the defect.
-    (fy_containing() itself is unchanged and still returns a month end. drop_ytd_stubs()
-    keeps using it because it maps BOTH sides of its comparison through the same function,
-    so the drift cancels there; here only one side was mapped, which is why only here it
-    could never match.)
+    (fy_containing() still returns a month END — the lattice point — but it now allows the
+    same FY_END_TOL_DAYS of drift on the way in, because a January-crossing year end was
+    landing a full year away from its own quarters. THE PARENTHESIS HERE USED TO EXCUSE
+    drop_ytd_stubs on the ground that it "maps BOTH sides of its comparison through the
+    same function, so the drift cancels there". It did not: it compared the row's RAW date
+    against a mapped one, which is v64 / P8.64, and the excuse is what stopped anyone
+    looking. Both of its sides are mapped now.)
     """
     fy = _d(str(fy_end))
     lo = fy - _dt.timedelta(days=FY_QUARTER_SPAN_DAYS)
@@ -619,13 +636,28 @@ def anchor_from_quarters(estimates, fy_label=None, as_of=None):
 # ---------------------------------------------------- V2 · split conventions
 
 def normalize_estimate_history(rows, split_effectives, date_key="fiscalDateEnding",
-                               value_keys=("estimatedEPS", "reportedEPS")):
+                               value_keys=("estimatedEPS", "reportedEPS"),
+                               published_key="reportedDate"):
     """Rescale per-share history onto the CURRENT convention using tagged split factors
-    and the period date — never a ratio between consecutive periods, which cannot
+    and the FILED-DATE LATTICE — never a ratio between consecutive periods, which cannot
     distinguish a split from a real earnings move (the CAT/FAST lesson).
 
     split_effectives: [(EX_DATE, factor)] — EXACTLY TWO ELEMENTS PER ENTRY, factor > 1 for
     a forward split.
+
+    IT CUT ON THE ROW'S FISCAL PERIOD END, NOT ON THE DATE THE ROW WAS PUBLISHED (v64 /
+    P8.63). A quarter's estimate and actual are printed on the convention in force when
+    the vendor PUBLISHES them, which is the reportedDate, and every split leaves exactly
+    one row whose period ends before the ex-date and whose publication falls after it —
+    always the first row already restated onto the new convention. That row was divided by
+    the full factor a SECOND time. GOOGL's 20:1 went ex 2022-07-18; its 2022-06-30 row
+    carries estimatedEPS 1.3000 POST-SPLIT (reportedDate 2022-07-26, reportedEPS 1.21) and
+    came out as 0.065, twenty times wrong, in the surprise record the year-1 bias term is
+    measured on. V2 in this module's header says "filed-date lattice, never a ratio" and
+    the period end is neither. `published_key` is the discriminator now, and a row that
+    carries no publication date RAISES (`consensus.publication_row_undated`): a split
+    history cannot be placed on the lattice without one, and guessing with the period end
+    is the defect itself.
 
     THE PARAMETER WAS NAMED `split_events` AND ACCEPTED ANY TUPLE SHAPE, WHICH MADE THE
     ONE OBVIOUS INTEGRATION IN THE PACKAGE A TRAP (P5.13). The only producer of split
@@ -671,11 +703,32 @@ def normalize_estimate_history(rows, split_effectives, date_key="fiscalDateEndin
     for r in rows:
         r = dict(r)
         d = r.get(date_key)
-        if not d:
-            out.append(r); continue
+        # v64 / P8.63: the cut was `if str(d)[:10] < eff`, d being the row's fiscal PERIOD
+        # END, and a row with no period end was passed through unrescaled. Both are wrong
+        # for the same reason: what settles a row's split convention is WHEN THE VENDOR
+        # PUBLISHED IT. The period end is now carried for the `touched` record only, and
+        # the lattice cut is on the publication date, which is REQUIRED — never defaulted
+        # back to the period end, which is how GOOGL 2022-06-30 got halved twenty times.
+        pub = r.get(published_key)
+        try:
+            pub_d = _d(str(pub))
+        except (TypeError, ValueError):          # absent, empty, or not a date at all
+            pub_d = None
+        if pub_d is None:
+            raise SourcingRaise(
+                f"a per-share history row (period {d!r}) carries no readable "
+                f"'{published_key}' (got {pub!r}), so "
+                f"it cannot be placed on the filed-date lattice against split ex-date(s) "
+                f"{[e for e, _ in ev]} — and its fiscal period end is NOT a substitute: the "
+                f"one quarter per split that ends before the ex-date and is published after "
+                f"it is already on the new convention, and cutting on the period end divides "
+                f"it by the whole factor a second time (GOOGL 2022-06-30, 1.30 -> 0.065). "
+                f"Supply the publication date on every row, or name the key that carries it "
+                f"with published_key=",
+                "STRUCTURAL", "consensus", code="consensus.publication_row_undated")
         factor = 1.0
         for eff, f in ev:
-            if str(d)[:10] < eff:
+            if pub_d < _d(eff):
                 factor *= f
         if factor != 1.0:
             for k in value_keys:
@@ -696,6 +749,11 @@ def drop_ytd_stubs(annual_rows, quarterly_rows, value_key="reportedEPS",
     ROL's newest annualEarnings row is 2026-06-30 -> 0.56, which equals Q1+Q2
     (0.24+0.32) on a December filer. Test: does the row equal the sum of the quarters
     that share its fiscal year and end on or before it, with FEWER than four of them?
+
+    The row is then classified `annual.ytd_stub` (the year is not finished) or
+    `annual.quarter_missing` (the row IS the year end and the vendor has lost a quarter),
+    and 197c raises on the second only — see the comment at the classification below for
+    what v64 / P8.64 was doing to that split on any filer whose year end drifts.
     """
     qs = {}
     for r in quarterly_rows:
@@ -719,14 +777,29 @@ def drop_ytd_stubs(annual_rows, quarterly_rows, value_key="reportedEPS",
                 # and silently reported the short sum as the full year". Both must leave the
                 # annual array; only the second is a data defect, and only the second says
                 # anything about the quarterly record the bias term is measured on.
-                partial_year = d < str(fy)
+                #
+                # v64 / P8.64: this read `partial_year = d < str(fy)` — the row's RAW date
+                # against a date that had been through fy_containing(), so only ONE side of
+                # the comparison was normalised. On a 52/53-week filer the raw end is never
+                # the month end its own fiscal year maps to, so `d < fy` was TRUE for every
+                # row including the ones that ARE the year end: an FY ending 2026-12-26 with
+                # a quarter the vendor had lost came out `annual.ytd_stub`, and 197c only
+                # RAISES on `annual.quarter_missing`, so the understated year passed as an
+                # unfinished one. The two sides are both real dates on the same lattice now,
+                # compared with the same 53rd-week drift allowance the lattice itself uses.
+                partial_year = (fy - _d(d)).days > FY_END_TOL_DAYS
                 dropped.append(dict(
                     period=d, value=v, quarters=len(same), matches_sum=round(partial, 6),
                     fy_end=str(fy),
                     reason="annual.ytd_stub" if partial_year else "annual.quarter_missing",
                     detail=(f"period ends {4 - len(same)} quarter(s) before the fiscal year "
                             f"end {fy} — a year-to-date partial") if partial_year else
-                           (f"row IS the fiscal year end {fy}, but only {len(same)} quarters "
+                           # v64 / P8.64: this said "the fiscal year end {fy}" and printed the
+                           # LATTICE point, so on the filer this branch now reaches at all the
+                           # message named 2026-12-31 for a year that ends 2026-12-26. The
+                           # recorded end leads and the lattice point follows it in brackets.
+                           (f"row IS the fiscal year end {d} (the year ending on the {fy} "
+                            f"lattice point), but only {len(same)} quarters "
                             f"({', '.join(same)}) exist in the record and they sum to it — the "
                             f"vendor's annual figure inherits its own missing quarter and is "
                             f"understated by one")))
@@ -810,16 +883,27 @@ def bias_and_resolution(quarterly_rows, as_of, window=BIAS_WINDOW):
     # anchor of one of the ten names SKILL.md:598 names for 197c, decided by a JSON encoder.
     #
     # TWO SEPARATE QUESTIONS WERE COLLAPSED INTO ONE `min`, and both halves are restored:
-    #   1. What does the vendor quote each FIELD to? The finest print of that field in the
-    #      window (_field_tick) — a print is a lower bound on precision and never an upper
-    #      one, so max is the only defensible reduction and a formatting artefact can no
-    #      longer reach it. A vendor genuinely quoting to the dollar prints no fractional
-    #      digit anywhere and still reads as tick 1.0.
+    #   1. What does the vendor quote each FIELD to? (_field_tick, per field.)
     #   2. Which field's tick binds the SURPRISE? The coarser of the two, because a
     #      difference of rounded numbers carries the rounding of the coarser term. That is
     #      what the `min` was for and it is kept — but it now ranges over two per-field
     #      window estimates, not over sixteen individual strings.
-    # On WSO that is min(max est dp 4, max act dp 2) = 2. It is measured on the rows the
+    #
+    # MERGE NOTE (the two legs of pass 5 both fixed this and disagreed on question 1).
+    # One leg took the FINEST print of the field: a print is a lower bound on precision and
+    # never an upper one, so max is the only defensible reduction and a formatting artefact
+    # cannot reach it. The other leg took the MODE, with the counter-example that max is
+    # min's mistake in the other direction — this very window carries one estimatedEPS
+    # printed "2.1895", and a field-max would assert a $0.0001 tick on a name the vendor
+    # prints to the cent fifteen times in sixteen, which is asserting BELOW the resolution.
+    # Both counter-examples are real and both legs shipped a test. The mode answers both:
+    # it is what the vendor prints FOR THE NAME (SKILL.md:618, V4), a single stripped zero
+    # cannot drag it down and a single fine print cannot drag it up. Ties break to the
+    # COARSER print, which is the conservative side of a floor. Question 2's cross-field
+    # `min` is kept on top of it, so a field the vendor genuinely quotes coarsely still
+    # binds the difference. Both legs' test blocks pass against this and are both kept.
+    #
+    # On WSO that is min(mode est dp 2, mode act dp 2) = 2. It is measured on the rows the
     # bias is actually measured on (`measured`), not on `rows`, for the same reason P5.6
     # moved the MIN_SURPRISES floor there.
     est_dp = [_printed_decimals(r["estimatedEPS"]) for r in measured]
@@ -834,7 +918,16 @@ def bias_and_resolution(quarterly_rows, as_of, window=BIAS_WINDOW):
             f"the bias has no resolution floor and must not be asserted against one. Supply "
             f"the printed values, not parsed floats stripped of their formatting",
             "STRUCTURAL", "consensus", code="consensus.resolution_unmeasurable")
-    decimals = min(max(est_dp), max(act_dp))
+
+    def _field_tick(dps):
+        """The decimal granularity the vendor prints for ONE field over the window: the
+        MODE, ties to the coarser print. See the merge note above for why neither the
+        coarsest (min, the defect) nor the finest (max) print is the answer."""
+        counts = {d: dps.count(d) for d in set(dps)}
+        top = max(counts.values())
+        return min(d for d, c in counts.items() if c == top)
+
+    decimals = min(_field_tick(est_dp), _field_tick(act_dp))
     tick = 10 ** (-decimals)
     scale = mean(abs(_f(r["estimatedEPS"])) for r in rows if _f(r["estimatedEPS"]))
     resolution = (tick / 2) / scale if scale else float("inf")

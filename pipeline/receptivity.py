@@ -197,6 +197,19 @@ def read_short_interest(payload, adv_shares=None):
 
 
 # ---------------------------------------------------------------- input 1 · estimate revisions
+# MERGE NOTE (the two legs of pass 5 both fixed P8.24 and disagreed on the REFUSAL SHAPE).
+# The other leg made every refusal a coded `Raise` — no_consensus_average, drift_no_base,
+# drift_straddles_zero — on the `no_days_to_cover` precedent (v61/P5.12): "a None inside a
+# complete-looking dict is not a way to say so". Two things decide it the other way here.
+# (1) A raise out of `read_revisions` kills BREADTH with it, and breadth, not drift, is the
+# reading rule 200 asks for — trading one loss for another. P5.12's objection was to an
+# UNEXPLAINED None, and `drift_basis` answers it directly: NO DATA / REFUSED / NOT COMPUTED
+# are distinguishable by name, so no caller can read this None as a zero. (2) The other leg
+# refuses EVERY sign straddle, including +0.50 -> -0.10, where the base is a real positive
+# estimate and -120% is an ordinary percent change; refusing it asserts less than the data
+# supports. Its opposite claim — that the drift belongs behind a routable code, and that a
+# positive-base crossing is not assertable either — is NOT discarded: it is registered as
+# P8.79, with the leg's own evidence, and it is the row to settle next pass.
 # v64 · P8.24. THE DRIFT WAS ONE INLINE EXPRESSION IN `read_revisions`, DIVIDING BY A SIGNED
 # BASE BEHIND A TRUTHINESS GUARD, and it was wrong in three separate ways.
 #   * THE DENOMINATOR WENT NEGATIVE. On a loss-making name -- avg30 = -1.00 improving to

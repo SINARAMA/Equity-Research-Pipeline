@@ -168,5 +168,64 @@ lax = R.receptivity(revisions=b, strict=False)
 ok(lax["weight"] == "half" and set(lax["missing"]) == {"short", "percentile"},
    "non-strict names exactly what is still missing")
 
+print("\n-- v64 · P8.24: the 30-day drift on a LOSS-MAKING name")
+# A negative denominator inverted the reading, so the one class of name where an estimate
+# revision matters most read exactly backwards — and plausibly.
+_dr = lambda avg, avg30: {"payload": {"estimates": [
+    {"horizon": "fiscal year", "date": "2026-12-31",
+     "eps_estimate_revision_up_trailing_30_days": 3,
+     "eps_estimate_revision_down_trailing_30_days": 1,
+     "eps_estimate_analyst_count": 20,
+     "eps_estimate_average": avg, "eps_estimate_average_30_days_ago": avg30}]}}
+_read = lambda avg, avg30: R.read_revisions(_dr(avg, avg30), as_of="2026-08-30")
+ok(_read(-0.40, -0.50)["drift"] == 0.2,
+   "P8.24  a loss narrowing -0.50 -> -0.40 is a 20% IMPROVEMENT, +0.20 — it published -0.20",
+   str(_read(-0.40, -0.50)["drift"]))
+ok(_read(-0.50, -0.40)["drift"] == -0.25,
+   "P8.24  a loss widening -0.40 -> -0.50 is a 25% DETERIORATION, -0.25 — it published +0.25",
+   str(_read(-0.50, -0.40)["drift"]))
+ok(_read(2.50, 2.00)["drift"] == 0.25,
+   "P8.24  the profitable control 2.00 -> 2.50 is unchanged at +0.25",
+   str(_read(2.50, 2.00)["drift"]))
+# THE SECOND LEG RAISED HERE; THE MERGE KEPT THE REFUSAL AS A NAMED None (row P8.79 carries
+# the losing argument and its evidence). Its four CASES are real either way and are kept, tested
+# against the shape that shipped: a refusal is None with a `drift_basis` that says which refusal
+# it is, so no caller can read it as a zero and none of them silently returns a number.
+_sw = _read(0.10, -0.10)
+ok(_sw["drift"] is None and _sw["drift_basis"].startswith("REFUSED")
+   and "crossed zero" in _sw["drift_basis"],
+   "P8.24  a swing to profit -0.10 -> +0.10 crosses zero off a LOSS base and is REFUSED BY "
+   "NAME; it used to publish -2.00, wrong in sign and meaningless in magnitude",
+   f'{_sw["drift"]!r} / {_sw["drift_basis"][:60]}')
+_sd = _read(-0.10, 0.10)
+ok(_sd["drift"] is not None and abs(_sd["drift"] + 2.0) < 1e-9,
+   "P8.24  the swing INTO loss off a POSITIVE base is a real percent change, -2.00, and is "
+   "published — this is where the two legs of pass 5 disagreed and P8.79 records it: the base "
+   "0.10 is a genuine positive estimate, so the ratio means what it says",
+   str(_sd["drift"]))
+_zb = _read(0.30, 0.0)
+ok(_zb["drift"] is None and _zb["drift_basis"].startswith("REFUSED"),
+   "P8.24  a zero base is not a base — the ratio is refused by name, not guessed",
+   str(_zb.get("drift_basis"))[:60])
+_ab = _read(0.30, None)
+ok(_ab["drift"] is None and _ab["drift_basis"].startswith("NO DATA")
+   and "30_days_ago" in _ab["drift_basis"],
+   "P8.24  and an ABSENT 30-days-ago average is NO DATA, named as such and distinguishable "
+   "from a refusal and from a zero — the field it is missing is in the string",
+   str(_ab.get("drift_basis"))[:70])
+_z0 = _read(0.30, 0.30)
+_z0b = _z0["drift_basis"] if "drift_basis" in _z0 else "(no drift_basis published)"
+ok(_z0["drift"] == 0.0 and "avg30" in _z0b,
+   "P8.24  a GENUINELY ZERO drift is a real 0.0 with its basis named — the caller can tell it "
+   "from 'not computable', which is the whole point", _z0b)
+_zr = R.read_revisions({"payload": {"estimates": [
+    {"horizon": "fiscal year", "date": "2026-12-31",
+     "eps_estimate_revision_up_trailing_30_days": 0,
+     "eps_estimate_revision_down_trailing_30_days": 0,
+     "eps_estimate_analyst_count": 20}]}}, as_of="2026-08-30")
+_zrb = _zr["drift_basis"] if "drift_basis" in _zr else "(no drift_basis published)"
+ok(_zr["drift"] is None and "NOT COMPUTED" in _zrb,
+   "P8.24  the no-revisions branch says WHY its drift is None instead of just being None", _zrb)
+
 print(f"\n  test_receptivity: {P}/{P+F}")
 sys.exit(1 if F else 0)

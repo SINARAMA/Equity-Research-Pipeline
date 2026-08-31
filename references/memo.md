@@ -87,7 +87,7 @@ Mark the column header where a whole period shares one (`FY2026E`), and the indi
 
 | | At all-time high (date) | Latest | Change |
 |---|---|---|---|
-| Share price (split-adj) | | | |
+| Share price (raw close, severed per 216) | | | |
 | Diluted shares | | | |
 | Market cap (computed) | | | |
 | Revenue (TTM) | | | |
@@ -95,6 +95,8 @@ Mark the column header where a whole period shares one (`FY2026E`), and the indi
 | Multiple (P/E or EV/EBITDA, as of then) | | | |
 | Sector index or named peer | | | |
 | Broad index | | | |
+
+*(v64 / P8.69: the all-time-high row read ~~Share price (split-adj)~~ — the basis rule 203 **measured and rejected**. `field='a'` (adjusted) reproduced NONE of the eight controls, understated every depth, moved a control name's all-time high by **−5.4%** — the very number this row prints — and dropped its episode count from three to two, which is one leg of rule 209's drawdown analogue and of the Risk Class σ test. §3's anchor line thirty-five lines above this table was corrected to the raw close in v61 / P6.16 and this row was not, so a single memo carried both bases and the delivered table carried the rejected one. A genuine split is handled by rule 216 — stamped, dated against the `SPLITS` endpoint and **SEVERED at the ex-date, never “adjusted”** — and every cell of this table runs on the post-event segment with the severance stated.)*
 
 The last two rows are what make the attribution honest.
 
@@ -122,7 +124,19 @@ Built in full in the working state for every forecast (format in SKILL.md) — i
 ### Terminal-margin anchor
 One line, immediately after the pre-registered assumptions:
 
-> Terminal [owner-earnings] margin **x.x%**, implying a headline [operating] margin of **y.y%** — versus **a.a%** trailing actual and management's longest-dated public target of **b.b%**, i.e. **n%** of the guided expansion assumed achieved and held. Bear **c.c%** (floor: demonstrated in [period]). Bull **d.d%**.
+> Terminal [owner-earnings] margin **x.x%**, implying a headline [operating] margin of **y.y%** — versus **a.a%** trailing actual and management's longest-dated public target of **b.b%**, i.e. [**n%** of the guided expansion assumed achieved and held | **x.xpp of the y.ypp giveback to the target absorbed** | **n/a (no expansion guided)**]. Bear **c.c%** (floor: demonstrated in [period]). Bull **d.d%**.
+
+**Which of the three closing clauses prints is decided by the target against the trailing actual, and nothing else (v64 / P8.68):**
+
+| Where | The clause | Its arithmetic |
+|---|---|---|
+| **target > trailing** — an expansion is guided | **n% of the guided expansion assumed achieved and held** | `n = (base − trailing) ÷ (target − trailing)`, both terms positive |
+| **target < trailing** — 218(ii)'s **giveback** branch | **x.xpp of the y.ypp giveback to the target absorbed** | `y.y = trailing − target`, `x.x = trailing − base`, stated in **percentage points, never as a percentage of a negative gap** |
+| **target = trailing** | **n/a (no expansion guided)** | nothing is guided in either direction; there is no gap to take a fraction of |
+
+**The percentage form is printed ONLY where `target > trailing`.** Where `target ≤ trailing` it reads `n/a (no expansion guided)` and the giveback clause carries the content.
+
+*(v64 / P8.68: this line mandated ~~**n%** of the guided expansion assumed achieved and held~~ unconditionally, and `n` divides by `(target − trailing)` — which is **≤ 0 across the whole of 218(ii)'s giveback branch and EXACTLY ZERO at that branch's entry boundary.** Base 10.0%, trailing 12.0%, management target 10.5% printed **“133% of the guided expansion assumed achieved and held”** on a run modelling a CONTRACTION, where the guided “expansion” is −1.5pp: two negatives divided into a confident-looking positive, in a DELIVERED number and in the delivery checklist below. At `target = trailing` the same line was a `ZeroDivisionError` in the memo's most-scrutinised sentence. The corridor UPSTREAM of this line is not touched here — **whether 218(ii)'s giveback branch can order the base terminal margin below the bear is registered separately as **P8.67**, it is the OWNER'S CALL and it is deliberately OPEN** — this fix repairs only the undefined and sign-flipped denominator in the printed line. Where the giveback clause prints an absorbed `x.x` larger than the `y.y` it is absorbed from, that is P8.67 showing through in percentage points instead of being hidden inside a percentage, and it is reported, not resolved in a run.)*
 
 ### Computed market line — replaces the ratio table (reader preference, standing)
 
@@ -350,7 +364,7 @@ Verification only. It confirms that rules were followed; it does not restate the
 - [ ] Discount rate built from beta; provider, index and window named; **no additive company-specific premium**; idiosyncratic risks routed to cash flows or scenarios and the routing stated
 - [ ] Cash-flow basis and discount rate match; output labelled enterprise or equity
 - [ ] Terminal `g` ≤ risk-free; TV as % of value stated; reinvestment = g ÷ ROIC shown; excess returns fade or the moat is argued
-- [ ] Terminal margin bridged and printed; base ≤ management's longest-dated target; bear ≥ demonstrated level; % of gap closed stated
+- [ ] Terminal margin bridged and printed; base ≤ management's longest-dated target; bear ≥ demonstrated level; **the closing clause matched to the branch — % of gap closed only where `target > trailing`, the `x.xpp of the y.ypp giveback` clause where `target < trailing`, `n/a (no expansion guided)` where they are equal** *(v64 / P8.68: this row read “% of gap closed stated” with no branch, so it certified the one form that is undefined or sign-flipped over half its own domain)*
 - [ ] Enterprise→equity bridge complete including leases, NCI, committed consideration; net cash pre- and post-close
 - [ ] Announced-but-unclosed financing excluded from net non-operating assets and the share count; both states reported, valued as-is
 - [ ] Contracted-backlog adjustment applied where invoked: contracted share stated and sourced, conversion timing sourced or marked E, uncontracted remainder on the default fade

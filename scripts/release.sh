@@ -113,12 +113,40 @@ find "$STAGE" \( -name __pycache__ -o -name '*.pyc' -o -name '.DS_Store' \) -exe
 [ -s "$STAGED" ] || fail "zip returned 0 but wrote no package at $STAGED"
 echo "   built  $(du -h "$STAGED" | cut -f1)  $(python3 -c "import zipfile,sys;print(len(zipfile.ZipFile(sys.argv[1]).namelist()),'entries')" "$STAGED")"
 
+# ---------------------------------------------------------------- 3b. the previous release
+# v64 / P8.81: THE TWO FIXES THAT MET HERE PUT C14's PRIOR-ROW LIMBS TO SLEEP ON EVERY REAL
+# BUILD. P8.35 moved the build into a hidden STAGING DIR so a failed run cannot delete a
+# package it did not create; P8.57 gave C14 a limb that finds the previous register by
+# globbing `stock-analysis-v*.skill` BESIDE THE PACKAGE UNDER TEST, mirroring C11's own rule
+# so that C11 and C14 judge the same pair. Beside the package under test is now the staging
+# dir, which contains exactly one file — so both C14 prior limbs reported SKIP and the gate
+# printed `PASS [2 limb(s) SKIPPED, NOT VERIFIED]` on the very build that introduced them.
+# The canary caught nothing because it plants its losses in a directory laid out the OLD way.
+# PREV is therefore computed HERE, once, and handed to the gate explicitly; step 5 below reuses
+# the same value, so the two release-over-release checks cannot drift onto two histories.
+PREV=$(ls -1 "$OUT"/stock-analysis-v*.skill 2>/dev/null | grep -v "$VER" \
+       | sed 's/.*-v\([0-9.]*\)\.skill/\1 &/' | sort -g | tail -1 | cut -d' ' -f2-)
+
 # ---------------------------------------------------------------- 4. THE GATE
 echo
 echo "-- 4/4  consistency gate, run against THE BUILT PACKAGE (rule 219)"
-if ! STOCK_ANALYSIS_TREE="$TREE" python3 "$TREE/pipeline/consistency.py" "$STAGED"; then
-  fail "consistency gate FAILED — package deleted, nothing to ship"
+# The override is EXPORTED ONLY WHEN THERE IS A PREDECESSOR. `STOCK_ANALYSIS_PREV_PACKAGE=""`
+# would be an override naming no file, which the gate RAISES on by design — an override that
+# fell back to discovery is the silent-nothing-examined failure C14 exists to stop. No
+# predecessor at all is a real state (the first release in a directory) and the gate says SKIP
+# for it, loudly; what must not happen is reaching that state merely because the build staged
+# the package somewhere else.
+if [ -n "$PREV" ] && [ -f "$PREV" ]; then
+  echo "   C14 compares the register against $(basename "$PREV")"
+  GATE_OK=0
+  STOCK_ANALYSIS_TREE="$TREE" STOCK_ANALYSIS_PREV_PACKAGE="$PREV" \
+    python3 "$TREE/pipeline/consistency.py" "$STAGED" || GATE_OK=1
+else
+  echo "   no previous package in $OUT — C14's prior-row limbs will report SKIP"
+  GATE_OK=0
+  STOCK_ANALYSIS_TREE="$TREE" python3 "$TREE/pipeline/consistency.py" "$STAGED" || GATE_OK=1
 fi
+[ "$GATE_OK" -eq 0 ] || fail "consistency gate FAILED — package deleted, nothing to ship"
 
 # ---------------------------------------------------------------- 4b. C13 · cross-rule
 echo
@@ -135,8 +163,8 @@ if ! PYTHONPATH="$C13ROOT/scripts" python3 "$C13ROOT/pipeline/crossrules.py"; th
 fi
 
 # ---------------------------------------------------------------- 5. C11 · no silent loss
-PREV=$(ls -1 "$OUT"/stock-analysis-v*.skill 2>/dev/null | grep -v "$VER" \
-       | sed 's/.*-v\([0-9.]*\)\.skill/\1 &/' | sort -g | tail -1 | cut -d' ' -f2-)
+# PREV was computed at step 3b and handed to the gate; C11 and C14 judge the SAME pair by
+# construction now, not by two copies of one glob agreeing (v64 / P8.81).
 if [ -n "$PREV" ] && [ -f "$PREV" ]; then
   echo
   echo "-- 5/5  C11 no-silent-loss, against $(basename "$PREV")"

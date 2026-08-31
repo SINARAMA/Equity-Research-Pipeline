@@ -61,12 +61,46 @@ _RULE_QTY = re.compile(r"^[\.\s]*(?:\d|of\b|pp\b|%|files\b|chars\b|characters\b|
                        r"quarters\b|guides\b|hits\b|seconds\b|bp\b|basis\b|per\b|out\b)", re.I)
 
 
+# v64 / P8.55. P7.7's discriminator was NEGATIVE — a bolded number counted as a rule unless a
+# hand-maintained list of unit words followed it — and that list is a list, so it goes stale the
+# first time a release narrates a quantity in a word nobody enumerated. It did: the v63 header
+# wrote "**98 tracked · 90 FIXED ... · 8 OPEN**", `tracked` was not among the units, and C11
+# blocked the v64 build reporting that RULE 98 had vanished. There is no rule 98. That is P7.7's
+# own failure mode a second time, and adding `tracked` to the list would only defer it a third.
+#
+# The discriminator is POSITIVE now: a token is a rule if the corpus cites it AT LEAST ONCE the
+# way the corpus cites rules — `rule 202d`, `rules 209 and 210`, `§5.1`, or a `**202d**` heading
+# whose bold contains nothing but the number. A register count is never written that way, and a
+# real rule always is, somewhere. The unit list is kept as a SECOND filter rather than deleted,
+# because two independent reasons to drop a token are strictly safer than one, and because
+# deleting it would be exactly the silent loss this module exists to catch.
+#
+# The citation forms are taken from the corpus, not invented: `rule 202d` / `rules 209 and 210` /
+# `per 217b` / `§5.1`, and the rule-DEFINITION heading, which is a bolded number followed by a
+# period or an opening paren — `**15. Sum-of-the-parts.**`, `**222 (v56). THE FLOOR PATHOLOGY`,
+# `**218z (v40, THE PINNING PASS)`. A first draft of this fix required a `**NNN**` heading with
+# nothing else inside the bold and DROPPED 222, 200c, 203a, 206b, 217c and 218z — real rules,
+# which C11 would then have let vanish in silence. That is a worse failure than the one being
+# fixed, and it is why the two forms below are both here.
+#
+# Over-inclusiveness in this set is SAFE: it only ever readmits a token that the unit filter has
+# already had its own chance to drop. Under-inclusiveness is not safe at all.
+_RULE_CITED = re.compile(r"(?:\brules?\s+|\bper\s+|§)(\d{2,3}[a-z]?)\b", re.I)
+_RULE_HEADING = re.compile(r"\*\*(\d{2,3}[a-z]?)(?:\*\*|\s*[\.\(])")
+
+
 def _rule_tokens(text):
-    """Bolded numbers that are RULE CITATIONS, not quantities. See P7.7 at the PATTERNS site."""
+    """Bolded numbers that are RULE CITATIONS, not quantities. See P7.7 and P8.55 at the
+    PATTERNS site. A token survives only if the corpus cites it somewhere AS a rule."""
+    cited = set(_RULE_CITED.findall(text)) | set(_RULE_HEADING.findall(text))
     keep = set()
     for m in _RULE_BASE.finditer(text):
-        if not _RULE_QTY.match(m.group(2)):
-            keep.add(m.group(1))
+        tok = m.group(1)
+        if _RULE_QTY.match(m.group(2)):
+            continue                     # a unit follows it — a quantity (P7.7)
+        if tok not in cited:
+            continue                     # never cited AS a rule anywhere — a count (P8.55)
+        keep.add(tok)
     return keep
 
 
@@ -104,18 +138,38 @@ def _open(pkg):
     return (inner if os.path.isdir(inner) else tmp), tmp
 
 
+def _is_changelog(path):
+    """The one exclusion both corpora share. See `_docs` for the rationale; it is stated once
+    and applied twice so the two halves of C11 cannot drift apart again (v64 / P8.59)."""
+    return "CHANGELOG" in os.path.basename(path)
+
+
 def _docs(root):
     """The LIVE rulebook. CHANGELOG is excluded on purpose: it narrates what a release did,
     so a rule named only there is a historical record, not an instruction."""
     return "\n".join(open(p, encoding="utf-8", errors="ignore").read()
                      for p in glob.glob(root + "/**/*.md", recursive=True)
-                     if "CHANGELOG" not in os.path.basename(p))
+                     if not _is_changelog(p))
 
 
 def _all_text(root):
+    """The live rulebook PLUS the source modules — markdown and python, changelog excluded.
+
+    v64 / P8.59: this read every .md in the package, CHANGELOG.md included, while the shrink
+    limb ten lines below it read `_docs()`, which excludes it. Two halves of one check on two
+    different corpora, 310kB apart. The consequence was not academic: a rule deleted from the
+    LIVE rulebook stayed visible to C11 for as long as that release's OWN changelog line still
+    named it — and narrating the deletion in the changelog is what every real deletion does, so
+    the limb was blind in precisely the case it was written for. Reproduced on two synthetic
+    packages: `**rule 917.**` dropped from SKILL.md but narrated in CHANGELOG.md returned
+    problems: []; dropped from both, it was correctly reported.
+    The `.py` files STAY IN. The v60 widening from `_docs()` to this function existed to make
+    C11 see `pipeline/sources.py` — defect P1.2, the Kenneth French loss — and undoing that in
+    the name of fixing this would trade one blindness for another."""
     return "\n".join(open(p, encoding="utf-8", errors="ignore").read()
                      for p in glob.glob(root + "/**/*", recursive=True)
-                     if os.path.isfile(p) and p.endswith((".md", ".py")))
+                     if os.path.isfile(p) and p.endswith((".md", ".py"))
+                     and not _is_changelog(p))
 
 
 REGISTRY_DICTS = ("PROVIDERS", "REGISTRY", "COMPOSITES", "ROUTE_A_OVERRIDES",
@@ -180,6 +234,9 @@ def compare(new_pkg, prev_pkg, verbose=True):
         # v60: PATTERNS used to run over `_docs()` -- MARKDOWN ONLY. The loss C11 exists
         # for happened in `pipeline/sources.py`, and this module's own docstring says so.
         # Deleting Kenneth French from the registry passed C11 clean; reproduced.
+        # v64 / P8.59: `_all_text` carried the changelog, which `_docs` beneath it drops, so
+        # this line and the shrink limb judged two different corpora. Both drop it now; the
+        # .py files stay, so v60's reason for this line is untouched.
         nall, pall = _all_text(nroot), _all_text(proot)
         ndocs, pdocs = ndocs, pdocs                  # kept: the char-count receipt below
         # v64 / P8.23: the shrink limbs divide by the PRIOR rulebook size, so an empty
@@ -227,8 +284,24 @@ def compare(new_pkg, prev_pkg, verbose=True):
         counts["python function"] = (len(pf), len(gonef))
         for g in gonef:
             short = g.split(".")[-1]
+            # v64 / P8.82: THE EXCUSE MATCHED THE SHORT NAME AS A BARE SUBSTRING, so a function
+            # whose name is an ordinary English word was excused by any prose that happened to
+            # use the word near a deletion marker. Measured on this very build:
+            # `valuation_model.total()` — the second F1 implementation P8.28 replaced with an
+            # engine re-run — vanished and was EXCUSED by a sentence in data-sources.md about
+            # Alpha Vantage quotas, "escalating to at most 5 total …~~ **SUPERSEDED v61/P6.6**".
+            # 96 segments in the corpus contain "total"; exactly one carried a marker, and it
+            # was about call budgets. The deletion was legitimate and the excuse was a
+            # coincidence, which is the worse half: this limb is the only thing standing between
+            # a function quietly leaving the package and a reader noticing, and `run`, `check`,
+            # `plan`, `total` and `report` are all names it could not defend.
+            # The marker must now NAME the function, not merely share a word with it: the
+            # qualified `module.name`, a call `name(`, or a code span `` `name` ``. C11's other
+            # two limbs match on \b-bounded tokens that are already qualified or unique
+            # (rule numbers, registry keys), so only this one carried the hole.
+            named = (re.escape(g) + r"|" + re.escape(short) + r"\s*\(|`" + re.escape(short) + r"`")
             near = [m.group(0) for m in
-                    re.finditer(r"[^\n]{0,200}" + re.escape(short) + r"[^\n]{0,300}", nall)]
+                    re.finditer(r"[^\n]{0,200}(?:" + named + r")[^\n]{0,300}", nall)]
             if any(any(mk in seg for mk in DELETION_MARKERS) for seg in near):
                 continue
             problems.append(f"python function {g!r} vanished with no deletion marker")
