@@ -1,6 +1,44 @@
 # v17 — 2026-08-25 — The owner-delivery build (ADBE session; owner-set preferences)
 
 
+## v69 — 2026-08-31 · The package that did not contain the pass
+
+**Pass 9. Scope fixed by the owner to one class** — the artifact committed to the repo against
+the tree that is supposed to produce it. No lens rotation, and nothing ported from another leg.
+
+**The defect.** C8 proves the package under test is byte-identical to the tree it was built
+from, and it proves that for *whatever package it is handed*. A package built from an older tree
+passes C8 against that older tree; a rebuild of today's tree passes C8 against today's tree; and
+the two are different packages. Nothing compared the artifact **committed to the repo** against
+a rebuild from HEAD.
+
+Measured on main at `8dfcc06`, before the fix: committed `stock-analysis-v68.skill`
+`02421c03d7f7db05e` against a rebuild of `a1c7ae06bfa917af` — **27 of 90 entries differing in
+content with an identical entry set.** No file added, none removed, so nothing inside the package
+named the drift. The register is the measurable half: the shipped package carried **299 rows and
+zero P11 rows** against the tree's **373**. The whole of pass 8 — 72 rows — plus P11.73 lived on
+the tree and in no artifact anyone could install.
+
+**The fix.** `scripts/shipcheck.sh` takes the newest committed `stock-analysis-v*.skill`,
+rebuilds that version from the tree at HEAD, and compares the two entry by entry, exiting
+non-zero and naming every differing file. Three things it deliberately does not do: it does not
+re-type the build (`build_package` and `zip_epoch` are extracted from `release.sh` by its own
+markers — the drift that produced P8.6, P8.55 and P9.13 — and a build path it cannot extract is
+a refusal, never a fallback to a local copy); it does not use a relative outdir (P7.8); and it
+never touches the package it is checking (P8.35, one script over). A missing or empty rebuild is
+a loud failure, because `zip` can return 0 on a package containing nothing.
+
+**The CLEAN definition grew a fourth condition.** It was three — zero new OPEN rows,
+`release.sh` succeeded, manifest MATERIALLY IDENTICAL — and all three could hold on a pass whose
+work never shipped. `scripts/shipcheck.sh` passing is now the fourth, in
+`.claude/skills/audit-loop/SKILL.md` §7 and in `LOOP-STATE.md`, which are one statement.
+
+**Not touched, deliberately:** P11.73's `public_px.py` as-of fix was **not** ported from
+`claude/stoic-sagan-1fqv2u`; P11.73 stays OPEN. Nothing on the owner-reserved list was decided.
+
+Suites 1,354 across eleven files, up from 1,344. **373 tracked · 246 FIXED · 127 OPEN
+(16 BLOCKING).**
+
 ## v68 — 2026-08-31 · A function that takes the date and does not filter on it
 
 **Pass 7, lens L3 — determinism and the as-of wall.** This skill supports as-of backtesting, so

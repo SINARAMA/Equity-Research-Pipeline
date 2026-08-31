@@ -16,9 +16,16 @@ reach the cap with lenses never used. 12 gives all eight room to run at least on
 not the stop condition and raising it does not weaken one:** two consecutive CLEAN passes under
 different lenses remains the terminator and still ends the loop the moment it happens.
 
-A pass is CLEAN when all three hold: it added **zero** new OPEN rows to `pipeline/defects.py`,
-`scripts/release.sh` succeeded, and `scripts/manifest.sh` reports the new package MATERIALLY
-IDENTICAL to its predecessor.
+A pass is CLEAN when all **four** hold: it added **zero** new OPEN rows to `pipeline/defects.py`,
+`scripts/release.sh` succeeded, `scripts/manifest.sh` reports the new package MATERIALLY
+IDENTICAL to its predecessor, and **`scripts/shipcheck.sh` passes** — the committed `.skill`
+re-derives from the tree at HEAD.
+
+The fourth condition arrived in v69 (P11.74). It was three, and all three could hold on a pass
+whose work never reached the artifact: v68 shipped a package carrying 299 register rows and zero
+P11 rows while the tree carried 373, 27 of 90 entries differing in content. The definition here
+and the one in `.claude/skills/audit-loop/SKILL.md` §7 are one statement — change both or
+neither.
 
 ---
 

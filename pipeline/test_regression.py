@@ -2221,5 +2221,100 @@ ok(getattr(_pmerr, "code", None) == "xbrl.primitive_map_stale",
    "on .code, and a resolver that cannot say whether a concept is a primitive must not be "
    "quoted at a primitive count at all", f"{type(_pmerr).__name__}: {_pmerr}")
 
+print("\n-- v69 / P11.74: THE COMMITTED PACKAGE MUST RE-DERIVE FROM THE TREE AT HEAD")
+# C8 proves the package under test is byte-identical to the tree it was built from, and it
+# proves that for WHATEVER package it is handed — so a package built from an older tree passes
+# C8 against that older tree, a rebuild of today's tree passes C8 against today's tree, and the
+# two are different packages. Nothing compared the artifact COMMITTED TO THE REPO against a
+# rebuild from HEAD. Measured on main at 8dfcc06: committed stock-analysis-v68.skill
+# 02421c03d7f7db05e against a rebuild of a1c7ae06bfa917af, 27 of 90 entries differing in
+# CONTENT with an IDENTICAL ENTRY SET — nothing in the package named the drift. The register is
+# the measurable half: 299 rows and ZERO P11 rows shipped against 373 on the tree, so the whole
+# of pass 8 plus P11.73 lived on the tree and in no artifact anyone could install.
+# scripts/shipcheck.sh closes it, and this executes shipcheck END TO END in BOTH directions —
+# a check that only ever passes is the empty denominator C0 exists to refuse.
+_SHIP = os.path.join(HERE, "scripts", "shipcheck.sh")
+ok(os.path.exists(_SHIP),
+   "P11.74  the committed .skill must re-derive from the tree at HEAD — scripts/shipcheck.sh "
+   "ships inside the package that has to be checkable")
+
+if os.path.exists(_SHIP):
+    _ss = open(_SHIP).read()
+    # P7.8, one script over: release.sh's zip step runs inside `cd "$STAGE"`, so a relative
+    # outdir wrote the package somewhere the EXIT trap then deleted while `zip` returned 0.
+    ok("mktemp -d" in _ss and 'REBUILT="$WORK/' in _ss,
+       "P11.74 and it rebuilds into an ABSOLUTE mktemp -d, never a relative outdir (P7.8)")
+    ok("[ -s \"$REBUILT\" ]" in _ss and "[ -f \"$REBUILT\" ]" in _ss,
+       "P11.74 and a missing or EMPTY rebuild is a loud failure — zip can return 0 on a package "
+       "with nothing in it, and an empty artifact must never read as a match")
+    # Re-typing the build is the drift that produced P8.6, P8.55 and P9.13. shipcheck lifts
+    # release.sh's own marked function; if the markers move it REFUSES rather than falling back
+    # to a local copy, because a copy answers a question about itself, not about rule 219's
+    # sanctioned build path.
+    ok("BEGIN build_package" in _ss and "zip -q" not in _ss,
+       "P11.74 and it EXTRACTS release.sh's build_package rather than re-typing the zip step")
+    ok("fail \"could not extract build_package" in _ss or "could not extract build_package" in _ss,
+       "P11.74 and a build path it cannot extract is REFUSED, not silently replaced")
+
+    # ---- END TO END, BOTH DIRECTIONS, on a throwaway copy of this very tree ----
+    _t74 = tempfile.mkdtemp()
+    try:
+        _tree74 = os.path.join(_t74, "tree")
+        shutil.copytree(HERE, _tree74, symlinks=False,
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.skill"))
+        _ship74 = os.path.join(_tree74, "scripts", "shipcheck.sh")
+
+        def _shipcheck():
+            r = _sp.run(["bash", _ship74], capture_output=True, text=True, timeout=900)
+            return r.returncode, r.stdout + r.stderr
+
+        # (a) NO PACKAGE AT ALL is a refusal, not a pass. A tree that has never shipped is a
+        # real state; reporting it as "matches" is the silent-nothing-examined failure C14 and
+        # C0 both exist to stop.
+        _rc_none, _out_none = _shipcheck()
+        ok(_rc_none != 0 and "no stock-analysis-v" in _out_none,
+           "P11.74 and with NO committed package it REFUSES — nothing examined is never a pass",
+           f"rc={_rc_none} {_out_none.strip()[-160:]}")
+
+        # (b) a package built FROM THIS TREE must pass.
+        _h74 = tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False)
+        _h74.write(_build_harness()); _h74.close()
+        _stage74 = os.path.join(_t74, "stage"); os.makedirs(_stage74)
+        _pkg74 = os.path.join(_tree74, "stock-analysis-v69.skill")
+        _b74 = _sp.run(["bash", _h74.name, _tree74, "v69", _stage74, _pkg74],
+                       capture_output=True, text=True, timeout=900)
+        os.unlink(_h74.name)
+        ok(_b74.returncode == 0 and os.path.exists(_pkg74),
+           "P11.74 and the fixture package built from the fixture tree",
+           f"rc={_b74.returncode} {_b74.stderr.strip()[-160:]}")
+
+        _rc_ok, _out_ok = _shipcheck()
+        ok(_rc_ok == 0 and "re-derives from the tree at HEAD" in _out_ok,
+           "P11.74 PASSES when the committed package IS what the tree builds",
+           f"rc={_rc_ok} {_out_ok.strip()[-300:]}")
+
+        # (c) MOVE THE TREE ONE FILE and it must fail, naming the file. This is the direction
+        # that matters: the defect was a check that did not exist, so a shipcheck that could
+        # only ever agree would reproduce it exactly.
+        with open(os.path.join(_tree74, "SKILL.md"), "a") as _f74:
+            _f74.write("\n<!-- P11.74 fixture: the tree moved after the package was built -->\n")
+        _rc_bad, _out_bad = _shipcheck()
+        ok(_rc_bad != 0,
+           "P11.74 and it FAILS the moment the tree moves past the shipped package — this is "
+           "the whole defect: a pass could land rows on the tree that never reached the artifact",
+           f"rc={_rc_bad}")
+        ok("CONTENT DIFFERS" in _out_bad and "stock-analysis/SKILL.md" in _out_bad,
+           "P11.74 and it NAMES the differing file rather than reporting a bare hash mismatch — "
+           "the pass that has to fix it needs to know which files, which is why C8 compares "
+           "extracted per-file contents too",
+           _out_bad.strip()[-300:])
+    finally:
+        shutil.rmtree(_t74, ignore_errors=True)
+else:
+    for _m74 in ("absolute outdir", "empty rebuild", "extracted build", "refusal",
+                 "no package", "fixture build", "passes when identical",
+                 "fails when moved", "names the file"):
+        ok(False, f"P11.74 scripts/shipcheck.sh is absent — {_m74} unverifiable")
+
 print(f"\n  test_regression: {P}/{P+F}")
 sys.exit(1 if F else 0)

@@ -117,13 +117,33 @@ PY
 scripts/manifest.sh stock-analysis-vNN.skill   > /tmp/new.man
 scripts/manifest.sh stock-analysis-vPREV.skill > /tmp/prev.man
 diff /tmp/prev.man /tmp/new.man && echo "MATERIALLY IDENTICAL" || echo "CHANGED"
+
+# v69 / P11.74 — DOES THE ARTIFACT YOU JUST COMMITTED MATCH THE TREE YOU JUST COMMITTED?
+# Run this LAST, after release.sh has written the package and after every tree edit is in.
+# It rebuilds the newest committed .skill from the tree at HEAD and compares entry by entry.
+scripts/shipcheck.sh
 ```
 
-A pass is **CLEAN** when all three hold:
+A pass is **CLEAN** when all four hold:
 - it added **zero** new OPEN rows to the register, and
 - `release.sh` succeeded, and
 - the manifest diff says **MATERIALLY IDENTICAL** (the manifest excludes the version header line
-  and CHANGELOG, which change every release by construction).
+  and CHANGELOG, which change every release by construction), and
+- `scripts/shipcheck.sh` passes — the committed `.skill` re-derives from the tree at HEAD.
+
+**The fourth condition is v69's, and it is here because the first three could all hold on a pass
+whose work never shipped.** C8 proves the package under test is byte-identical to the tree it was
+built from, for whatever package it is handed; nothing compared the artifact COMMITTED TO THE REPO
+against a rebuild from HEAD. Measured on main at 8dfcc06: the committed `stock-analysis-v68.skill`
+hashed `02421c03d7f7db05e` while rebuilding v68 from the tree gave `a1c7ae06bfa917af`, 27 of 90
+entries differing in content with an identical entry set — and the shipped register carried 299
+rows and **zero** P11 rows against the tree's 373. The whole of pass 8 was on the tree and in no
+artifact anyone could install. Rows on the tree are not the deliverable; the package is.
+
+`shipcheck.sh` must be run **after** the last edit to any packaged path — `SKILL.md`,
+`CHANGELOG.md`, `references/`, `scripts/`, `pipeline/`, `harvest/`. Editing one of those after
+`release.sh` and before the commit is exactly how the divergence is re-created, and this check
+will say so by name. `LOOP-STATE.md` is outside the package and may be updated afterwards.
 
 Append the pass to `LOOP-STATE.md`: number, lens, found, fixed, carried, CLEAN or NOT, version
 built, negative-control result. Commit everything, including `pipeline/defects.py` and
