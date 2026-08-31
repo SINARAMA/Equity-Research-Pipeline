@@ -2107,5 +2107,225 @@ ok(_rc.count(" · ") == 4 and "`Firecrawl: n credits this run`" in _rc,
    f"{_rc.count(' · ') + 1} members")
 
 
+# ================================================================ v69 · P11.50 / P11.51
+# The two drawdown-engine rows of this pass, lens L4. Both were reproduced against the stashed
+# v68 `scripts/drawdowns.py` before a line was changed, and every assertion below FAILS there.
+
+# ---------------------------------------------------------------- P11.50 · research.md:17(c)
+print("\n-- P11.50 · research.md:17 is THREE limbs; the segment gate is stated or the pool is not built")
+def _segseries():
+    """Three episodes — -48.64%, -25.00%, -22.00% — the shape the register measured. The first is
+    the one a segment gate removes, and it is the one rule 210's analogue reads."""
+    p = [100.0]
+    for i in range(400): p.append(100.0 + 20 * i / 400 + (0.6 if i % 2 else -0.6))
+    p[-1] = 120.0
+    for i in range(60): p.append(120.0 * (1 - 0.4845 * (i + 1) / 60))
+    for i in range(120): p.append(p[-1] + (125.0 - p[-1]) * (i + 1) / 120)
+    p[-1] = 125.0
+    for i in range(60): p.append(125.0 * (1 - 0.25 * (i + 1) / 60))
+    for i in range(150): p.append(p[-1] + (130.0 - p[-1]) * (i + 1) / 150)
+    p[-1] = 130.0
+    for i in range(60): p.append(130.0 * (1 - 0.22 * (i + 1) / 60))
+    for i in range(200): p.append(p[-1] + (135.0 - p[-1]) * (i + 1) / 200)
+    return _weekdays(dt.date(2018, 1, 1), len(p)), p
+XD, XP = _segseries()
+_x0 = call(lambda: DD.episodes(XD, XP, company_leg_only=True))
+ok(isinstance(_x0[1], RuntimeError)
+   and getattr(_x0[1], "code", None) == "drawdowns.segment_share_unstated"
+   and "17(c)" in str(_x0[1]),
+   "P11.50 the segment gate is STATED or the pool is not built — episodes() took no segment "
+   "argument at all, so research.md:17(c) ('the company's current dominant segment was >=50% of "
+   "revenue at the episode date') was a limb of the rule the mandated engine did not take, and "
+   "SKILL.md:472 records that the two WDC legs have already read that gate two ways. This is the "
+   "bench_bar refusal of P9.18 applied to P9.18's own precedent: a revenue split is no more "
+   "derivable from a price series than index membership is",
+   f"{_x0[0]!r} {type(_x0[1]).__name__ if _x0[1] else None}: {getattr(_x0[1], 'code', None)!r}")
+xall, err = call(lambda: DD.episodes(XD, XP, company_leg_only=True, segment_share_at=_seg_all))
+ok(err is None and len(xall or []) == 3
+   and all(e["segment_leg"] is True and e["segment_share"] == 1.0
+           and e["segment_date"] == e["peak_date"] and e["segment_basis"] for e in xall),
+   "P11.50 every returned row RECORDS the share, the verdict and the date the gate was read at — "
+   "nothing on a row recorded any of the three, so the gate was not merely unapplied but "
+   "UNEXPRESSIBLE: a leg applying (c) by hand and a leg calling this engine built different pools "
+   "from identical prices and could not compare what they had done",
+   f"{err!r} {[(e['segment_share'], e['segment_leg'], e['segment_date']) for e in (xall or [])]}")
+_cut = (xall or [dict(peak_date=None)])[0]["peak_date"]
+def _seg_after(d):
+    """The current dominant segment reached 50% only AFTER the first episode — the WDC shape."""
+    return 0.30 if d <= _cut else 0.90
+xg, err = call(lambda: DD.episodes(XD, XP, company_leg_only=True, segment_share_at=_seg_after))
+_worst_all = min((e["depth"] for e in (xall or [])), default=None)
+_worst_gated = min((e["depth"] for e in (xg or [])), default=None)
+ok(err is None and len(xg or []) == 2 and _worst_all is not None and _worst_gated is not None
+   and abs(_worst_all + 0.4864) < 5e-4 and abs(_worst_gated + 0.2500) < 5e-4,
+   "P11.50 the gate MOVES rule 210's analogue: ungated the worst episode is -48.64%, gated it is "
+   "-25.00% — on a trailing two-year high of $100 that is a bear reference of $51.36 against "
+   "$75.00, 46.0% apart, inside the 60%-weight hold leg",
+   f"{err!r} all={_worst_all} gated={_worst_gated}")
+ok(err is None and _worst_all is not None and _worst_gated is not None
+   and abs(100.0 * (1 + _worst_all) - 51.36) < 0.05
+   and abs(100.0 * (1 + _worst_gated) - 75.00) < 0.05,
+   "P11.50 …and that is the published number: $51.36 vs $75.00 from the same prices and the same "
+   "two-year high, decided by a limb the engine could not express",
+   f"{None if _worst_all is None else round(100 * (1 + _worst_all), 2)} vs "
+   f"{None if _worst_gated is None else round(100 * (1 + _worst_gated), 2)}")
+_xx, err2 = call(lambda: DD.segment_exclusions(XD, XP))
+ok(err2 is None and len(_xx or []) == 1 and _xx[0]["peak_date"] == _cut
+   and _xx[0]["segment_leg"] is False and abs(_xx[0]["segment_share"] - 0.30) < 1e-12
+   and "17(c)" in _xx[0]["why"],
+   "P11.50 and what the gate removed is a RECEIPT keyed by the series, not a silent deletion — "
+   "P9.10's third-limb standard, applied to the other exclusion in the same loop",
+   f"{err2!r} {None if _xx is None else [(b['peak_date'], b['segment_share']) for b in _xx]}")
+_absent = call(lambda: DD.segment_exclusions(XD, list(XP[:-1]) + [XP[-1] + 1.0]))[1]
+ok(isinstance(_absent, RuntimeError)
+   and getattr(_absent, "code", None) == "drawdowns.no_segment_receipt",
+   "P11.50 a series episodes() never ran on is an ABSENT segment receipt, not an empty one — "
+   "public_px.px_receipt's standard, the same one P10.18 keyed the blind receipt to",
+   f"{type(_absent).__name__ if _absent else None}: {getattr(_absent, 'code', None)!r}")
+xd2, err = call(lambda: DD.episodes(XD, XP, company_leg_only=True,
+                                    segment_dates=[e["peak_date"] for e in (xg or [])]))
+ok(err is None and [e["peak_date"] for e in (xd2 or [])] == [e["peak_date"] for e in (xg or [])]
+   and all(e["segment_share"] is None and e["segment_leg"] is True for e in (xd2 or []))
+   and len(xd2 or []) == 2,
+   "P11.50 the ADMISSIBLE-DATES route states the same fact and builds the same pool — a caller "
+   "who dates 'the episode date' differently from this module's peak states the verdict instead "
+   "of the share, and `segment_share` is None there rather than 0.0, which would be the measured "
+   "claim 'the segment was nothing' (the P4.17 / P8.73 / P9.10 class)",
+   f"{err!r} {[(e['peak_date'], e['segment_share'], e['segment_basis']) for e in (xd2 or [])]}")
+_unk = call(lambda: DD.episodes(XD, XP, company_leg_only=True, segment_share_at=lambda d: None))[1]
+ok(isinstance(_unk, RuntimeError)
+   and getattr(_unk, "code", None) == "drawdowns.segment_share_unknown",
+   "P11.50 a share nobody knows at an episode that would be PUBLISHED is a coded refusal, never a "
+   "pass and never a fail — an unmeasured limb is not a measured one, which is the standing rule "
+   "of every other limb in this module",
+   f"{type(_unk).__name__ if _unk else None}: {getattr(_unk, 'code', None)!r}")
+_pct = call(lambda: DD.episodes(XD, XP, company_leg_only=True, segment_share_at=lambda d: 62))[1]
+ok(isinstance(_pct, RuntimeError)
+   and getattr(_pct, "code", None) == "drawdowns.segment_share_unusable",
+   "P11.50 62 is not 0.62 — a percentage handed in where a fraction is compared against 50% "
+   "would clear the gate for every episode ever, so it is refused by name",
+   f"{type(_pct).__name__ if _pct else None}: {getattr(_pct, 'code', None)!r}")
+_empty = call(lambda: DD.episodes(XD, XP, company_leg_only=True, segment_dates=[]))[1]
+ok(isinstance(_empty, RuntimeError)
+   and getattr(_empty, "code", None) == "drawdowns.segment_dates_empty",
+   "P11.50 an EMPTY admissible-date set is refused — it silently empties the pool, and a pool "
+   "emptied by a lookup that returned nothing is indistinguishable from an issuer whose segment "
+   "never cleared 50%",
+   f"{type(_empty).__name__ if _empty else None}: {getattr(_empty, 'code', None)!r}")
+_both = call(lambda: DD.episodes(XD, XP, company_leg_only=True, segment_share_at=_seg_all,
+                                 segment_dates=[XD[0]]))[1]
+ok(isinstance(_both, RuntimeError)
+   and getattr(_both, "code", None) == "drawdowns.segment_input_ambiguous",
+   "P11.50 and stating the gate TWICE is refused too — two sources of truth for one gate is rule "
+   "220's defect, and a router needs the two refusals to carry different codes",
+   f"{type(_both).__name__ if _both else None}: {getattr(_both, 'code', None)!r}")
+_xt, err = call(lambda: DD.episode_table(xg))
+ok(err is None and "Segment @ peak (17c)" in (_xt or "") and "≥ 50%" in (_xt or ""),
+   "P11.50 the printed table NAMES the gate's verdict — the pool a reader sees is the pool the "
+   "gate left, and nothing on the page used to say the gate had run at all",
+   f"{err!r} {(_xt or '')[:120]}")
+_ungated = dict((xg or [{}])[0]) if xg else {}
+_ungated.pop("segment_leg", None)
+_bad = call(lambda: DD.episode_table([_ungated]))[1]
+ok(isinstance(_bad, RuntimeError) and getattr(_bad, "code", None) == "drawdowns.segment_verdict_absent",
+   "P11.50 and a row carrying NO segment verdict is refused rather than printed with a blank "
+   "cell — a blank in this table means 'did not fire', and an ungated row is not that",
+   f"{type(_bad).__name__ if _bad else None}: {getattr(_bad, 'code', None)!r}")
+# The three sentences that STATED the undercount. Comments are stripped first: this file's own
+# rationale notes quote the old wording, and a checker that cannot tell an instruction from a
+# description of one is C13's v60 mistake (test_crossrules:181 says so in those words).
+def _decommented(path):
+    import tokenize, io
+    src = open(path, encoding="utf-8").read()
+    out, last = [], (1, 0)
+    for tok in tokenize.generate_tokens(io.StringIO(src).readline):
+        if tok.type == tokenize.COMMENT: continue
+        out.append(tok.string if tok.start == last else "\n" + tok.string)
+        last = tok.end
+    return "".join(out)
+_DDSRC = _decommented(os.path.join(SCRIPTS, "drawdowns.py"))
+ok("two triggers" not in _DDSRC.lower(),
+   "P11.50 the module no longer TELLS its reader the pool has two triggers — it said so three "
+   "times, in episodes()'s docstring, in the market-leg raise and in the CLI's no-benchmark "
+   "notice, while research.md:17 has three limbs",
+   [l for l in _DDSRC.splitlines() if "two triggers" in l.lower()][:3])
+ok(_DDSRC.count("THREE limbs") >= 3,
+   "P11.50 …and all three sites say THREE limbs — two alternative TRIGGERS and (c)'s GATE over "
+   "both — so a leg reading the code's own text builds research.md:17's pool and not a subset",
+   f"{_DDSRC.count('THREE limbs')} sites")
+
+
+# ---------------------------------------------------------------- P11.51 · the 3-yr window fits or it is nan
+print("\n-- P11.51 · a σ labelled 3-year is measured over three years, or it is not measured")
+def _two_loads():
+    """One price path; two loads of it differing ONLY in how much PRIOR history they carry.
+    560 weekdays of a quiet ramp, then 315 of a ~46% σ stretch, then a -25.00% episode."""
+    _QUIET, _VOL, _AMP, _DRIFT = 560, 315, 0.0295, 1e-4
+    p = [80.0 + 20.0 * i / _QUIET for i in range(_QUIET)]
+    base = p[-1]
+    for i in range(_VOL):
+        p.append(base * (1 + _DRIFT * i) * ((1 + _AMP) if i % 2 == 0 else 1.0))
+    peak = p[-1]
+    for i in range(60): p.append(peak * (1 - 0.25 * (i + 1) / 60))
+    p += [p[-1]] * 120
+    d = _weekdays(dt.date(2015, 1, 1), len(p))
+    return d, p, _QUIET
+TD, TP, _cutq = _two_loads()
+UD, UP = TD[_cutq:], TP[_cutq:]                    # the SHORT load: the same prices, less history
+_tpk = TD[TP.index(max(TP))]
+_dens = []
+for _d, _p in ((TD, TP), (UD, UP)):
+    _yrs = (_d[-1] - _d[0]).days / 365.25
+    _dens.append(len(_d) / (_yrs * K.TRADING_DAYS_PER_YEAR))
+ok(TP[_cutq:] == UP and TD[_cutq:] == UD
+   and all(K.DENSITY_LO <= x <= K.DENSITY_HI for x in _dens),
+   "P11.51 (control) the two loads carry IDENTICAL prices over the overlap and both pass the "
+   "P9.13 density receipt — neither is a gappy export, so anything that differs between them "
+   "differs because of the amount of prior history and nothing else",
+   f"density {[round(x, 3) for x in _dens]}")
+_slong, _sshort = DD._sigma3(TD, TP, _tpk), DD._sigma3(UD, UP, _tpk)
+ok(_slong == _slong and _sshort != _sshort,
+   "P11.51 σ3y is a number where the 1095-day window FITS and nan where the load begins inside "
+   "it — `bisect` CLAMPED the window to the start of the series and returned a number whenever "
+   "60 returns existed, so at this peak the short load reported σ 46.1% against the long load's "
+   "29.3% ON THE SAME PRICES, both printed under episode_table's own 'σ3y@peak / bar' heading",
+   f"long={_slong} short={_sshort}")
+_edge_in = DD._sigma3(TD, TP, TD[0] + dt.timedelta(days=1095))
+_edge_out = DD._sigma3(TD, TP, TD[0] + dt.timedelta(days=1094))
+ok(_edge_in == _edge_in and _edge_out != _edge_out,
+   "P11.51 (control) the window that EXACTLY fits is still measured — the fix is a window test, "
+   "not a widened rule, exactly as P8.76's -19.5% control is for the band",
+   f"1095d={_edge_in} 1094d={_edge_out}")
+tl, errl = call(lambda: DD.episodes(TD, TP, company_leg_only=True, segment_share_at=_seg_all))
+ts, errs = call(lambda: DD.episodes(UD, UP, company_leg_only=True, segment_share_at=_seg_all))
+_dl = [round(e["depth"], 6) for e in (tl or [])]
+_ds = [round(e["depth"], 6) for e in (ts or [])]
+ok(errl is None and errs is None and _dl == [-0.25] and _ds == [-0.25],
+   "P11.51 THE SAME EPISODE, TWO LOADS, ONE VERDICT: a -25.00% drawdown was IN the pool on a "
+   "4.0-year load (σ 29.3%, bar 22.0%) and ABSENT from the pool on a 1.9-year load of the same "
+   "prices (σ 46.1%, bar 34.6%) — pool membership turning on how much history was loaded rather "
+   "than on the prices, and rule 210's analogue and rule 40c's trough both read that pool",
+   f"{errl!r} {errs!r} long={_dl} short={_ds}")
+ok(errl is None and errs is None and len(tl or []) == 1 and len(ts or []) == 1
+   and tl[0]["bar"] is not None and tl[0]["company_leg"] is True
+   and ts[0]["bar"] is None and ts[0]["company_leg"] is None,
+   "P11.51 …and the short load says so: the episode is admitted on the floor it DOES clear with "
+   "bar and company_leg None, P8.73's existing unmeasurable-σ path, rather than published under a "
+   "bar computed from a window that never reached three years",
+   f"long={(None if not tl else (tl[0]['bar'], tl[0]['company_leg']))} "
+   f"short={(None if not ts else (ts[0]['bar'], ts[0]['company_leg']))}")
+_tt, err = call(lambda: DD.episode_table(ts))
+ok(err is None and "n/a (σ unmeasurable)" in (_tt or ""),
+   "P11.51 and the table prints 'n/a (σ unmeasurable)' where it used to print a 3-year label over "
+   "a ten-month measurement — the reader-facing half, exactly as P4.21 refused to print a 14-month "
+   "return in the 3y cell",
+   f"{err!r} {(_tt or '')[-200:]}")
+ok("A window that does not fit is not a short window" in (DD.return_windows.__doc__ or "")
+   and "does not FIT is nan now" in (DD._sigma3.__doc__ or ""),
+   "P11.51 the doctrine this file already stated twice — P4.21 at return_windows and P9.11 at "
+   "_bench_move — is now stated at _sigma3, which was the one window function that did not "
+   "follow it", (DD._sigma3.__doc__ or "")[-120:])
+
+
 print(f"\n  test_datalayer: {P}/{P+F}")
 sys.exit(1 if F else 0)
