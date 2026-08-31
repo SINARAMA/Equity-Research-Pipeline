@@ -34,7 +34,25 @@ carries an explicit deletion marker naming it — the same discipline C1 applies
 The `drawdowns` case is the model: the functions are gone and the paragraph explaining why is
 still sitting where they used to be.
 """
-import re, os, ast, glob, zipfile, tempfile, shutil, sys, json, subprocess
+import re, os, ast, glob, zipfile, tempfile, shutil, sys, json, subprocess, bisect
+
+
+class LossError(ValueError):
+    """C11 could not judge loss AS SPECIFIED — as distinct from a release that lost something.
+
+    v66 / P9.41: every way this check can fail to run used to have no vocabulary here. The
+    empty-predecessor case raised a bare ValueError and the unparseable-module case raised
+    nothing at all, and an unclassified exception cannot be routed by `interventions.Handler`,
+    which routes on `.code`. It carries one now, so a caller can tell "you pointed me at a
+    package with no rulebook in it" (fix the invocation) from "this package will not parse"
+    (fix the package). ValueError is kept as the base ON PURPOSE: the empty-predecessor raise
+    has been a ValueError since v64 and pipeline/test_regression.py catches it as one, and a
+    coded raise that breaks its own caller is not an improvement."""
+
+    def __init__(self, code, msg):
+        super().__init__(f"{code}: {msg}")
+        self.code = code
+
 
 # A loss is EXCUSED where the new package explains it at the site. Same shape as C1's SUPERSEDED.
 SHRINK_MARKERS = ("DECLARED SHRINK OF THE LIVE RULEBOOK",)
@@ -52,6 +70,130 @@ SHRINK_REL = 0.005
 
 DELETION_MARKERS = ("was REMOVED", "is DELETED", "are DELETED", "was DELETED", "DELETED —",
                     "ROW DELETED", "struck v", "SUPERSEDED", "no longer", "retired")
+
+
+# v66 / P9.39. THE EXCUSE WAS A PROXIMITY TEST, NOT A NAMING TEST. Every limb asked whether any
+# DELETION_MARKER sat within 160/200 (200/300 for keys and functions) characters of A MENTION of
+# the token, and the registry-key limb searched the BARE key, `g.split('.')[-1]`. P8.82 fixed the
+# FUNCTION limb's spelling and its note claimed the others were safe because they match tokens
+# "already qualified or unique". That claim was FALSE: `beta_industry` is a bare word, `C1` is
+# two characters, and a rule number is three digits. MEASURED, by deleting the whole
+# `REGISTRY['beta_industry']` pin from the shipped v66 package — the Kenneth-French / Capital-IQ
+# loss class C10 and C11 exist for — and re-gating: "registry key 88 in prior release; 1 gone",
+# PROBLEMS: [], C11 PASSES, release.sh prints "nothing vanished without an explicit deletion
+# marker". The excusing text was about a DIFFERENT object, a struck `macro.peer_betas` leg on the
+# same paragraph-length line. Residual across the whole shipped corpus, before: 19/56 numbered
+# rules (202d, 209, 217b and 220 among them), 5/22 C-clauses (C1, C8, C14), 13/88 registry keys
+# (REGISTRY.beta_industry, PROVIDERS.edgar) and 18/213 python functions AFTER P8.82
+# (f1_engine.run, sources.assert_clean).
+#
+# TWO THINGS ARE REQUIRED NOW, and the evidence says both are needed. First, the marker must
+# stand beside an occurrence that NAMES the token in the form the corpus uses to name it — the
+# qualified `DICT.key` or `DICT['key']` for a registry pin, `rule NNN` / `§NNN` / `**NNN` for a
+# rule, a bold or backticked `Cnn` for a gate clause, `pipeline/mod.py` for a module. Second,
+# the window is 120 characters rather than 200/300: in this corpus a markdown line IS a
+# paragraph (SKILL.md:588 runs to ~2,900 chars), so "on the same line" bought nothing, and every
+# false excuse measured above was a marker hundreds of characters away about another object.
+# A real deletion note sits ON the name — "`valuation_model.total()` is DELETED", "`doomed` was
+# REMOVED", "**Rule 213's `R² < 0.10` row is DELETED**" — never 400 characters from it.
+EXCUSE_BEFORE, EXCUSE_AFTER = 120, 120
+
+
+def _marker_spans(text):
+    """Every DELETION_MARKER occurrence as (start, end), computed ONCE per corpus.
+
+    The predicate this feeds used to be a `re.finditer` with a 500-character variable-width
+    prefix run once per token: 213 functions x 1MB of corpus took minutes, which is a strong
+    incentive not to run the measurement that found P9.39."""
+    out = []
+    for mk in DELETION_MARKERS:
+        i = text.find(mk)
+        while i != -1:
+            out.append((i, i + len(mk)))
+            i = text.find(mk, i + 1)
+    return sorted(out)
+
+
+def _excused(text, spans, naming):
+    """True where a deletion marker stands beside an occurrence that NAMES the token.
+
+    `naming` is a regex that matches the token only in a form that names it. The marker must
+    fall entirely inside EXCUSE_BEFORE/EXCUSE_AFTER characters of that occurrence AND on the
+    same line, which is where every genuine deletion note in this corpus sits."""
+    starts = [a for a, _ in spans]
+    for m in re.finditer(naming, text):
+        ls = text.rfind("\n", 0, m.start()) + 1
+        le = text.find("\n", m.end())
+        if le == -1:
+            le = len(text)
+        lo, hi = max(ls, m.start() - EXCUSE_BEFORE), min(le, m.end() + EXCUSE_AFTER)
+        for a, b in spans[bisect.bisect_left(starts, lo):]:
+            if a >= hi:
+                break
+            if b <= hi:
+                return True
+    return False
+
+
+def _names_rule(tok):
+    """`rule 202d`, `rules 209 and 210`, `per 217b`, `§5.1`, `**202d`. The citation forms are
+    P8.55's, taken from the corpus rather than invented; a bare `202d` in running prose names
+    nothing, and 19 of 56 rules were excusable on one."""
+    return r"(?:\brules?\s+|\bper\s+|§|\*\*(?:rule\s+)?)" + re.escape(tok) + r"\b"
+
+
+def _names_clause(tok):
+    """A gate clause is named in bold or in a code span, or as `check C11` / `clause C11`.
+    `C1`, `C8` and `C20` were all excusable on one prose list of clause numbers."""
+    return r"(?:\*\*|`|\b(?:check|clause)\s+)" + re.escape(tok) + r"\b"
+
+
+def _names_registry_key(g):
+    """`REGISTRY.beta_industry`, `REGISTRY['beta_industry']`, `S.REGISTRY[\"beta_industry\"]`.
+    THE QUALIFIED FORM, which is what the limb was reporting all along and what the excuse was
+    never asked for: it searched `g.split('.')[-1]`, so a pin vanished on the strength of any
+    prose using its bare name."""
+    d, k = g.split(".", 1)
+    return re.escape(d) + r"(?:\s*\.\s*|\s*\[\s*['\"]?\s*)" + re.escape(k) + r"\b"
+
+
+def _names_func(g):
+    """P8.82's forms — the qualified `module.name`, a call `name(`, or a code span — with the
+    left boundary P8.82 left off: `check(` matched inside `cross-check (`, which is how
+    `consistency.check` and `crossrules.check` were both excusable by one sentence about peer
+    betas. A qualified call is still matched by the first alternative."""
+    short = g.split(".")[-1]
+    return (r"(?:" + re.escape(g) + r"|(?<![\w.\-])" + re.escape(short) + r"\s*\(|`"
+            + re.escape(short) + r"`)")
+
+
+NAMERS = {
+    "numbered rule": _names_rule,
+    "C-clause":      _names_clause,
+    # `callable` and `data source` tokens are qualified or unique by construction —
+    # `macro.ff_industry_beta`, `damodaran.com` — so naming them is spelling them.
+    "callable":      lambda g: r"`?" + re.escape(g) + r"\b",
+    "data source":   lambda g: r"\b" + re.escape(g) + r"\b",
+    # NOT the bare module name: this pattern captures `regression` out of
+    # `` `pipeline/regression.py` ``, and `regression`, `sources` and `consensus` are ordinary
+    # words in this rulebook.
+    "module ref":    lambda g: r"(?:pipeline|scripts)/" + re.escape(g) + r"\.py",
+}
+
+
+# v66 / P9.41. C11 DECLARED NO DENOMINATOR TO ANYONE. consistency.py's C0 has failed a check
+# that examined nothing since v44 — "PASS 0 modules named" is not a pass — and C11 runs outside
+# consistency.py, so nothing held it to that contract: it returned `counts` and release.sh
+# discarded them. Measured with a syntax error planted in the PRIOR package's
+# pipeline/sources.py and both registry dicts renamed away in the new one: "PASS registry key 3
+# in prior release; 0 gone / PASS python function 191 in prior release; 0 gone", PROBLEMS: [] —
+# 85 of 88 registry keys had left the DENOMINATOR, so their disappearance could not be seen, and
+# the whole provider registry was deleted with no loss reported. The floors are set well under
+# the shipped corpus (55 rules, 22 clauses, 48 callables, 13 domains, 19 module refs, 88 keys,
+# 213 functions at v66) so an honest release cannot trip them, and far above the collapse the
+# repro produced.
+FLOORS = {"numbered rule": 40, "C-clause": 15, "callable": 30, "data source": 8,
+          "module ref": 12, "registry key": 60, "python function": 150}
 
 # The trailing class includes the POSSESSIVE. `**rule 211b's**` is a citation form the
 # rulebook uses and the v61 draft of this pattern missed it — caught by its own test.
@@ -228,7 +370,31 @@ REGISTRY_DICTS = ("PROVIDERS", "REGISTRY", "COMPOSITES", "ROUTE_A_OVERRIDES",
                   "ROUTE_A_REQUESTS", "CERTIFIED_SLUGS", "SLUG_TRAPS", "REJECTED", "PAGE_MASKED")
 
 
-def _registry_keys(root):
+def _parse(p, whose):
+    """The AST of one shipped module, or a coded raise naming it.
+
+    v66 / P9.41: BOTH EXTRACTORS SWALLOWED EVERY EXCEPTION HERE AND CARRIED ON — written
+    without the old two-line form, because a comment in the defect's own shape is matched by
+    any checker that greps this source (the C13-on-its-own-comment mistake, v60). A .py file the
+    gate's interpreter cannot parse was skipped in silence, and in the PREVIOUS package that
+    removed its keys and its functions from the comparison's DENOMINATOR — so their absence
+    from the new release could not be seen. Measured with a syntax error in the prior package's
+    pipeline/sources.py: 85 of 88 registry keys left the comparison and the entire provider
+    registry was deleted from the new one with PROBLEMS: []. A predecessor the gate cannot parse
+    (one built under a newer Python, say) is a check that COULD NOT RUN, and this module's whole
+    subject is that such a check has not passed. It raises, named, and the raise is the finding."""
+    try:
+        return ast.parse(open(p, encoding="utf-8", errors="ignore").read())
+    except SyntaxError as e:
+        raise LossError("C11-MODULE-UNPARSABLE",
+                        f"{whose} ships {os.path.relpath(p, os.path.dirname(p))!r} "
+                        f"({p}), which this interpreter cannot parse: {e}. C11 cannot count "
+                        f"what it cannot read, and skipping it would drop that module's keys "
+                        f"and functions out of the comparison instead. Re-gate with an "
+                        f"interpreter that parses the package, or fix the module.") from e
+
+
+def _registry_keys(root, whose="the package"):
     """Every literal key of every pinned registry dict, as `DICT.key`.
 
     A dropped provider is a dict entry disappearing. `_funcs` sees `def`s and PATTERNS see
@@ -237,10 +403,7 @@ def _registry_keys(root):
     for p in glob.glob(root + "/**/*.py", recursive=True):
         if os.path.basename(p).startswith("test_"):
             continue
-        try:
-            tree = ast.parse(open(p, encoding="utf-8", errors="ignore").read())
-        except Exception:
-            continue
+        tree = _parse(p, whose)
         for n in ast.walk(tree):
             if not isinstance(n, ast.Assign):
                 continue
@@ -260,15 +423,12 @@ def _registry_keys(root):
     return out
 
 
-def _funcs(root):
+def _funcs(root, whose="the package"):
     out = set()
     for p in glob.glob(root + "/**/*.py", recursive=True):
         if os.path.basename(p).startswith("test_"):
             continue
-        try:
-            tree = ast.parse(open(p, encoding="utf-8", errors="ignore").read())
-        except Exception:
-            continue
+        tree = _parse(p, whose)          # v66 / P9.41: a module that will not parse RAISES
         mod = os.path.basename(p)[:-3]
         for n in ast.walk(tree):
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and not n.name.startswith("_"):
@@ -296,48 +456,70 @@ def compare(new_pkg, prev_pkg, verbose=True):
         # than divide by zero or wave the release through. Under the old ratio test an empty
         # predecessor silently reported no shrink at all.
         if not pdocs:
-            raise ValueError(
+            # v66 / P9.41: coded, so `interventions.Handler` can route it. ValueError still,
+            # because that is what this raise has always been and what its test catches.
+            raise LossError(
+                "C11-PREV-RULEBOOK-EMPTY",
                 f"C11 cannot judge loss: the PREVIOUS package {prev_pkg!r} carries 0 chars of "
                 f"live rulebook (no .md outside CHANGELOG). Point --prev at the real previous "
                 f"release package, or fix the packaging step that dropped its docs.")
         problems, counts = [], {}
+        # ONCE per corpus, not once per token (v66 / P9.39).
+        marks = _marker_spans(nall)
 
         for label, pat in PATTERNS.items():
             # A PATTERN may be a regex or an EXTRACTOR. `numbered rule` needs the second,
             # because a bolded number is not necessarily a rule (P7.7).
             if callable(pat):
-                # v66 / P8.84: each side's own register counts, so the header's "**N tracked"
-                # cannot masquerade as a rule with that number.
-                new, prev = pat(nall, _register_counts(nroot)), pat(pall, _register_counts(proot))
+                # v66 / P8.84: the header's "**N tracked" may not masquerade as a rule with
+                # that number. The counts of BOTH packages are excluded from BOTH sides —
+                # P8.84 gave each side only its own, and the register moves every release, so
+                # the moment a count LANDS on a number the other package reads as a rule the
+                # difference shows a rule vanishing. Found by building this tree against the
+                # shipped v66: the register had grown to 254 rows / 98 OPEN, `**98 tracked`
+                # was dropped from the new side as a count and kept on the old side as a rule
+                # — the corpus cites "rule 98" in the very prose explaining that THERE IS NO
+                # RULE 98 (P8.55) — and C11 blocked the build on it. That is P8.55's and
+                # P8.84's failure a fourth time, in the direction that cries wolf, and the
+                # narrowing this release makes to the deletion-marker excuse does not touch
+                # it: the stashed pre-P9.39 module reports the same problem on the same pair.
+                # Two independent reasons are still required for a drop — the token must equal
+                # a register count AND wear the register's own vocabulary — so a genuine
+                # deletion of a rule whose number equals a count is still visible.
+                both = _register_counts(nroot) | _register_counts(proot)
+                new, prev = pat(nall, both), pat(pall, both)
             else:
                 new = set(re.findall(pat, nall))
                 prev = set(re.findall(pat, pall))
             gone = sorted(prev - new)
             counts[label] = (len(prev), len(gone))
             for g in gone:
-                near = [m.group(0) for m in
-                        re.finditer(r"[^\n]{0,160}\b" + re.escape(g) + r"\b[^\n]{0,200}", nall)]
-                if any(any(mk in seg for mk in DELETION_MARKERS) for seg in near):
+                # v66 / P9.39: the excuse asked whether a marker sat NEAR A MENTION of the
+                # token; it asks now whether one stands beside an occurrence that NAMES it.
+                if _excused(nall, marks, NAMERS[label](g)):
                     continue                          # explained at the site — allowed
                 problems.append(f"{label} {g!r} vanished with no deletion marker")
 
         # v60: a PROVIDER or a REGISTRY PIN is a dict key, not a def and not a markdown
         # token, so neither `_funcs` nor PATTERNS could see one vanish.
-        nk, pk = _registry_keys(nroot), _registry_keys(proot)
+        nk = _registry_keys(nroot, f"the NEW package {os.path.basename(new_pkg)}")
+        pk = _registry_keys(proot, f"the PREVIOUS package {os.path.basename(prev_pkg)}")
         gonek = sorted(pk - nk)
         counts["registry key"] = (len(pk), len(gonek))
         for g in gonek:
-            near = [m.group(0) for m in
-                    re.finditer(r"[^\n]{0,200}\b" + re.escape(g.split(".")[-1]) + r"\b[^\n]{0,300}", nall)]
-            if any(any(mk in seg for mk in DELETION_MARKERS) for seg in near):
+            # v66 / P9.39: this limb searched `g.split('.')[-1]` — THE BARE KEY. Deleting the
+            # whole `REGISTRY['beta_industry']` pin from the shipped v66 package was excused by
+            # a sentence about a struck `macro.peer_betas` leg that happened to use the words
+            # `beta_industry` on the same paragraph-long line. The marker must name the pin.
+            if _excused(nall, marks, _names_registry_key(g)):
                 continue
             problems.append(f"registry key {g!r} vanished with no deletion marker")
 
-        nf, pf = _funcs(nroot), _funcs(proot)
+        nf = _funcs(nroot, f"the NEW package {os.path.basename(new_pkg)}")
+        pf = _funcs(proot, f"the PREVIOUS package {os.path.basename(prev_pkg)}")
         gonef = sorted(pf - nf)
         counts["python function"] = (len(pf), len(gonef))
         for g in gonef:
-            short = g.split(".")[-1]
             # v64 / P8.82: THE EXCUSE MATCHED THE SHORT NAME AS A BARE SUBSTRING, so a function
             # whose name is an ordinary English word was excused by any prose that happened to
             # use the word near a deletion marker. Measured on this very build:
@@ -350,13 +532,14 @@ def compare(new_pkg, prev_pkg, verbose=True):
             # a function quietly leaving the package and a reader noticing, and `run`, `check`,
             # `plan`, `total` and `report` are all names it could not defend.
             # The marker must now NAME the function, not merely share a word with it: the
-            # qualified `module.name`, a call `name(`, or a code span `` `name` ``. C11's other
-            # two limbs match on \b-bounded tokens that are already qualified or unique
-            # (rule numbers, registry keys), so only this one carried the hole.
-            named = (re.escape(g) + r"|" + re.escape(short) + r"\s*\(|`" + re.escape(short) + r"`")
-            near = [m.group(0) for m in
-                    re.finditer(r"[^\n]{0,200}(?:" + named + r")[^\n]{0,300}", nall)]
-            if any(any(mk in seg for mk in DELETION_MARKERS) for seg in near):
+            # qualified `module.name`, a call `name(`, or a code span `` `name` ``.
+            # v66 / P9.39: the note that stood here claimed C11's other limbs were safe because
+            # they match tokens "already qualified or unique (rule numbers, registry keys)".
+            # THAT CLAIM WAS FALSE — the registry-key limb matched the BARE key and the rule
+            # limb matched three bare digits — and 18 of 213 functions were still excusable
+            # after this fix, because the window was 500 characters of a paragraph-length line.
+            # The naming forms are shared with the other limbs now and the window is 120.
+            if _excused(nall, marks, _names_func(g)):
                 continue
             problems.append(f"python function {g!r} vanished with no deletion marker")
 
@@ -382,10 +565,30 @@ def compare(new_pkg, prev_pkg, verbose=True):
                 print(f"  DECLARED SHRINK  {len(pdocs):,} -> {len(ndocs):,} chars "
                       f"(−{shrunk_by:,} chars, {pct:.2f}%)")
 
+        # v66 / P9.41 · THE VACUITY FLOOR. C11's denominator is the PRIOR side of each limb:
+        # a token that never entered it cannot be seen to leave. Nothing checked that
+        # denominator, so "PASS registry key 3 in prior release; 0 gone" printed as a pass while
+        # 85 keys sat outside the comparison. This is C0's contract — a check that examined
+        # nothing FAILS — applied to the one release check that runs outside consistency.py.
+        # A thin limb is a PROBLEM, not a receipt line, because release.sh keys on `problems`
+        # and discards `counts`.
+        for label, floor in FLOORS.items():
+            tot = counts[label][0]           # indexed, never .get: a missing limb is a defect
+            if tot < floor:
+                problems.append(
+                    f"C11 EXAMINED TOO LITTLE TO MEAN ANYTHING: only {tot} {label}(s) were "
+                    f"found in the PREVIOUS release {os.path.basename(prev_pkg)} (floor "
+                    f"{floor}). A token outside the denominator cannot be seen to vanish, so "
+                    f"this limb has not passed — it did not run. Check that the previous "
+                    f"package is the real predecessor and that its modules parse.")
+
         if verbose:
             for k, (tot, lost) in counts.items():
-                print(f"  {'PASS' if not lost else '….'}  {k:18s} {tot:>4d} in prior release; "
-                      f"{lost} gone")
+                floor = FLOORS[k] if k in FLOORS else None
+                thin = floor is not None and tot < floor
+                print(f"  {'PASS' if not lost and not thin else '….'}  {k:18s} "
+                      f"{tot:>4d} in prior release; {lost} gone"
+                      + (f"  — BELOW THE FLOOR OF {floor}" if thin else ""))
             # v64 / P8.23: the receipt printed the two sizes and left the reader to subtract,
             # which is how a 10,900-character deletion read as an unremarkable line. The delta
             # is stated.

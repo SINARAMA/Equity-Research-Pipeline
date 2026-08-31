@@ -32,6 +32,14 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 
+# WHICH REGISTRY FIELD EACH `receptivity.plan()` KEY SOURCES. It was a local inside `check()`
+# until v66 / P9.43, which is part of why nothing ever checked it against either of the two
+# mandated calls it joins: a map that cannot be read from outside the function cannot be
+# asserted about. It is checked in both directions at the site below.
+KEYFIELD = {"revisions": "estimate_revisions", "short_interest": "short_interest",
+            "multiple_percentile": "multiple_percentile"}
+
+
 def check(verbose=True, with_decisions=False):
     """Run the spec against itself.
 
@@ -53,8 +61,26 @@ def check(verbose=True, with_decisions=False):
 
     # ---- 1. a MANDATED call must not return a PIN VIOLATION on any route
     say("  1. 217b's mandated plans vs rule 220's pins")
-    keyfield = {"revisions": "estimate_revisions", "short_interest": "short_interest",
-                "multiple_percentile": "multiple_percentile", "trend": "estimate_revisions"}
+    # v66 / P9.43 · THE MAP BETWEEN THE TWO MANDATED CALLS WAS NEVER CHECKED AGAINST EITHER OF
+    # THEM. The lookup was a defaulting `.get` and an unmapped key fell straight through the
+    # `continue` beneath it (written in words, not in the old expression: a comment in the
+    # defect's own shape is matched by any checker that greps this source, which is C13's own
+    # v60 mistake). An UNMAPPED plan key was dropped with no record, and the limb printed
+    # "route (a) checked" whether it had
+    # compared five rows or none — unlike limbs 2, 2b, 3 and 4 it declared no denominator, and
+    # C13 runs OUTSIDE consistency.py, so C0's vacuity guard does not reach it either. The tell
+    # was already in the map: `"trend": "estimate_revisions"`, an entry NOTHING EMITS, left over
+    # from a plan shape that no longer exists. Measured by adding one mandated request that
+    # violates rule 220 twice — wrong provider AND wrong phase for a pinned field: C13 problems:
+    # [], C13 PASSES. All three live keys happen to be mapped today, so nothing was going
+    # unchecked; the check was one REQUESTS entry away from vacuous, with no alarm.
+    # The map is asserted in BOTH DIRECTIONS now — every key `receptivity.plan()` emits must be
+    # mapped, every mapped key must be emitted and must name a field rule 220 actually pins —
+    # and every route prints how many rows it compared. `trend` is gone because nothing emits
+    # it; the reverse assertion is what stops the next dead entry sitting here for four
+    # releases.
+    keyfield = KEYFIELD
+    emitted, compared = set(), 0
     for route in ("a", "c"):
         # A CHECKER WHOSE JOB IS TO DIAGNOSE A BROKEN SPEC MUST NOT DIE ON ONE. Replayed
         # against v57 this line raised TypeError, because v57's `plan()` had no `route`
@@ -76,10 +102,32 @@ def check(verbose=True, with_decisions=False):
             problems.append(f"route ({route}): receptivity.plan() raised "
                             f"{type(e).__name__}: {e}")
             continue
+        if not rows:
+            problems.append(
+                f"route ({route}): 217b mandates `receptivity.plan()` and it returned NO ROWS "
+                f"on either phase of this route. There is nothing to check against rule 220's "
+                f"pins, and a limb that compared nothing has not passed.")
+        n_route = 0
         for row in rows:
-            f = keyfield.get(row["key"])
-            if not f or f not in S.REGISTRY:
+            key = row["key"]                 # indexed: a plan row with no key is a broken plan
+            emitted.add(key)
+            if key not in keyfield:
+                problems.append(
+                    f"route ({route}): `receptivity.plan()` emits {key!r}, which C13's "
+                    f"key->field map does not carry, so THIS ROW WAS NEVER CHECKED against "
+                    f"rule 220's pins. Add {key!r} to `keyfield` naming the registry field it "
+                    f"sources, or the two mandated calls are only checked where they happen "
+                    f"to agree.")
                 continue
+            f = keyfield[key]
+            if f not in S.REGISTRY:
+                problems.append(
+                    f"route ({route}): C13 maps plan key {key!r} to field {f!r}, which rule "
+                    f"220's registry does not pin. The map names a field that does not exist, "
+                    f"so this row cannot be checked at all.")
+                continue
+            n_route += 1
+            compared += 1
             pinned = S.pin_for_route(f, route)["provider"]
             # v60: comparing PROVIDERS ALONE let a second species of the same contradiction
             # through. `receptivity.plan()` emitted `short_interest` PRE-LOCK on both routes
@@ -103,7 +151,20 @@ def check(verbose=True, with_decisions=False):
                     f"route ({route}): 217b mandates receptivity.plan(), which returns "
                     f"{row['key']!r} from {got!r}, but rule 220 pins {f!r} to {pinned!r}. "
                     f"TWO RULES DISAGREE — a run must choose, and the spec does not say how.")
-        say(f"     route ({route}) checked")
+        # v66 / P9.43: "route (a) checked" said nothing about how much was checked. The count
+        # of rows actually compared against a pin is the denominator this limb owes a reader.
+        say(f"     route ({route}): {len(rows)} plan row(s), {n_route} checked against a pin")
+
+    # THE OTHER DIRECTION. A mapped key nothing emits is a map that has drifted from the table
+    # it maps, and it is invisible to the loop above, which only ever walks emitted rows
+    # (v66 / P9.43).
+    for k in sorted(set(keyfield) - emitted):
+        problems.append(
+            f"C13's key->field map carries {k!r} -> {keyfield[k]!r}, and `receptivity.plan()` "
+            f"emits no such key on any route or phase. A dead entry is the tell that this map "
+            f"has drifted from the mandated call it maps; delete it or restore the row.")
+    say(f"     {len(keyfield)} mapped key(s) · {len(emitted)} emitted by receptivity.plan() · "
+        f"{compared} row(s) compared against rule 220")
 
     # ---- 2. anything the rulebook uses PRE-LOCK must PLAN pre-lock without raising
     say("  2. fields the rulebook builds before the lock must not be phase-blocked")

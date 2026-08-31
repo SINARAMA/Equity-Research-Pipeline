@@ -135,11 +135,69 @@ CONTRADICTIONS = [
      ["Two thousandths, immaterial to any score"]),
 ]
 
+# v66 / P9.40 · THE SUPERSESSION EXCUSE WAS PER-LINE, AND IN THIS CORPUS A LINE IS A PARAGRAPH.
+# C1 and C3 both asked whether THE WHOLE LINE carried a marker anywhere in it — written in
+# words rather than in the old expression, because a comment in the defect's own shape is
+# matched by any checker that greps this source (the C13-on-its-own-comment mistake). SKILL.md:588
+# is a single line of about 2,900 characters; the rulebook's authoring style puts a correction
+# marker INSIDE every corrected paragraph, so any paragraph carrying `superseded`, `stale`,
+# `~~` or `(v44` anywhere switched both checks off for its entire length — 89 of 2,555 non-blank
+# lines, 73,419 characters, 12.9% OF THE RULEBOOK BY CHARACTER. The passages most likely to be
+# edited next were exactly the un-gated ones. MEASURED by re-inserting the C1-banned phrasing
+# "the backstop replaces with the deepest reference" (P8.66, worth 3.0 subscore points on the
+# bear rail) into the SKILL.md:588 paragraph, which carries `superseded` for an unrelated
+# reason: the dead phrase is live instruction again and C1's verdict is PASS.
+# The excuse is a CHARACTER RANGE around the matched phrase now, the same narrowing P8.82
+# applied to C11's deletion markers. 200 characters, measured rather than chosen: all five
+# supersession excuses the shipped v66 corpus actually relies on survive it (research.md:31,
+# valuation.md:260, data-sources.md:466 and both R² hits at SKILL.md:430), 120 would break the
+# first of the SKILL.md:430 pair, and 12.9% of un-gated rulebook falls to 5.7%.
+SUPERSESSION_WINDOW = 200
+
+
+def _live_hits(text, phrase):
+    """Every occurrence of `phrase` that NO supersession marker stands beside.
+
+    Returns (line_no, snippet). The window is clipped to the line: a marker in the paragraph
+    below never excused anything and must not start to."""
+    out = []
+    i = text.find(phrase)
+    while i != -1:
+        ls = text.rfind("\n", 0, i) + 1
+        le = text.find("\n", i + len(phrase))
+        if le == -1:
+            le = len(text)
+        seg = text[max(ls, i - SUPERSESSION_WINDOW):min(le, i + len(phrase) + SUPERSESSION_WINDOW)]
+        if not any(m in seg for m in SUPERSEDED):
+            out.append((text.count("\n", 0, i) + 1, text[i:i + 90].strip()))
+        i = text.find(phrase, i + 1)
+    return out
+
+
 # ---------------------------------------------------------------- C2 · enumerations
+# v66 / P9.47: THE MEMBER LIST WAS FOUR AND THE CANONICAL LIST IS FIVE. P6.5 (v61) established
+# five stamps and is marked FIXED — but its probe is a SKILL.md string, so C14 attested the
+# PROSE half and the code half never shipped: `TTM·BRIDGED` was missing from this list, and
+# membership was a bare `x not in seg` substring test, so plain `TTM` was satisfied by the
+# `TTM·BRIDGED` beside it. Two independent holes, each sufficient: measured against the live
+# segment, DELETING `TTM·BRIDGED` passed with missing=[] and DELETING plain `TTM` passed with
+# missing=[] as well. A stale short list is how a reader silently loses a branch, which is the
+# sentence at the head of this file, and the enumeration this check exists for was the one it
+# could not read. The middle dot is U+00B7, as the rulebook writes it at SKILL.md:588 and :608.
 ENUMERATIONS = [
-    ("anchor provenance stamps", ["GUIDED", "CONSENSUS", "COMPONENT-BRIDGED", "TTM"],
+    ("anchor provenance stamps",
+     ["GUIDED", "CONSENSUS", "COMPONENT-BRIDGED", "TTM·BRIDGED", "TTM"],
      r"anchor PRINTS ITS PROVENANCE[^\n]*"),
 ]
+
+
+def _member_present(seg, member):
+    """A member counts as present only where it stands as ITSELF, not as the head of a longer
+    stamp: `TTM` was satisfied by `TTM·BRIDGED`, so either stamp could be deleted unseen
+    (v66 / P9.47). The boundary class carries the corpus's own joiners, `·` and `-`."""
+    return re.search(r"(?<![\w·\-])" + re.escape(member) + r"(?![\w·\-])",
+                     seg) is not None
+
 
 # ---------------------------------------------------------------- C3 · deletions
 DELETIONS = [("rule 213's R² < 0.10 defect row", "R² < 0.10")]
@@ -469,9 +527,12 @@ def check(package=None, root=None, tree=TREE, verbose=True):
             live = []
             for path, text in docs.items():
                 for ph in phrasings:
-                    for line in text.splitlines():
-                        if ph in line and not any(m in line for m in SUPERSEDED):
-                            live.append(f"{path}: {line.strip()[:90]}")
+                    # v66 / P9.40: this walked LINES and excused a hit whenever the line
+                    # carried a marker anywhere. A line here is a paragraph of up to ~2,900
+                    # characters, so the excuse covered 12.9% of the rulebook. It is a
+                    # 200-character range around the phrase now.
+                    for ln, snippet in _live_hits(text, ph):
+                        live.append(f"{path}:{ln}: {snippet}")
             say(f"  {'PASS' if not live else 'FAIL'}  {label}  (canonical: {rule})")
             for h in live[:3]:
                 say(f"          LIVE STALE -> {h}")
@@ -486,7 +547,10 @@ def check(package=None, root=None, tree=TREE, verbose=True):
                 for m in re.finditer(pattern, text):
                     hits += 1
                     seg = m.group(0)
-                    missing = [x for x in members if x not in seg]
+                    # v66 / P9.47: `x not in seg` — a bare substring test — counted `TTM` as
+                    # present because `TTM·BRIDGED` was in the segment, so deleting EITHER
+                    # stamp passed with missing=[].
+                    missing = [x for x in members if not _member_present(seg, x)]
                     if missing:
                         bad.append(f"{path}: missing {missing} in '{seg[:60]}...'")
             segments += hits
@@ -502,8 +566,11 @@ def check(package=None, root=None, tree=TREE, verbose=True):
 
         say("\nC3  explicit deletions must not appear as live text")
         for label, phrase in DELETIONS:
-            live = [f"{p}: {ln.strip()[:80]}" for p, t in docs.items() for ln in t.splitlines()
-                    if phrase in ln and not any(m in ln for m in SUPERSEDED)]
+            # v66 / P9.40: the same per-line excuse C1 carried, and the same fix — a marker
+            # anywhere in a 2,900-character paragraph used to switch this check off for the
+            # whole of it.
+            live = [f"{p}:{n}: {snip}" for p, t in docs.items()
+                    for n, snip in _live_hits(t, phrase)]
             say(f"  {'PASS' if not live else 'FAIL'}  {label}")
             for h in live[:3]:
                 say(f"          LIVE -> {h}")
@@ -554,6 +621,14 @@ def check(package=None, root=None, tree=TREE, verbose=True):
         say(f"  {'PASS' if src else 'FAIL'}  {len(src)} source modules in package "
             f"({len(glob.glob(os.path.join(root,'pipeline','*.py')))} pipeline + "
             f"{len(glob.glob(os.path.join(root,'scripts','*.py')))} scripts)")
+        # v66 / P9.51: THIS LIMB PRINTED FAIL AND DID NOT FAIL THE BUILD. It had no
+        # `fails.append` at all, unlike the fixture limb three lines below, so the only thing
+        # standing behind it was C0's "C6 source modules": 12 floor — a printed C6 failure
+        # attributed to a different check, and gone entirely the day that floor is lowered or
+        # that count key renamed. Unreachable today (src == [] is the only input that prints
+        # FAIL, and C0 catches that), so this was a latent escape rather than a live one.
+        if not src:
+            fails.append(("C6", "no source modules in the package", [str(len(src))]))
         say(f"  {'PASS' if fixtures >= 8 else 'FAIL'}  regression corpus shipped: {fixtures} fixtures")
         if fixtures < 8:
             fails.append(("C6", "regression corpus not shipped whole", [str(fixtures)]))

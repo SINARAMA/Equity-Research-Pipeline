@@ -158,6 +158,105 @@ ok(any("DIFFERENT resolutions" in b for b in
        I.promotion_report(lg6, fixtures=(BEFORE, BEFORE))[0]["blocked_by"]),
    "(c) three different answers to one code means the code is too coarse")
 
+print("\n-- v66 / P9.42: an unrun replay in the RIGHT ARGUMENT SHAPE is still an unrun replay")
+# P5.7 blocked `fixtures=None`. It did not block `fixtures=({}, {})`, one argument-shape over,
+# where `replay_is_clean` computed `clean = not regressions and not value_moves` over a
+# ZERO-LENGTH LOOP and returned clean=True, blind=False. Measured: fixtures=None gave
+# eligible=False with P5.7's message; fixtures=({}, {}) gave eligible=True, blocked_by=[].
+_lg42 = _log("p942.json")
+for t in ("AAA", "BBB", "CCC"):
+    _lg42.add(ticker=t, code="sources.no_tag", klass="STRUCTURAL", concept="capex",
+              reason="no capex tag", resolution="use us-gaap:PaymentsToAcquirePP&E",
+              resolver="llm")
+_empty = I.promotion_report(_lg42, fixtures=({}, {}))[0]
+ok(_empty["eligible"] is False,
+   "P9.42 an empty fixture replay is not a clean replay — `fixtures=({}, {})` cleared limb (d) "
+   "with eligible=True and blocked_by=[], because `clean` was two `not`s over a loop that never "
+   "ran. P5.7 shut the door beside this one", str(_empty["blocked_by"]))
+ok(any("COMPARED NOTHING" in b for b in _empty["blocked_by"]),
+   "P9.42 and the block says WHAT was not evaluated, with the count it compared — an "
+   "unevaluated limb is not a passed one, which is this module's own sentence at the site",
+   str(_empty["blocked_by"]))
+_re42 = I.replay_is_clean({}, {})
+ok(_re42["clean"] is False and _re42.get("compared") == 0,
+   "P9.42 replay_is_clean itself declares its DENOMINATOR now and refuses to call zero "
+   "comparisons clean — the limb had no denominator at all, in the module whose docstring is "
+   "'PROMOTION IS GATED BY FIXTURE REPLAY, BECAUSE THE INJECTION RATE IS MEASURED'", str(_re42))
+
+# THE BLIND REPLAY: every fixture carries a status and no value, which is the exact state the
+# VALUE limb was added for after the LMT capex reordering. It was REPORTED as `replay_blind`
+# and never entered `blocks`.
+BLIND = {"AAA": {"checks": [{"check": "coverage", "status": "PASS"}]}}
+_rb = I.replay_is_clean(BLIND, BLIND)
+ok(_rb["blind"] is True and _rb["unvalued"] == [("AAA", "coverage")],
+   "P9.42 a replay whose fixtures record no values is BLIND, as it always said it was", str(_rb))
+_blind = I.promotion_report(_lg42, fixtures=(BLIND, BLIND))[0]
+ok(_blind["eligible"] is False and any("BLIND" in b for b in _blind["blocked_by"]),
+   "P9.42 and blind now BLOCKS instead of merely being reported — the status-only replay is "
+   "precisely what let LMT's capex tag move a number on a name the promotion was not aimed at, "
+   "and `replay_blind=True, eligible=True` published that gap as a field of the answer",
+   f"{_blind['eligible']} {_blind['blocked_by']}")
+_ok42 = I.promotion_report(_lg42, fixtures=(BEFORE, BEFORE))[0]
+ok(_ok42["eligible"] is True,
+   "P9.42 while a real, valued, clean replay still promotes — limb (d) gained two refusals, "
+   "not a veto", str(_ok42["blocked_by"]))
+
+
+print("\n-- v66 / P9.46: an uncoded raise decided nothing, and defaulted to the value that promotes")
+# `getattr(exc, "klass", "STRUCTURAL")` defaulted the field limb (a) uses to REFUSE a promotion
+# to the one value that PERMITS it, against doctrine 2 — "STRUCTURAL vs JUDGMENT IS DECIDED AT
+# THE RAISE SITE". And `getattr(exc, "code", "unclassified")` made `unclassified` a SHARED
+# BUCKET, so limb (b) counted three unrelated root causes on three names as one code recurring.
+# Measured with a TypeError, a ZeroDivisionError and a KeyError: all three routed to code
+# 'unclassified', klass 'STRUCTURAL', and promotion_report emitted
+# {'code': 'unclassified', 'n': 3, 'names': ['AAA','BBB','CCC'], 'eligible': True,
+#  'blocked_by': []}. Uncoded raises are reachable today from P9.17, P9.34 and P9.48.
+def _raised(fn):
+    """A REAL raise, so the exception carries the traceback its site is read from."""
+    try:
+        fn()
+    except Exception as e:
+        return e
+    raise AssertionError("fixture did not raise")
+
+_UNCODED = [_raised(lambda: "a" + 1),
+            _raised(lambda: 1 / 0),
+            _raised(lambda: {}["capex"])]
+_lg46 = _log("p946.json")
+_h46 = I.Handler(log=_lg46, promoted=_rules("p946.rules.json"), resolver=Answers())
+for _t, _e in zip(("AAA", "BBB", "CCC"), _UNCODED):
+    _h46.handle(_e, ticker=_t, check="capex")
+_rows46 = _lg46.rows
+ok(all(r["klass"] != "STRUCTURAL" for r in _rows46),
+   "P9.46 an exception that named no klass is not STRUCTURAL by default — the handler used to "
+   "decide for it, in the one direction that lets a resolver's guess into code-adjacent config, "
+   "and the module's doctrine 2 says that decision belongs at the raise site",
+   str([r["klass"] for r in _rows46]))
+ok(len({r["code"] for r in _rows46}) == 3,
+   "P9.46 and three unrelated root causes are THREE codes, not one — `unclassified` was a "
+   "shared bucket, so limb (b)'s threshold of three DISTINCT NAMES was met by three different "
+   "defects that had nothing to do with each other", str([r["code"] for r in _rows46]))
+_rep46 = I.promotion_report(_lg46, fixtures=(BEFORE, BEFORE))
+ok(all(r["eligible"] is False for r in _rep46),
+   "P9.46 so nothing in that log is eligible: each code stands on ONE name, and each carries a "
+   "klass nobody decided. It reported code='unclassified', n=3, names=['AAA','BBB','CCC'], "
+   "eligible=True, blocked_by=[]",
+   str([(r["code"], r["eligible"], r["blocked_by"]) for r in _rep46])[:300])
+ok(any(any("UNCLASSIFIED" in b for b in r["blocked_by"]) for r in _rep46),
+   "P9.46 and limb (a) refuses it BY NAME — the limb tested for JUDGMENT and let everything "
+   "else through, which is what made the STRUCTURAL default sufficient to promote",
+   str([r["blocked_by"] for r in _rep46])[:300])
+_lg46b = _log("p946b.json")
+_h46b = I.Handler(log=_lg46b, promoted=_rules("p946b.rules.json"), resolver=Answers())
+for _t in ("AAA", "BBB", "CCC"):
+    _h46b.handle(Boom(), ticker=_t)
+_good46 = I.promotion_report(_lg46b, fixtures=(BEFORE, BEFORE))[0]
+ok(_good46["code"] == "sources.no_tag" and _good46["klass"] == "STRUCTURAL"
+   and _good46["eligible"] is True,
+   "P9.46 while a raise that DID classify itself at its site is untouched — a coded, STRUCTURAL "
+   "raise on three names with one resolution and a clean replay still promotes",
+   f"{_good46['code']} {_good46['klass']} {_good46['blocked_by']}")
+
 shutil.rmtree(TMP, ignore_errors=True)
 ok(not os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                    "state", "p58.json")),

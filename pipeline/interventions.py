@@ -104,6 +104,54 @@ class PromotedRules:
         json.dump(self.rules, open(self.path, "w"), indent=1)
 
 
+# v66 / P9.46 · THE TWO DEFAULTS IN `handle` BOTH FAILED TOWARDS PROMOTION. (Written without
+# the two literals on purpose: a comment that spells a defect out in the defect's own shape is
+# matched by any checker that greps this source, which is the C13-on-its-own-comment mistake
+# of v60.)
+#
+# The klass lookup DEFAULTED TO STRUCTURAL — the field limb (a) uses to REFUSE a promotion,
+# defaulted to the one value that PERMITS it, against this module's own doctrine 2 four screens
+# up, "STRUCTURAL vs JUDGMENT IS DECIDED AT THE RAISE SITE, AND ONLY STRUCTURAL IS EVER
+# PROMOTED". An exception carrying no klass decided nothing, and the handler decided for it, in
+# the direction that lets a resolver's guess into code-adjacent config.
+#
+# The code lookup DEFAULTED TO THE WORD `unclassified`, which is worse in combination: one
+# SHARED BUCKET, so limb (b) — "the code appears on >= threshold DISTINCT names" — counted THREE
+# UNRELATED ROOT CAUSES as one code recurring three times. Measured with a TypeError, a
+# ZeroDivisionError and a KeyError on three names and one resolver: all three routed to code
+# `unclassified`, klass `STRUCTURAL`, and promotion_report emitted
+# {'code': 'unclassified', 'n': 3, 'names': ['AAA','BBB','CCC'], 'eligible': True,
+#  'blocked_by': []}. Uncoded raises are reachable today from P9.17, P9.34 and P9.48.
+#
+# An uncoded raise is now bucketed by WHERE IT CAME FROM — its type and its raise site, read
+# off the traceback — so three root causes are three codes and limb (b) can never see them as
+# one; and its klass is UNCLASSIFIED, which limb (a) refuses. The raise is still LOGGED, in
+# full: the log is the corpus, and a raise nobody classified is exactly the row worth counting.
+UNCLASSIFIED = "UNCLASSIFIED"
+
+
+def _klass_of(exc):
+    """STRUCTURAL / JUDGMENT as decided AT THE RAISE SITE, or UNCLASSIFIED. Never guessed."""
+    k = getattr(exc, "klass", None)
+    return k if k else UNCLASSIFIED
+
+
+def _code_of(exc):
+    """The raise's stable code, or one naming the uncoded raise's type and site.
+
+    `unclassified` alone was a bucket three different defects shared, which is the one thing a
+    promotion threshold counted in DISTINCT NAMES must not be."""
+    c = getattr(exc, "code", None)
+    if c:
+        return c
+    tb = getattr(exc, "__traceback__", None)
+    where = ""
+    while tb is not None:                      # the innermost frame is the raise site
+        where = f"{os.path.basename(tb.tb_frame.f_code.co_filename)}:{tb.tb_lineno}"
+        tb = tb.tb_next
+    return f"unclassified.{type(exc).__name__}" + (f"@{where}" if where else "")
+
+
 class Handler:
     """Route a SourcingRaise: promoted rule first, LLM resolver second, log always."""
 
@@ -113,7 +161,7 @@ class Handler:
         self.resolver = resolver or NullResolver()
 
     def handle(self, exc, *, ticker, check=None):
-        code, klass = getattr(exc, "code", "unclassified"), getattr(exc, "klass", "STRUCTURAL")
+        code, klass = _code_of(exc), _klass_of(exc)
         concept = getattr(exc, "concept", None)
         reason = getattr(exc, "reason", str(exc))
         rule = self.promoted.get(code)
@@ -164,6 +212,17 @@ def promotion_report(log, fixtures=None, threshold=PROMOTION_THRESHOLD):
     # AND AN UNEVALUATED LIMB IS NOT A PASSED LIMB. `fixtures=None` now BLOCKS rather than
     # skipping: this package's oldest lesson is that a check which examined nothing must not
     # report PASS, and a promotion is exactly where that matters most.
+    # v66 / P9.42 · P5.7 CLOSED THE `fixtures=None` DOOR AND LEFT THE ONE BESIDE IT OPEN.
+    # `fixtures=({}, {})` is the same state wearing the right argument shape: `replay_is_clean`
+    # computed `clean = not regressions and not value_moves` over a ZERO-LENGTH LOOP and
+    # returned clean=True, blind=False, so the strongest limb reported a pass having compared
+    # nothing. Measured: fixtures=None gave eligible=False with P5.7's message; fixtures=({},{})
+    # gave eligible=True, blocked_by=[]. AND a fully blind replay — every fixture unvalued, the
+    # state the VALUE limb was added for after the LMT capex reordering — reported blind=True
+    # and NEVER ENTERED `blocks`: unvalued=[('AAA','coverage')], blind=True, eligible=True.
+    # The replay now declares its DENOMINATOR (`compared`, name/check pairs actually compared)
+    # and both states block. This module's own sentence, twelve lines up: an unevaluated limb
+    # is not a passed one.
     replay = None
     if fixtures is None:
         replay_blocks = ["NO FIXTURE REPLAY SUPPLIED — limb (d) cannot be evaluated, and an "
@@ -176,6 +235,16 @@ def promotion_report(log, fixtures=None, threshold=PROMOTION_THRESHOLD):
                          for t, what in replay["regressions"]] + \
                         [f"replay VALUE MOVE on {t}: {what}"
                          for t, what in replay["value_moves"]]
+        if not replay["compared"]:
+            replay_blocks.append(
+                f"REPLAY COMPARED NOTHING — {len(fixtures[0])} name(s) in the BEFORE fixtures "
+                f"and {replay['compared']} check(s) compared. An empty replay is not a clean "
+                f"one; supply the fixture corpus limb (d) is meant to run over")
+        if replay["blind"]:
+            replay_blocks.append(
+                f"REPLAY IS BLIND on {len(replay['unvalued'])} check(s) "
+                f"({replay['unvalued'][:3]}): they record a status and no value, so the VALUE "
+                f"limb — the one the LMT capex reordering slipped past — could not run on them")
     out = []
     for code, rows in log.by_code().items():
         names = sorted({r["ticker"] for r in rows})
@@ -189,6 +258,13 @@ def promotion_report(log, fixtures=None, threshold=PROMOTION_THRESHOLD):
         blocks = []
         if "JUDGMENT" in klasses:
             blocks.append("JUDGMENT — never promotable by construction")
+        # v66 / P9.46: limb (a) tested for JUDGMENT and let everything else through, which is
+        # why `handle`'s default of STRUCTURAL for a raise that named no class was enough to
+        # promote it. Only STRUCTURAL promotes; anything else, including a class nobody
+        # decided, is refused here as well as at the raise site.
+        for k in sorted(klasses - {"STRUCTURAL", "JUDGMENT"}):
+            blocks.append(f"klass {k!r} — only STRUCTURAL is ever promoted, and "
+                          f"{'no class was decided at the raise site' if k == UNCLASSIFIED else 'this one was not'}")
         if len(names) < threshold:
             blocks.append(f"only {len(names)} distinct name(s), threshold {threshold}")
         if not resolutions:
@@ -234,6 +310,7 @@ def replay_is_clean(fixture_before, fixture_after, require_values=True):
     cannot quietly reappear as fixtures are regenerated.
     """
     regressions, gains, value_moves, unvalued = [], [], [], []
+    compared = 0
     for t, before in fixture_before.items():
         after = fixture_after.get(t)
         if after is None:
@@ -242,6 +319,7 @@ def replay_is_clean(fixture_before, fixture_after, require_values=True):
         b = {c["check"]: c for c in before["checks"]}
         a = {c["check"]: c for c in after["checks"]}
         for k, cb in b.items():
+            compared += 1
             ca = a.get(k)
             sb, sa = cb.get("status"), (ca or {}).get("status")
             if sb == "PASS" and sa != "PASS":
@@ -255,7 +333,12 @@ def replay_is_clean(fixture_before, fixture_after, require_values=True):
                     unvalued.append((t, k))
             elif va != vb:
                 value_moves.append((t, f"{k}: {vb!r} -> {va!r}"))
-    return dict(clean=not regressions and not value_moves,
+    # v66 / P9.42: `clean` was `not regressions and not value_moves` — both true of a replay
+    # that compared NOTHING, so `replay_is_clean({}, {})` returned clean=True, blind=False and
+    # limb (d) reported a pass on a zero-length loop. `compared` is the denominator this limb
+    # never declared, and a replay that compared nothing is not clean; it did not run.
+    return dict(clean=bool(compared) and not regressions and not value_moves,
+                compared=compared,
                 regressions=regressions, gains=gains,
                 value_moves=value_moves, unvalued=unvalued,
                 blind=bool(unvalued))

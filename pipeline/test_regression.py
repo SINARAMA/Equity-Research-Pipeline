@@ -952,5 +952,430 @@ ok(R._RULE_QTY.match(".8pp**") is not None and "52" not in R._rule_tokens("**52.
    "P8.55  P7.7's own case still holds: the unit filter runs FIRST, so a generous citation set "
    "can only readmit a token the unit filter has already had its chance to drop")
 
+ps6 = "\n" + "=" * 70 + "\n  PASS 6 / LENS L2 — the gate's own failure modes\n" + "=" * 70
+print(ps6)
+
+_V66 = pkg("v66")
+
+
+def _has(mod, *names):
+    """The named helpers, or None for any that is absent.
+
+    getattr, not a bare attribute: a gate that has LOST one of these must be reported as a
+    FAILED ASSERTION, not as an AttributeError that aborts the file and leaves every later
+    fixture unrun. A crash is not a verdict — the same rule the P8.57 block states above."""
+    got = [getattr(mod, n, None) for n in names]
+    return got if len(got) > 1 else got[0]
+
+
+def _variant(tmp, name, mutate, src=None):
+    """The SHIPPED package, extracted, MUTATED IN PLACE, rezipped under `name`.
+
+    A gate check is only tested by a package it should fail (v66 / pass 6). Every fixture in
+    this section is the real corpus with one thing done to it, because a synthetic two-rule
+    package proves the extractor works and proves nothing about the corpus the gate ships."""
+    ex = os.path.join(tmp, name + ".x")
+    with zipfile.ZipFile(src or _V66) as z:
+        z.extractall(ex)
+    mutate(os.path.join(ex, "stock-analysis"))
+    z2 = os.path.join(tmp, name + ".skill")
+    with zipfile.ZipFile(z2, "w") as zf:
+        for r, _, fs in os.walk(ex):
+            for f in fs:
+                p = os.path.join(r, f)
+                zf.write(p, os.path.relpath(p, ex))
+    return z2
+
+
+def _cut_entry(path, head):
+    """Delete one paren-balanced dict entry from a shipped module, by its opening line.
+    The same cut scripts/negative_control.sh makes for Kenneth French."""
+    lines = open(path, encoding="utf-8").read().split("\n")
+    s = next(i for i, l in enumerate(lines) if l.strip().startswith(head))
+    d = 0
+    for j in range(s, len(lines)):
+        d += lines[j].count("(") - lines[j].count(")")
+        if d <= 0:
+            open(path, "w", encoding="utf-8").write("\n".join(lines[:s] + lines[j + 1:]))
+            return
+    raise AssertionError(f"could not locate {head} to cut")
+
+
+print("\n-- v66 / P9.39: C11's deletion-marker excuse must NAME the token")
+# THE MEASURED REPRO, EXECUTED ON THE SHIPPED PACKAGE. The excuse was a PROXIMITY test: any
+# DELETION_MARKER within 200/300 characters of A MENTION of the token, and the registry-key limb
+# searched the BARE key, `g.split('.')[-1]`. Deleting the whole `REGISTRY['beta_industry']` pin —
+# the Kenneth-French / Capital-IQ loss class C10 and C11 exist for — returned
+# "registry key 88 in prior release; 1 gone", PROBLEMS: [], and release.sh printed "nothing
+# vanished without an explicit deletion marker". The excusing text was about a struck
+# `macro.peer_betas` leg on the same paragraph-length line: a different object entirely.
+if os.path.exists(_V66):
+    _t939 = tempfile.mkdtemp()
+    try:
+        _cutpin = _variant(_t939, "stock-analysis-v66",
+                           lambda root: _cut_entry(os.path.join(root, "pipeline", "sources.py"),
+                                                   '"beta_industry": ('))
+        _p939, _c939 = R.compare(_cutpin, _V66, verbose=False)
+        ok(any("REGISTRY.beta_industry" in x for x in _p939),
+           "P9.39 a marker must NAME the token, not merely sit near a mention of it — deleting "
+           "the whole REGISTRY['beta_industry'] pin from the shipped package passed C11 CLEAN, "
+           "excused by a sentence about a different object that happened to use the words "
+           "`beta_industry` 300 characters away on the same paragraph-long line",
+           str([x for x in _p939 if "vanished" in x])[:300])
+        ok(_c939["registry key"][0] == 88 and _c939["registry key"][1] == 1,
+           "P9.39 and the receipt still reads 88 pins in the prior release with 1 gone — the "
+           "count was never wrong; the EXCUSE was", str(_c939["registry key"]))
+
+        # THE EXCUSE PATH MUST STILL WORK. A marker that names the pin in the form the pin is
+        # written — `REGISTRY['beta_industry']` — still ships the deletion. The fix is a
+        # narrower match, not a limb that can no longer be satisfied (P8.82's standard).
+        def _cut_and_declare(root):
+            _cut_entry(os.path.join(root, "pipeline", "sources.py"), '"beta_industry": (')
+            sk = os.path.join(root, "SKILL.md")
+            open(sk, "a", encoding="utf-8").write(
+                "\n\n`sources.REGISTRY['beta_industry']` is DELETED — the composite is sourced "
+                "from its two legs directly (fixture).\n")
+        _declared = _variant(_t939, "stock-analysis-v66", _cut_and_declare)
+        _pd939, _ = R.compare(_declared, _V66, verbose=False)
+        ok(not any("REGISTRY.beta_industry" in x for x in _pd939),
+           "P9.39 and a note that names the pin in its QUALIFIED form still excuses it — a "
+           "declared deletion must not need the gate ignored to land", str(_pd939)[:200])
+
+        # THE NON-REGRESSION, ON THE REAL PAIR. A stricter excuse that reported losses in a
+        # clean release would block the build, which is how a gate gets bypassed.
+        _pp, _ = R.compare(_V66, pkg("v65"), verbose=False)
+        ok(_pp == [],
+           "P9.39 the shipped v66 against v65 is still CLEAN under the naming test — 0 problems, "
+           "the same verdict the proximity test gave, so nothing legitimate lost its excuse",
+           str(_pp))
+    finally:
+        shutil.rmtree(_t939, ignore_errors=True)
+else:
+    ok(False, "P9.39 the v66 package is not in this tree, so the registry-pin repro could not "
+              "be run — put it back or gate against a package that is here")
+
+# THE RESIDUAL, MEASURED ON THE REAL CORPUS RATHER THAN A SYNTHETIC. For each limb: how many
+# live tokens WOULD be excused if they vanished. Before this fix: 19/56 numbered rules (202d,
+# 209, 217b, 220 among them), 5/22 C-clauses (C1, C8, C14), 13/88 registry keys
+# (REGISTRY.beta_industry, PROVIDERS.edgar) and 18/213 python functions AFTER P8.82.
+_SPANS, _EXC, _NRULE, _NCL, _NKEY, _NFN = _has(
+    R, "_marker_spans", "_excused", "_names_rule", "_names_clause", "_names_registry_key",
+    "_names_func")
+if os.path.exists(_V66) and all(x is not None for x in
+                                (_SPANS, _EXC, _NRULE, _NCL, _NKEY, _NFN)):
+    _r939, _tt939 = R._open(_V66)
+    try:
+        _all = R._all_text(_r939)
+        _mk = _SPANS(_all)
+        def _resid(tokens, namer):
+            return sum(1 for g in tokens if _EXC(_all, _mk, namer(g)))
+        _rules939 = R._rule_tokens(_all, R._register_counts(_r939))
+        _cl939 = set(re.findall(r"\b(C\d{1,2})\b", _all))
+        _keys939 = R._registry_keys(_r939)
+        _fn939 = R._funcs(_r939)
+        _res = (_resid(_rules939, _NRULE), _resid(_cl939, _NCL),
+                _resid(_keys939, _NKEY), _resid(_fn939, _NFN))
+        ok(_res[1] == 0 and _res[2] == 0,
+           f"P9.39 residual on the SHIPPED corpus: no C-clause and no registry key is excusable "
+           f"any more — {_res[1]}/{len(_cl939)} and {_res[2]}/{len(_keys939)}, against 5/22 and "
+           f"13/88 under the proximity test", str(_res))
+        ok(_res[0] <= 8 and _res[3] <= 13,
+           f"P9.39 and rules fall to {_res[0]}/{len(_rules939)} from 19/56, functions to "
+           f"{_res[3]}/{len(_fn939)} from 18/213. The remainder is REPORTED, not hidden: what "
+           f"is left is carried by the marker 'no longer', which is ordinary English standing "
+           f"beside a genuine code span, and narrowing the MARKER vocabulary is a different "
+           f"change from narrowing the MATCH", str(_res))
+    finally:
+        shutil.rmtree(_tt939, ignore_errors=True)
+else:
+    ok(False, "P9.39 the residual could not be measured: no v66 package, or C11 carries no "
+              "naming test to measure — the excuse was a bare proximity match over 500 "
+              "characters of a paragraph-length line")
+    ok(False, "P9.39 residual on rules and functions unmeasured for the same reason")
+
+
+print("\n-- v66 / P8.84 FOURTH TURN: a register count of EITHER package is not a rule in the other")
+# FOUND WHILE VALIDATING THIS PASS, by building the working tree against the shipped v66. The
+# register had grown to 254 rows with 98 OPEN; `**98 tracked` was dropped from the NEW side as
+# that package's own count and kept on the OLD side as a rule — the corpus cites "rule 98" in
+# the very prose explaining that THERE IS NO RULE 98 (P8.55) — and C11 blocked the build
+# reporting rule 98 lost. P8.84 gave each side ONLY ITS OWN counts, and the register moves every
+# release, so the collision is guaranteed to recur on some number. It is not caused by this
+# release's narrowing of the deletion-marker excuse: the stashed pre-P9.39 module reports the
+# same problem on the same pair. Both packages' counts are excluded from both sides now.
+_t884 = tempfile.mkdtemp()
+try:
+    _DOC884 = ("`tracked` was in nobody's list and C11 blocked the build reporting that "
+               "RULE 98 had vanished. There is no rule 98.\n"
+               "**98 tracked · 90 FIXED each naming a test · 8 OPEN**\n"
+               "**rule 917.** a real rule, cited as rule 917 elsewhere\n")
+    _prev884 = _mkpkg(_t884, "stock-analysis-v80",
+                      {"SKILL.md": _DOC884,
+                       "pipeline/defects.py": _register([_row("A1", "OPEN"), _row("A2", "OPEN"),
+                                                         _row("A3", "OPEN")])})
+    _big = _register([_row(f"B{i}", "OPEN") for i in range(98)])
+    _new884 = _mkpkg(_t884, "stock-analysis-v81",
+                     {"SKILL.md": _DOC884, "pipeline/defects.py": _big})
+    _p884, _ = R.compare(_new884, _prev884, verbose=False)
+    ok(not any("'98'" in x for x in _p884),
+       "P8.84 a number that is one package's REGISTER COUNT is not read as a rule the other "
+       "package lost — the register grew to 98 OPEN rows and C11 blocked the build on rule 98, "
+       "which does not exist; that is P7.7, P8.55 and P8.84's shared failure a fourth time, in "
+       "the cry-wolf direction", str([x for x in _p884 if "numbered rule" in x]))
+    # AND THE WIDENING MAY NOT BUY SILENCE WITH RECALL. A real rule deleted is still reported.
+    _gone884 = _mkpkg(_t884, "stock-analysis-v82",
+                      {"SKILL.md": _DOC884.replace("**rule 917.** a real rule, cited as rule 917 "
+                                                   "elsewhere\n", ""),
+                       "pipeline/defects.py": _big})
+    _pg884, _ = R.compare(_gone884, _prev884, verbose=False)
+    ok(any("917" in x for x in _pg884),
+       "P8.84 while a rule that REALLY leaves is still caught — two independent reasons are "
+       "still required to drop a token, its equality with a count AND the register's own "
+       "vocabulary beside it", str(_pg884)[:200])
+finally:
+    shutil.rmtree(_t884, ignore_errors=True)
+
+
+print("\n-- v66 / P9.41: C11 fails CLOSED on a package it cannot read, and declares a floor")
+# A .py file the gate's interpreter cannot parse was skipped by `except Exception: continue`,
+# and in the PREVIOUS package that removed its keys and functions from the comparison's
+# DENOMINATOR. Measured: a syntax error in the prior package's pipeline/sources.py, both
+# registry dicts renamed away in the new one -> "PASS registry key 3 in prior release; 0 gone /
+# PASS python function 191 in prior release; 0 gone", PROBLEMS: []. 85 of 88 keys had left the
+# comparison and the whole provider registry was deleted with nothing reported.
+if os.path.exists(_V66):
+    _t941 = tempfile.mkdtemp()
+    try:
+        def _break_sources(root):
+            p = os.path.join(root, "pipeline", "sources.py")
+            open(p, "a", encoding="utf-8").write("\ndef ((( :\n")
+        _broken = _variant(_t941, "stock-analysis-v66", _break_sources)
+        _err941 = None
+        try:
+            R.compare(_V66, _broken, verbose=False)
+        except Exception as e:
+            _err941 = e
+        ok(getattr(_err941, "code", None) == "C11-MODULE-UNPARSABLE",
+           "P9.41 a prior module the gate cannot parse is a check that did not run, not a clean "
+           "one — it used to be skipped in silence, taking 85 of 88 registry keys out of the "
+           "denominator with it, and C11 printed PASS on a comparison it could not make",
+           f"{type(_err941).__name__}: {_err941}")
+        ok(_err941 is not None and "sources.py" in str(_err941)
+           and "PREVIOUS package" in str(_err941),
+           "P9.41 and the raise NAMES the module and which side of the comparison it is on",
+           str(_err941)[:200])
+        ok(isinstance(_err941, ValueError),
+           "P9.41 the coded raise is still a ValueError, so P8.23's empty-predecessor test — "
+           "which catches one — did not have its expectation moved to suit the fix")
+
+        # THE FLOOR. A denominator this thin is not a comparison, and C11 runs outside
+        # consistency.py so C0's vacuity guard never covered it.
+        _t2 = tempfile.mkdtemp(dir=_t941)
+        _thin_prev = _mkpkg(_t2, "stock-analysis-v1",
+                            {"SKILL.md": "**197.** anchor rule\nC21 clause\n",
+                             "pipeline/sources.py": "REGISTRY = {'a': 1}\n"})
+        _thin_new = _mkpkg(_t2, "stock-analysis-v2",
+                           {"SKILL.md": "**197.** anchor rule\nC21 clause\n",
+                            "pipeline/sources.py": "REGISTRY = {'a': 1}\n"})
+        _pf, _cf = R.compare(_thin_new, _thin_prev, verbose=False)
+        ok(any("EXAMINED TOO LITTLE" in x for x in _pf),
+           "P9.41 a comparison whose prior side carries 1 registry key and 0 functions is "
+           "REPORTED as vacuous — nothing gone, and nothing that could have gone", str(_pf)[:300])
+        ok(all(any(f"{lab}(s)" in x for x in _pf) for lab in ("registry key", "python function")),
+           "P9.41 and each thin limb is named with its own count and floor, not rolled into one "
+           "blanket line", str(_pf)[:400])
+        _pfull, _cfull = R.compare(_V66, pkg("v65"), verbose=False)
+        _FL941 = _has(R, "FLOORS")
+        ok(_FL941 and not any("EXAMINED TOO LITTLE" in x for x in _pfull)
+           and all(_cfull[k][0] >= v for k, v in _FL941.items()),
+           "P9.41 and the real release pair clears every floor with room — the floors are set "
+           "under the shipped corpus (55/22/48/13/19/88/213 at v66), so an honest release "
+           "cannot trip them", f"floors={_FL941} counts={ {k: v[0] for k, v in _cfull.items()} }")
+    finally:
+        shutil.rmtree(_t941, ignore_errors=True)
+else:
+    ok(False, "P9.41 no v66 package to build the unparsable-predecessor fixture from")
+
+
+print("\n-- v66 / P9.40: C1 and C3's supersession excuse is a RANGE, not a whole paragraph")
+# NO SUITE ANYWHERE CONSTRUCTED A PACKAGE C1, C2 OR C3 SHOULD FAIL. That gap is why this
+# survived. The fixture is the shipped corpus with the exact C1-banned phrasing of P8.66 — the
+# backstop target 209a(ii) superseded in v34, worth 3.0 subscore points on the bear rail —
+# re-inserted into the SKILL.md:588 paragraph, which carries `superseded` for an unrelated
+# reason. That paragraph is ~2,900 characters; the marker switched C1 off for all of it.
+_PH940 = "use **the deepest reference that sits below price**"
+if os.path.exists(_V66):
+    _t940 = tempfile.mkdtemp()
+    try:
+        def _reinsert(root, marked=True):
+            sk = os.path.join(root, "SKILL.md")
+            lines = open(sk, encoding="utf-8").read().split("\n")
+            i = next(n for n, l in enumerate(lines)
+                     if "anchor PRINTS ITS PROVENANCE" in l and len(l) > 2000)
+            line = lines[i]
+            # Inserted at the point FURTHEST from any supersession marker in the paragraph —
+            # which is where new instruction lands when an author edits a corrected passage.
+            allm = []
+            for m in C.SUPERSEDED:
+                j = line.find(m)
+                while j != -1:
+                    allm.append(j)
+                    j = line.find(m, j + 1)
+            allm = sorted(allm) or [0]
+            best, at = -1, 0
+            for a, b in zip([0] + allm, allm + [len(line)]):
+                if b - a > best:
+                    best, at = b - a, (a + b) // 2
+            lines[i] = line[:at] + " " + _PH940 + " " + line[at:]
+            open(sk, "w", encoding="utf-8").write("\n".join(lines))
+            return best
+        _reins = _variant(_t940, "stock-analysis-v66", _reinsert)
+        _f940 = C.check(package=_reins, tree=None, verbose=False)
+        _c1 = [str(d) for lab, _t, det in _f940 if lab == "C1" for d in det]
+        ok(any("deepest reference" in d for d in _c1),
+           "P9.40 a supersession marker excuses a character range, not a 2,900-character "
+           "paragraph — re-inserting the banned P8.66 phrasing into SKILL.md:588 left C1 "
+           "PASSING, because that paragraph carries `superseded` for an unrelated reason and "
+           "the excuse was `if ph in line`", str(_c1)[:300])
+        ok(any(":588:" in d or ":58" in d for d in _c1),
+           "P9.40 and the failure carries the LINE NUMBER and the text at the hit — in a corpus "
+           "where a line is a paragraph, 'somewhere in SKILL.md' is not a finding", str(_c1)[:200])
+        # THE EXCUSE PATH, UNTOUCHED. The same phrase with a marker BESIDE it still ships: the
+        # discipline is that the correction is visible AT the old location.
+        def _reinsert_marked(root):
+            sk = os.path.join(root, "SKILL.md")
+            t = open(sk, encoding="utf-8").read()
+            open(sk, "w", encoding="utf-8").write(
+                t + f"\n\n~~{_PH940}~~ **SUPERSEDED v64 / P8.66 — 209a(ii) replaces with the "
+                    f"shallowest reference above price.**\n")
+            return 0
+        _marked = _variant(_t940, "stock-analysis-v66", _reinsert_marked)
+        _fm = C.check(package=_marked, tree=None, verbose=False)
+        ok(not [d for lab, _t, det in _fm if lab == "C1" for d in det],
+           "P9.40 the SAME phrase struck through with its marker beside it still PASSES — the "
+           "narrowing is a range, not the removal of the excuse",
+           str([d for lab, _t, det in _fm if lab == "C1" for d in det])[:200])
+        # AND THE SHIPPED CORPUS ITSELF. A stricter C1/C3 that failed the current clean corpus
+        # would block the build; all five excuses v66 actually relies on sit inside 200 chars.
+        _fclean = C.check(package=_V66, tree=None, verbose=False)
+        ok(not [1 for lab, _t, _d in _fclean if lab in ("C1", "C3")],
+           "P9.40 and the SHIPPED v66 corpus still passes C1 and C3 under the narrowed excuse — "
+           "measured, not argued: research.md:31, valuation.md:260, data-sources.md:466 and both "
+           "R² hits at SKILL.md:430 all keep their markers within 200 characters",
+           str([(lab, _d) for lab, _t, _d in _fclean if lab in ("C1", "C3")])[:300])
+    finally:
+        shutil.rmtree(_t940, ignore_errors=True)
+else:
+    ok(False, "P9.40 no v66 package to re-insert the P8.66 phrasing into")
+
+# THE SCALE, MEASURED. 89 of 2,555 non-blank lines carry a marker; 73,419 characters, 12.9% of
+# the rulebook, inside which C1 and C3 could not fire at all.
+_WIN940 = _has(C, "SUPERSESSION_WINDOW")
+if os.path.exists(_V66) and _WIN940:
+    _r940, _tt940 = C._extract(_V66)
+    try:
+        _docs940 = C._docs(_r940)
+        _lines = [l for t in _docs940.values() for l in t.split("\n") if l.strip()]
+        _marked_lines = [l for l in _lines if any(m in l for m in C.SUPERSEDED)]
+        _tot = sum(len(l) for l in _lines)
+        _mch = sum(len(l) for l in _marked_lines)
+        def _full(line):
+            """Is the WHOLE line still excused once the excuse is a window?"""
+            spans = []
+            for m in C.SUPERSEDED:
+                j = line.find(m)
+                while j != -1:
+                    spans.append((max(0, j - _WIN940), min(len(line), j + len(m) + _WIN940)))
+                    j = line.find(m, j + 1)
+            cov, end = 0, 0
+            for a, b in sorted(spans):
+                a = max(a, end)
+                if b > a:
+                    cov += b - a
+                    end = b
+            return cov >= len(line)
+        _still = sum(1 for l in _marked_lines if _full(l))
+        ok(len(_marked_lines) == 89 and _still <= 20,
+           f"P9.40 {len(_marked_lines)} of {len(_lines)} non-blank lines carry a marker "
+           f"({_mch:,} chars, {100*_mch/_tot:.1f}% of the rulebook); after the narrowing only "
+           f"{_still} of them are still excused end to end, and those are short lines that ARE "
+           f"their own correction note", f"{len(_marked_lines)} marked, {_still} fully excused")
+    finally:
+        shutil.rmtree(_tt940, ignore_errors=True)
+else:
+    ok(False, "P9.40 the un-gated fraction could not be measured: no v66 package, or C1 and C3 "
+              "carry no bounded excuse window at all — the marker excused the whole line")
+
+
+print("\n-- v66 / P9.47: C2 must see EITHER TTM stamp leave the enumeration")
+# P6.5 (v61) established that the canonical list is FIVE stamps and its claim names this exact
+# defect — "C2's pattern is case-sensitive and its member list omits TTM-BRIDGED" — but its
+# probe is a SKILL.md string, so C14 attested the PROSE half and the code half never shipped.
+# Two independent holes, each sufficient: the member list was four, and membership was a bare
+# substring test, so `TTM` was satisfied by the `TTM·BRIDGED` beside it.
+_ANCH = ("The anchor PRINTS ITS PROVENANCE — `GUIDED`, `CONSENSUS` (197c), "
+         "`COMPONENT-BRIDGED` (197d), `TTM·BRIDGED` or `TTM`; five stamps.\n")
+_t947 = tempfile.mkdtemp()
+try:
+    def _c2fails(pkgpath):
+        return [str(d) for lab, _t, det in C.check(package=pkgpath, tree=None, verbose=False)
+                if lab == "C2" for d in det]
+    _five = _mkpkg(_t947, "stock-analysis-v70", {"SKILL.md": _ANCH})
+    _no_bridged = _mkpkg(_t947, "stock-analysis-v71",
+                         {"SKILL.md": _ANCH.replace("`TTM·BRIDGED` or ", "")})
+    _no_ttm = _mkpkg(_t947, "stock-analysis-v72",
+                     {"SKILL.md": _ANCH.replace("`TTM·BRIDGED` or `TTM`", "`TTM·BRIDGED`")})
+    ok(_c2fails(_five) == [],
+       "P9.47 the five-stamp enumeration passes C2", str(_c2fails(_five)))
+    ok(any("TTM·BRIDGED" in d for d in _c2fails(_no_bridged)),
+       "P9.47 deleting either TTM stamp must fail C2 — deleting `TTM·BRIDGED` passed with "
+       "missing=[] because the member list carried FOUR stamps where P6.5 made the canonical "
+       "list FIVE", str(_c2fails(_no_bridged)))
+    ok(any(d.count("TTM") and "missing" in d for d in _c2fails(_no_ttm)),
+       "P9.47 and deleting PLAIN `TTM` fails too — membership was `x not in seg`, a bare "
+       "substring, so `TTM` was satisfied by the `TTM·BRIDGED` standing beside it and either "
+       "stamp could be deleted unseen", str(_c2fails(_no_ttm)))
+    ok(len(C.ENUMERATIONS[0][1]) == 5 and "TTM·BRIDGED" in C.ENUMERATIONS[0][1],
+       "P9.47 the member list is the canonical FIVE", str(C.ENUMERATIONS[0][1]))
+    _MP947 = _has(C, "_member_present")
+    ok(_MP947 is not None and _MP947("`TTM·BRIDGED` alone", "TTM") is False
+       and _MP947("`TTM·BRIDGED`", "TTM·BRIDGED") is True,
+       "P9.47 and a member counts only where it stands as itself, not as the head of a longer "
+       "stamp")
+    if os.path.exists(_V66):
+        ok(_c2fails(_V66) == [],
+           "P9.47 while the SHIPPED corpus still PASSES C2 on both of its segments — the fix "
+           "reads the rulebook's own five-stamp sentence, it does not invent a sixth",
+           str(_c2fails(_V66)))
+    else:
+        ok(False, "P9.47 no v66 package to re-check C2 against")
+finally:
+    shutil.rmtree(_t947, ignore_errors=True)
+
+
+print("\n-- v66 / P9.51: C6's source-module limb must FAIL THE BUILD, not merely print FAIL")
+# `say(f"{'PASS' if src else 'FAIL'} ...")` had no matching `fails.append`, unlike the fixture
+# limb three lines below. Only C0's "C6 source modules": 12 floor stood behind it, so a printed
+# C6 failure was attributed to a different check — and the day that floor is lowered or that
+# count key renamed, the limb disappears with it.
+_t951 = tempfile.mkdtemp()
+try:
+    _nosrc = _mkpkg(_t951, "stock-analysis-v73",
+                    {"SKILL.md": "> **Version v73**\n\n**197.** anchor rule\n"})
+    _f951 = C.check(package=_nosrc, tree=None, verbose=False)
+    _c6 = [t for lab, t, _d in _f951 if lab == "C6"]
+    ok(any("source module" in t for t in _c6),
+       "P9.51 C6's source-module limb now fails the build it used to only print FAIL for — a "
+       "package shipping ZERO source modules printed 'FAIL 0 source modules in package' and "
+       "appended nothing to `fails`, so the red build came from C0's floor on a different "
+       "check and the limb itself would vanish the day that floor moved",
+       f"C6 entries: {_c6}")
+    ok(len(_c6) == 2,
+       "P9.51 and BOTH C6 limbs fire independently on a package missing both — the fixture "
+       "limb three lines below always had its `fails.append`; the source-module limb above it "
+       "did not, and one blanket C6 entry would have hidden which", f"C6 entries: {_c6}")
+finally:
+    shutil.rmtree(_t951, ignore_errors=True)
+
 print(f"\n  test_regression: {P}/{P+F}")
 sys.exit(1 if F else 0)
