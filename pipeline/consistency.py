@@ -195,6 +195,32 @@ CONTRADICTIONS = [
     ("a pinned field rerouted to a second terminal on failure", "220 / P9.55 / P11.25 (v69)",
      ["reroute to Capital IQ", "Capital IQ classic `CapStructureSummary`",
       "substitute Capital IQ", "If unavailable, use Capital IQ"]),
+    # v69, second batch — the sourcing corpus (data-sources.md, requisition-manual.md,
+    # backtesting.md, evidence.md). Each phrasing was verified to return zero live hits before
+    # it was entered; several survive only inside their own correction notes, which is the
+    # excuse working as designed rather than an exception to it.
+    ("the price-history file staged unopened", "182 / registry / P11.21 (v69)",
+     ["post-lock-tagged files (price history"]),
+    ("the optional-file count from a scope that no longer exists", "P11.22 (v69)",
+     ["12 optional in F1-only ONLY"]),
+    ("a second source for the profile and the close", "220 / P11.23 (v69)",
+     ["(first source); Capital IQ profile", "or the feed's latest close"]),
+    ("the company beta corroborated from a post-lock payload", "202a / P11.24 (v69)",
+     ["Every run — the subject's own company beta",
+      "**post-lock `COMPANY_OVERVIEW` corroboration**"]),
+    ("the country premium read only where the leg is non-zero", "P11.26 (v69)",
+     ["`datafile/ctryprem.html` where the country leg is non-zero"]),
+    ("a pinned field found separately when its provider does not answer",
+     "220 / P11.27 (v69)",
+     ["that route is taken and named in one line instead",
+      "Compute EV manually; find the date separately", "the documented fallbacks stand",
+      "Paired retrieval over **rule 197's"]),
+    ("dissolved factors named in the evidence ledger", "v33 / P11.28 (v69)",
+     ["**F5**, **F1**'s warranted multiple", "| **R** — the +10% base rate"]),
+    ("the backtest's contribution arithmetic restated", "P11.29 (v69)",
+     ["together contributing 2.44 of 4.21 and correctly identifying"]),
+    ("the topology block stated at four lines", "P11.31 (v69)",
+     ["Print four lines before the requisition", "Topology, four lines"]),
 ]
 
 # v66 / P9.40 · THE SUPERSESSION EXCUSE WAS PER-LINE, AND IN THIS CORPUS A LINE IS A PARAGRAPH.
@@ -250,6 +276,28 @@ ENUMERATIONS = [
     ("anchor provenance stamps",
      ["GUIDED", "CONSENSUS", "COMPONENT-BRIDGED", "TTM·BRIDGED", "TTM"],
      r"anchor PRINTS ITS PROVENANCE[^\n]*"),
+    # v69 / P11.31 · THE ONE ENUMERATION A RUN PRINTS ON EVERY EXECUTION and the only table in
+    # this list until now was the provenance stamps — three separate register rows this pass
+    # (P11.13, P11.31, P11.43) name that emptiness as the reason they survived. The topology
+    # block said "four lines" and then named five; a count that disagrees with its own list is
+    # how two legs print topology blocks of different length for the same run. The anchor is the
+    # five-member form at SKILL.md:156 and data-sources.md:13 and NOT the route-(c) variant at
+    # data-sources.md:373, which prints different lines by design and says so in its own text.
+    ("topology block members (§1, the five-line form)",
+     ["the terminal browser", "the folder-bridge device", "the verified download destination",
+      "Alpha Vantage: n/25 used this run", "Firecrawl: n credits this run"],
+     r"\*\*the terminal browser\*\* \(name, platform, deviceId\)[^\n]{0,400}"),
+    # v69 / P11.30 · A PRESENCE GUARD, WHICH IS A DIFFERENT SHAPE FROM A BANNED PHRASE. Four
+    # as-of reroutes in backtesting.md §2 have no route to be declared on, and the row is
+    # attached to P10.22 and RESERVED TO THE OWNER — nothing was struck, so a C1 entry would be
+    # the wrong instrument: C1 bans text, and what is needed here is that text STAY. C2 is the
+    # check that asks whether a segment still carries every member it must, and an entry whose
+    # anchor matches nothing now FAILS (see the zero-segment limb in C2), so deleting the
+    # reservation and deleting the paragraph are both caught. A run may not quietly inherit a
+    # decision the owner has not taken.
+    ("the backtest reroute reservation stands unresolved",
+     ["RESERVED TO THE OWNER", "P10.22", "reports the position and picks no provider"],
+     r"OPEN, REGISTERED, AND NOT DECIDED HERE[^\n]{0,2000}"),
 ]
 
 
@@ -339,7 +387,13 @@ FLOORS = {"C1 docs": 5, "C3 docs": 5,
           # floor is now on SEGMENTS MATCHED. It is 1 because the ENUMERATIONS table carries
           # one entry: the floor states "at least one entry found its anchor", and it rises
           # with the table, not with the corpus.
-          "C2 enum segments": 1,
+          # v69 / P11.30-P11.31: the table carried ONE entry through this whole audit and now
+          # carries three (the provenance stamps, the five-line topology block, and the
+          # backtest reroute reservation as a PRESENCE guard). The floor moves with the table,
+          # to one segment per entry against the five the shipped corpus matches; the per-entry
+          # zero-segment limb inside C2 is what actually binds, and this stays as the coarse
+          # alarm beside it.
+          "C2 enum segments": 3,
           "C4 modules named": 5, "C5 mandated calls": 39, "C6 source modules": 12, "C6 fixtures": 8,
           "C8 files compared": 60, "C9 pinned fields": 20, "C10 composites": 2,
           "C12 header chars": 400, "C12 runtime chars": 300_000,
@@ -679,6 +733,17 @@ def check(package=None, root=None, tree=TREE, verbose=True):
                     if missing:
                         bad.append(f"{path}: missing {missing} in '{seg[:60]}...'")
             segments += hits
+            # v69 / P11.30 · AN ENTRY WHOSE ANCHOR MATCHES NOTHING HAS NOT PASSED. The whole-
+            # check floor P8.60 added is on the TOTAL across entries, so a second entry could
+            # match zero segments while the first one's two carried the floor — and the day C2
+            # is used as a PRESENCE guard (the reservation entry above) that is the entire
+            # failure mode: delete the paragraph and the check that watches it goes quiet. Per
+            # entry, not per table, for the same reason C0 is per check and not per gate.
+            if not hits:
+                bad.append(f"the anchor for {label!r} matched NO segment in any document — the "
+                           f"passage this entry watches is gone, or its wording moved. An "
+                           f"enumeration that appears nowhere cannot be incomplete, and a "
+                           f"presence guard that matches nothing is not a pass.")
             say(f"  {'PASS' if not bad else 'FAIL'}  {label}  ({hits} segment(s) examined)")
             for h in bad[:3]:
                 say(f"          {h}")

@@ -608,6 +608,37 @@ ok(len(_r12) == 1 and "requisitioned in an F1-only run exactly as in a full run"
    "standing, so a leg reading the opening clause met the stop mid-run",
    (_r12[0][:200] if _r12 else "ABSENT"))
 
+# ---- P11.31 / P11.24 / P11.22 · the two SKILL.md sites that went stale in another file ------
+# Fixer D's data-sources.md and requisition-manual.md fixes moved two counts SKILL.md restates.
+# Neither digit is replaced with a new digit: the enumeration is completed and the count is
+# cited to the file that owns it, which is rule 214's contract and the same argument that
+# struck rule 219's two suite counts above.
+_topo = [l for l in _SK.split("\n") if l.startswith("0a. **Retrieval topology.**")]
+ok(len(_topo) == 1 and "in four lines" not in _topo[0]
+   and "`Firecrawl: n credits this run`" in _topo[0]
+   and "`Alpha Vantage: n/25 used this run`" in _topo[0],
+   "P11.31 the topology block enumerates the Firecrawl line as a MEMBER and states no count — "
+   "SKILL.md said `four lines` and named four while data-sources.md §12a has mandated the "
+   "Firecrawl line in this block since v35, so two legs printed receipts of different length "
+   "for one run. This was the row's third site", (_topo[0][-220:] if _topo else "ABSENT"))
+_absent("SKILL.md", "beyond the `COMPANY_OVERVIEW` beta leg", "P11.24",
+        "retired in v45: `beta_own` pins to `stockanalysis` at av_cost 0 and COMPANY_OVERVIEW "
+        "is in no registry endpoint, while the three fields that DO charge quota were unnamed")
+_avpaid = sorted(k for k, v in S.REGISTRY.items()
+                 if isinstance(v, tuple) and len(v) > 3 and v[0] == "alpha_vantage" and v[3])
+ok(_avpaid == ["consensus_estimates", "earnings_surprise", "splits"]
+   and all(f"`{f}`" in _topo[0] for f in _avpaid),
+   f"P11.24 …and the topology line names the fields that actually spend Alpha Vantage quota, "
+   f"{_avpaid} — read from `sources.REGISTRY`, so the prose and the registry agree by string",
+   str(_avpaid))
+_cfs = [l for l in _SK.split("\n") if "The requisition for a scoped run is every row" in l]
+ok(len(_cfs) == 1 and "does not restate either" in _cfs[0]
+   and "Five files, against fourteen" not in _SK,
+   "P11.22 the scoped-run requisition CITES data-sources.md §3's CORE tags instead of "
+   "restating a count — `Five files, against fourteen for a full run` went stale when row 12 "
+   "became CORE in every scope, because `f1_engine.adequacy()` raises without the drawdown "
+   "analogue and the old preset could not complete", (_cfs[0][:200] if _cfs else "ABSENT"))
+
 # ---- P11.38 · six live sites instructing against the four-factor score v33 dissolved --------
 for _ph, _why in [
         ("four factors, full memo", "the standing scope named a factor COUNT that no longer exists"),
