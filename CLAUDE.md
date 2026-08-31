@@ -18,6 +18,15 @@ header version, builds the zip, gates the **package** (never the working tree �
 C13 and C11, and **deletes the package if anything fails**, so a failed gate leaves nothing to
 ship. Never hand-assemble a zip. Never edit a `.skill` file.
 
+## Landing work on `main`
+
+`.github/workflows/automerge.yml` gates and merges every `claude/**` branch with no human merge
+step, but **only when a pass closes** — the head commit of the push must carry the trailer
+`Automerge: pass-closed` on its own line. Mid-pass WIP snapshots do not carry it and are a silent
+no-op in CI, because a mid-pass tree is not supposed to build. When the trigger fires the gate
+runs whole: eleven suites, the negative control and `release.sh` against the merged tree, before
+any push to `main`.
+
 ## The gate
 
 C0 vacuity · C1 contradictions · C2 enumerations · C3 deletions · C4 module refs · C5 mandated

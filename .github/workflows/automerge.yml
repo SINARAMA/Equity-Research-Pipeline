@@ -8,12 +8,49 @@
 # and that tree failed three suites and carried fifteen defect ids meaning two different
 # defects each.
 #
-# NOTHING HERE MAY SKIP. No continue-on-error, no `|| true`, no allow-failure, and the suite
-# list is DERIVED FROM scripts/release.sh rather than re-typed, with the count asserted. A
+# WHAT THIS WORKFLOW ACTS ON, AND WHY IT IS NOT EVERY PUSH.
+# An audit pass is not one commit. `audit-loop` SKILL.md sections 3, 4 and 6 have the pass
+# register findings, fan fixers out, and only then build — and the pass commits and pushes
+# WIP snapshots throughout, because a finding lost to compaction is the failure this project
+# exists to stop. A mid-pass tree IS NOT SUPPOSED TO BUILD: a fixer lands the test for a defect
+# before the fix that closes it, so `test_regression` is legitimately short (179/181, 127/128)
+# for as long as that fixer is in flight. On 2026-08-31 this workflow ran the whole gate on
+# every one of those snapshots and failed roughly twenty times between 07:25 and 09:56 across
+# claude/stoic-sagan-1fqv2u, -u58j0j and -cwfaen. THE GATE WAS RIGHT EVERY TIME. The trigger
+# was wrong, and a red run that is expected to be red is a canary nobody reads — the same
+# defect class as a check that reports green while standing a suite down.
+#
+# So the gate now runs when a PASS IS CLOSED, and never on the snapshots inside one. The signal
+# is a trailer on the message of the HEAD COMMIT OF THE PUSH, matched as a WHOLE LINE:
+#
+#     Automerge: pass-closed
+#
+# Whole-line, exact, case-sensitive, `grep -qxF` — not a substring anywhere in the message, so
+# a commit that merely *discusses* the trailer (this file's own history does) can never arm the
+# gate by accident. The message reaches the check through an environment variable and is never
+# interpolated into the shell, so a commit message cannot inject shell either.
+#
+# The trailer is written by `audit-loop` SKILL.md section 7 — CLOSE THE PASS — on the single
+# commit that carries the built package, the flipped register rows and the LOOP-STATE.md
+# update. It means: THIS TREE IS MEANT TO BUILD. Judge it. Everything before it in the pass is
+# a checkpoint, and a checkpoint is a SILENT NO-OP here — the `decide` job succeeds, `merge` is
+# skipped, the run is green and nobody is emailed. Silence for a checkpoint is deliberate: the
+# gate's red must keep meaning something.
+#
+# The pushed head commit is gated WITH EVERYTHING UNDER IT, by SHA. A pass that pushes ten
+# snapshots and then one closing commit gets exactly one gated merge, of all eleven commits.
+# Forgot the trailer? Re-running this run from the Actions UI replays the same commit and will
+# no-op again; push the closing commit with the trailer (or an empty commit carrying it) —
+# there is deliberately no way to arm the gate that does not leave the reason in git history.
+#
+# NOTHING IN THE GATE MAY SKIP. No continue-on-error, no `|| true`, no allow-failure, and the
+# suite list is DERIVED FROM scripts/release.sh rather than re-typed, with the count asserted. A
 # hand-maintained list is how this project has now been bitten three times — P8.6 (a guard
 # fitted to three of seven entry points from a list in a report), P8.55 (C11's unit words), and
 # P8.81 (C14's prior-row limbs reporting SKIP on every real build while the gate printed PASS).
 # A CI check that reports green while standing a suite down is that same defect at this layer.
+# NARROWING THE TRIGGER IS NOT WEAKENING THE GATE: when the gate runs it runs whole, and a
+# closed pass that does not build is refused exactly as it was before.
 name: automerge to main
 
 on:
@@ -30,12 +67,79 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  merge:
-    name: gate the merged tree, then fast-forward or merge into main
+  # ---------------------------------------------------------------------------------------
+  # Is this push a CLOSED PASS, or a checkpoint inside one? Cheap, always runs, and its only
+  # job is to answer that. It is a separate job so the answer is legible in the Actions UI —
+  # a skipped `merge` beside a green `decide` that says why, rather than a run that vanished.
+  # ---------------------------------------------------------------------------------------
+  decide:
+    name: closed pass, or mid-pass checkpoint?
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 5
     # A branch deletion also arrives as a push, with no commit to merge.
     if: github.event.deleted != true
+    outputs:
+      closed: ${{ steps.trailer.outputs.closed }}
+    steps:
+      - name: Read the pass-closed trailer off the pushed head commit
+        id: trailer
+        env:
+          # Via the environment, NEVER interpolated into the script body: `${{ }}` of a commit
+          # message pastes attacker-controlled text into the shell before bash ever sees it.
+          HEAD_MSG: ${{ github.event.head_commit.message }}
+          SRC_REF: ${{ github.ref_name }}
+          SRC_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          # Whole-line (-x), fixed-string (-F), case-sensitive. `tr -d '\r'` so a CRLF message
+          # cannot make a present trailer read as absent. A substring test would arm the gate
+          # on any commit quoting the trailer — including a commit editing this file.
+          if printf '%s\n' "${HEAD_MSG:-}" \
+             | tr -d '\r' | sed 's/[[:space:]]*$//' \
+             | grep -qxF 'Automerge: pass-closed'; then
+            echo "closed=true" >> "$GITHUB_OUTPUT"
+            echo "${SRC_SHA} carries the pass-closed trailer — gating and merging."
+            {
+              echo "## :heavy_check_mark: closed pass — running the gate"
+              echo
+              echo "\`${SRC_REF}\` @ \`${SRC_SHA:0:12}\` carries the \`Automerge: pass-closed\`"
+              echo "trailer, so this tree is meant to build. The \`merge\` job below merges it"
+              echo "into \`main\`, runs the **eleven suites**, **scripts/negative_control.sh**"
+              echo "and **scripts/release.sh** against the merged tree, and pushes only if all"
+              echo "three pass. Nothing is skipped and nothing is allowed to fail."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "closed=false" >> "$GITHUB_OUTPUT"
+            echo "${SRC_SHA} is a mid-pass checkpoint — no-op, by design."
+            {
+              echo "## :hourglass_flowing_sand: mid-pass checkpoint — nothing to do"
+              echo
+              echo "\`${SRC_REF}\` @ \`${SRC_SHA:0:12}\` does not carry the"
+              echo "\`Automerge: pass-closed\` trailer on its head commit, so this is a"
+              echo "checkpoint inside a pass and **not** a tree that claims to build."
+              echo
+              echo "**This is a success, not a failure.** \`main\` was not touched, the gate was"
+              echo "not run, and nobody was emailed. A mid-pass tree is not supposed to build —"
+              echo "a fixer lands the test for a defect before the fix that closes it — and"
+              echo "failing a run for that would make the gate's red mean nothing."
+              echo
+              echo "The gate runs when the pass closes: \`audit-loop\` SKILL.md section 7 writes"
+              echo "the trailer on the commit that carries the built package, the flipped"
+              echo "register rows and the \`LOOP-STATE.md\` update. That commit is then gated"
+              echo "**together with every checkpoint under it**, by SHA."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  merge:
+    name: gate the merged tree, then fast-forward or merge into main
+    needs: decide
+    # The ONLY thing narrowed relative to the old workflow. When this job runs, it runs the
+    # whole gate; when it does not run, nothing is merged and nothing is pushed. There is no
+    # third state where a merge happens against a gate that was stood down.
+    if: needs.decide.outputs.closed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     steps:
       - name: Check out main with full history

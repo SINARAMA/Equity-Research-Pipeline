@@ -129,6 +129,25 @@ Append the pass to `LOOP-STATE.md`: number, lens, found, fixed, carried, CLEAN o
 built, negative-control result. Commit everything, including `pipeline/defects.py` and
 `LOOP-STATE.md`. Push.
 
+**The closing commit — and ONLY the closing commit — carries the automerge trailer.** Put it on
+its own line at the end of the message, exactly:
+
+```bash
+git commit -m "vNN: <the pass headline>" -m "..." -m "Automerge: pass-closed"
+```
+
+`.github/workflows/automerge.yml` matches that line whole (`grep -qxF`), on the head commit of
+the push, and merges into `main` only after gating the merged tree. It is the pass saying **this
+tree is meant to build** — so write it only once the build in section 6 has actually succeeded.
+
+**Mid-pass WIP snapshots must NOT carry it.** Snapshot early and often — a finding lost to
+compaction is the failure this project exists to stop — but a mid-pass tree is not supposed to
+build: a fixer lands the test for a defect before the fix that closes it, and `test_regression`
+is legitimately short until it finishes. Without the trailer those pushes are a silent no-op in
+CI. With it, roughly twenty runs failed on 2026-08-31 across three branches, each one the gate
+being right about a tree nobody claimed was finished. A red run that is expected to be red is a
+canary nobody reads.
+
 **Set `STATUS: DONE` only after TWO CONSECUTIVE CLEAN passes under DIFFERENT lenses.** One clean
 pass is not evidence — it may be a pass that did not look. Two under different lenses is.
 
