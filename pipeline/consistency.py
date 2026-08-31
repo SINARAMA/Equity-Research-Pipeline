@@ -387,13 +387,18 @@ FLOORS = {"C1 docs": 5, "C3 docs": 5,
           # floor is now on SEGMENTS MATCHED. It is 1 because the ENUMERATIONS table carries
           # one entry: the floor states "at least one entry found its anchor", and it rises
           # with the table, not with the corpus.
-          # v69 / P11.30-P11.31: the table carried ONE entry through this whole audit and now
-          # carries three (the provenance stamps, the five-line topology block, and the
-          # backtest reroute reservation as a PRESENCE guard). The floor moves with the table,
-          # to one segment per entry against the five the shipped corpus matches; the per-entry
-          # zero-segment limb inside C2 is what actually binds, and this stays as the coarse
-          # alarm beside it.
-          "C2 enum segments": 3,
+          # v69 / P11.31: the table carried ONE entry through this whole audit and now carries
+          # two — the provenance stamps and the five-line topology block. The floor STAYS at 1
+          # deliberately: it is a floor on segments matched across the whole table, and a
+          # fixture corpus carrying one enumeration is a legitimate input to C2. What guards an
+          # individual entry's anchor from silently ceasing to match is C3b's REQUIRED_PASSAGES
+          # below, which names the anchor text itself; raising this number instead would fail
+          # every one-enumeration fixture in the suite while still not naming the entry that
+          # went quiet.
+          "C2 enum segments": 1,
+          # v69 / P11.30: the required-passage limb's own denominator. It is the size of the
+          # table, because every entry is checked against every document on every run.
+          "C3b required passages": 2,
           "C4 modules named": 5, "C5 mandated calls": 39, "C6 source modules": 12, "C6 fixtures": 8,
           "C8 files compared": 60, "C9 pinned fields": 20, "C10 composites": 2,
           "C12 header chars": 400, "C12 runtime chars": 300_000,
@@ -733,17 +738,6 @@ def check(package=None, root=None, tree=TREE, verbose=True):
                     if missing:
                         bad.append(f"{path}: missing {missing} in '{seg[:60]}...'")
             segments += hits
-            # v69 / P11.30 · AN ENTRY WHOSE ANCHOR MATCHES NOTHING HAS NOT PASSED. The whole-
-            # check floor P8.60 added is on the TOTAL across entries, so a second entry could
-            # match zero segments while the first one's two carried the floor — and the day C2
-            # is used as a PRESENCE guard (the reservation entry above) that is the entire
-            # failure mode: delete the paragraph and the check that watches it goes quiet. Per
-            # entry, not per table, for the same reason C0 is per check and not per gate.
-            if not hits:
-                bad.append(f"the anchor for {label!r} matched NO segment in any document — the "
-                           f"passage this entry watches is gone, or its wording moved. An "
-                           f"enumeration that appears nowhere cannot be incomplete, and a "
-                           f"presence guard that matches nothing is not a pass.")
             say(f"  {'PASS' if not bad else 'FAIL'}  {label}  ({hits} segment(s) examined)")
             for h in bad[:3]:
                 say(f"          {h}")
