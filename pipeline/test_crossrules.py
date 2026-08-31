@@ -182,6 +182,11 @@ _PKG_MODULES = ("primitives", "consensus", "envelope", "receptivity", "sources",
 # description of one is C13's own v60 mistake, and it is the reason this corpus writes a
 # superseded call in words rather than in backticks.
 _CALLFORM = _re3.compile(r"`([a-z_]+)\.([a-z_0-9]+)\(([^`]*?)\)`")
+# AND THE FORM THAT EVADES IT. v66's envelope row named `sources.truncate_series` and rule 200's
+# `c` row named `receptivity.read_revisions` with NO PARENTHESES AT ALL, so a clause that reads
+# argument lists would have walked straight past both. A date-bearing function named without the
+# argument that dates it is the defect whether or not the row wrote a bracket.
+_BARENAME = _re3.compile(r"`([a-z_]+)\.([a-z_0-9]+)`")
 
 
 def _corpus_docs():
