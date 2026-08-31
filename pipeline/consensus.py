@@ -233,8 +233,48 @@ def _as_of_date(as_of, where):
 
 # ------------------------------------------------------------------ cache
 
+# THE TWO ENDPOINT NAMES THIS MODULE KNOWS — the names Alpha Vantage serves, the names every
+# caller asks for and the names the cache files on disk carry.
+EP_EARNINGS = "EARNINGS"
+EP_ESTIMATES = "EARNINGS_ESTIMATES"
+ENDPOINTS = (EP_EARNINGS, EP_ESTIMATES)
+
+
+def endpoint_name(endpoint):
+    """The one canonical spelling of an endpoint, for the filename AND for store()'s guard.
+
+    v67 / P10.13: P9.29's verification guard read `if verify and endpoint == "ESTIMATES"`, and
+    NOTHING has ever spelled it that way — harvest/probe6.py:210 asks load_cached() for
+    "EARNINGS_ESTIMATES" and the shipped cache files are *.EARNINGS_ESTIMATES.json. The bare
+    literal "ESTIMATES" existed in exactly two places in the package, the guard and the test
+    that certified the guard, so the shape check P9.29 added NEVER RAN IN PRODUCTION and the
+    register row's own words — "store() verifies NOTHING for endpoint == ESTIMATES" — stayed
+    true under the name production uses. Measured: store(endpoint="ESTIMATES") refused a
+    rate-limit note while store(endpoint="EARNINGS_ESTIMATES") WROTE it, after which
+    load_cached() served "Thank you for using Alpha Vantage! Our standard API r..." as a
+    company's estimate record with verified=None.
+
+    A SECOND STRING LITERAL BESIDE THE FIRST WOULD ONLY DEFER THE SAME DRIFT. The endpoint is
+    resolved HERE, once, and both cache_path() (which decides the filename) and store()
+    (which decides what gets verified) go through it, so the name a payload is written under
+    and the name its verification binds on are the SAME STRING by construction. A name this
+    module does not know is REFUSED rather than written unverified — an unrecognised endpoint
+    silently skipping verification is the defect itself, not an extensibility feature.
+    """
+    name = str(endpoint).strip().upper()
+    if name not in ENDPOINTS:
+        raise SourcingRaise(
+            f"{endpoint!r} is not an endpoint this cache knows ({', '.join(ENDPOINTS)}). "
+            f"store() verifies a payload by endpoint, so a name it does not recognise would "
+            f"be written to disk with no check at all — which is exactly how a rate-limit "
+            f"note was cached as a verified estimate record under EARNINGS_ESTIMATES while "
+            f"the guard watched a string called 'ESTIMATES'. Use one of the names above",
+            "STRUCTURAL", "consensus", code="consensus.endpoint_unknown")
+    return name
+
+
 def cache_path(symbol, endpoint):
-    return os.path.join(CACHE_DIR, f"{symbol.upper()}.{endpoint}.json")
+    return os.path.join(CACHE_DIR, f"{symbol.upper()}.{endpoint_name(endpoint)}.json")
 
 
 def load_cached(symbol, endpoint):
@@ -380,9 +420,17 @@ def store(symbol, endpoint, payload, provenance=None, verify=True):
     from the cache for the rest of the run. It gets a shape check now: not an arithmetic
     identity (the estimates carry no redundancy to check), but the structural minimum
     every reader of this cache dereferences.
+
+    AND THAT SHAPE CHECK WAS KEYED ON A NAME NOTHING USES (v67 / P10.13). The guard compared
+    `endpoint` against the bare literal "ESTIMATES" while every caller and every file on disk
+    says EARNINGS_ESTIMATES, so P9.29's fix was live for a string no run ever passes and the
+    real endpoint went to disk unverified. The comparison is against the resolved constant
+    now — see endpoint_name(), which cache_path() shares, so the filename and the guard read
+    the same string or neither of them runs.
     """
+    endpoint = endpoint_name(endpoint)
     verified = None
-    if verify and endpoint == "EARNINGS":
+    if verify and endpoint == EP_EARNINGS:
         bad = check_earnings_integrity(payload)
         if bad:
             raise SourcingRaise(
@@ -390,8 +438,8 @@ def store(symbol, endpoint, payload, provenance=None, verify=True):
                 f"— first {bad[0]} — refusing to cache",
                 "STRUCTURAL", "consensus", code="consensus.cache_integrity")
         verified = earnings_check_coverage(payload)
-    if verify and endpoint == "ESTIMATES":
-        norm = _normalized_estimates(payload, f"consensus.store({symbol}, ESTIMATES)")
+    if verify and endpoint == EP_ESTIMATES:
+        norm = _normalized_estimates(payload, f"consensus.store({symbol}, {EP_ESTIMATES})")
         dated = [r for r in norm["quarterlyEstimates"] + norm["annualEstimates"]
                  if _date_or_none(str(r.get("horizon"))[:10])
                  and _f(r.get("epsEstimateAverage")) is not None]
@@ -477,13 +525,60 @@ def fy_end_month(annual_rows, date_key="fiscalDateEnding"):
     Select, then verify: the mode is the selection, and every rule below re-checks the
     row it lands on. The mode is used rather than the newest row precisely because the
     newest row is the one most likely to be a YTD stub (V3) and therefore off-cycle.
+
+    `return max(set(months), key=months.count)` DECIDED A TIE BY ITERATING A SET, so which
+    month came back was settled by CPython's small-int hash-table layout and not by the data
+    (v67 / P10.10) — and a tie is the NORMAL case here, not an edge one, because the vendor's
+    annualEarnings array is short and its newest row is a YTD stub. Measured on the shipped
+    ROL cache, which carries exactly two annual rows, months {12: 1, 6: 1}: the Q2 vintage
+    happened to give 12 and V3 correctly dropped 2026-06-30, while the SAME payload one
+    quarter earlier — newest row the 2026-03-31 stub, EPS 0.24 — gave 3 for a December filer,
+    V3 did not fire at all, and a single quarter's 0.24 survived in the annual array as a
+    complete fiscal year. For a December filer with one real year and one stub the stub's
+    month won in 7 of the 11 possible stub months; only {04, 05, 06, 07} left 12 standing.
+    The quantity V3 exists to remove, disabled for one vintage in four by arithmetic on a
+    month number.
+
+    THE TIE IS BROKEN BY THE FUNCTION'S OWN STATED EVIDENCE, NOT BY AN INVENTED PRECEDENCE.
+    The paragraph above says why the mode is preferred to the newest row: the newest row is
+    the one most likely to be a YTD stub, and V3's whole premise is that a stub can only ever
+    be the newest row — every older annual row is a CLOSED fiscal year and therefore on
+    cycle. So where the mode does not discriminate, the newest row is dropped and the mode is
+    re-taken over the rows that cannot be stubs. The newest row is identified by its DATE and
+    not by its position, because nothing here guarantees the vendor's ordering. A tie that
+    survives that has no evidence behind it and is REFUSED rather than resolved by hash
+    order — the caller can pass `month=` to drop_ytd_stubs if it knows the filer's calendar
+    from somewhere this payload does not.
     """
-    months = [int(str(r.get(date_key))[5:7]) for r in annual_rows
-              if r.get(date_key) and str(r[date_key])[5:7].isdigit()]
-    if not months:
+    dated = [(str(r[date_key])[:10], int(str(r[date_key])[5:7])) for r in annual_rows
+             if r.get(date_key) and str(r[date_key])[5:7].isdigit()]
+    if not dated:
         raise SourcingRaise("no annual rows carry a period end — cannot locate the fiscal year",
                             "STRUCTURAL", "consensus", code="consensus.fy_month_unknown")
-    return max(set(months), key=months.count)
+
+    def _modal_months(pairs):
+        """Every month tied for most frequent, in ascending order — never just one of them."""
+        months = [m for _, m in pairs]
+        counts = {m: months.count(m) for m in set(months)}
+        top = max(counts.values())
+        return sorted(m for m, c in counts.items() if c == top)
+
+    top = _modal_months(dated)
+    if len(top) == 1:
+        return top[0]
+    newest = max(d for d, _ in dated)
+    closed = [p for p in dated if p[0] != newest]
+    settled = _modal_months(closed) if closed else []
+    if len(settled) == 1:
+        return settled[0]
+    raise SourcingRaise(
+        f"the filer's fiscal year end month is not decided by these annual rows: months "
+        f"{sorted(m for _, m in dated)} tie at {top}, and dropping the newest row {newest} "
+        f"(the only one V3 can be a YTD stub) leaves {settled or 'nothing'}. A tie used to be "
+        f"broken by set-iteration order, which handed drop_ytd_stubs a stub's month for one "
+        f"vintage in four and switched V3 off. Supply more annual rows, or pass the filer's "
+        f"fiscal year end month explicitly with month=",
+        "STRUCTURAL", "consensus", code="consensus.fy_month_ambiguous")
 
 
 def fy_containing(d, month):
@@ -558,6 +653,13 @@ def quarters_of_fy(qdates, fy_end, month=None):
     return sorted(k for k in qdates if lo < _d(str(k)) <= hi)
 
 
+# The longest a fiscal year can be: 53 weeks. It is not a tolerance, it is the length of the
+# thing — a fiscal year that CONTAINS the as-of date therefore ends at most this many days
+# after it, so an "ahead[0]" further out than this is not year 1, it is the first year the
+# payload happens to carry. See current_fiscal_year (v67 / P10.8).
+MAX_FY_REMAINING = 371
+
+
 def current_fiscal_year(payload, as_of):
     """Which fiscal year is 'year 1' for a non-guider — decided by the calendar, not taste.
 
@@ -570,6 +672,26 @@ def current_fiscal_year(payload, as_of):
     a date chose "year 1" against the wall clock — on a 2021 as-of that is the 2026 fiscal
     year, and every days_remaining and MIN_FY_REMAINING verdict built on it. The parameter
     is REQUIRED now and None raises rather than defaulting.
+
+    AND THE DEFECT SURVIVED THE REMOVAL OF THE WALL CLOCK (v67 / P10.8). Passing the date
+    explicitly did not change the answer, because `fys` is built ONLY from annualEstimates
+    and Alpha Vantage publishes exactly TWO annual rows — so `ahead[0]` was the payload's
+    oldest annual horizon for every as-of date from -infinity to that row's own end. Measured
+    on the shipped WSO cache: current_fiscal_year(est, "2021-06-30") came back fy_end
+    2026-12-31, days_remaining 2010, and year1_anchor then handed that to fiscal_year_anchor
+    and published 12.1431 — BIT-IDENTICAL at 2021-06-30, 2022-03-01 and 2026-08-30, while the
+    bias measured beside it on the same as-of date moved from +0.15472 to -0.05281. The two
+    halves of 197c were answering different fiscal years: a bias measured over the quarters
+    reported by 2022, applied to a year closing in 2026. The paragraph above describes that
+    outcome in the past tense and it was still live; only its CAUSE had been removed.
+
+    MIN_FY_REMAINING BOUNDED THIS FROM BELOW ONLY, which is why 2010 days looked like an
+    answer. The other side of the bound is not a tolerance and is not a choice: year 1 is the
+    fiscal year that CONTAINS the as-of date, and a fiscal year is at most 53 weeks long, so
+    its end is at most MAX_FY_REMAINING days away. Further out than that means the payload's
+    annual coverage BEGINS AFTER the as-of date and the year the date falls in is simply not
+    in it — which no substitution can repair, so it is refused. The date now reaches the
+    published number: outside the payload's coverage there is no number.
     """
     as_of = _as_of_date(as_of, "consensus.current_fiscal_year")
     norm = _normalized_estimates(payload, "consensus.current_fiscal_year")
@@ -580,8 +702,21 @@ def current_fiscal_year(payload, as_of):
             f"every annual consensus row ends before {as_of} — no forward fiscal year to anchor",
             "STRUCTURAL", "consensus", code="consensus.no_forward_fy")
     fy = ahead[0]
-    return dict(fy_end=fy, days_remaining=(_d(fy) - as_of).days, next_fy=ahead[1] if len(ahead) > 1 else None,
-                note=f"FY ending {fy}, {(_d(fy) - as_of).days}d remaining")
+    remaining = (_d(fy) - as_of).days
+    if remaining > MAX_FY_REMAINING:
+        raise SourcingRaise(
+            f"the earliest annual consensus row this payload carries ends {fy}, {remaining}d "
+            f"after the as-of date {as_of} — further than one whole fiscal year "
+            f"({MAX_FY_REMAINING}d, 53 weeks), so it is NOT the fiscal year containing "
+            f"{as_of}; that year is absent from the payload and {fy} is merely the oldest "
+            f"annual horizon on offer (rows: {fys}). Year 1 used to be read off this row for "
+            f"every as-of date back to -infinity, publishing one bit-identical anchor beside "
+            f"a bias that did move with the date. Supply an EARNINGS_ESTIMATES payload whose "
+            f"annual rows cover {as_of}, or run this name at an as-of date inside the "
+            f"coverage this payload has",
+            "STRUCTURAL", "consensus", code="consensus.fy_outside_payload")
+    return dict(fy_end=fy, days_remaining=remaining, next_fy=ahead[1] if len(ahead) > 1 else None,
+                note=f"FY ending {fy}, {remaining}d remaining")
 
 
 MIN_FY_REMAINING = 90          # half the six-month horizon
@@ -725,9 +860,32 @@ def year1_anchor(payload, earnings, as_of):
             hybrid += act[k]; comp.append((k, "actual", act[k], per_q[k]))
         else:
             hybrid += per_q[k]; comp.append((k, "estimate", per_q[k], None))
+    reported = [k for k, w, *_ in comp if w == "actual"]
+    if not reported:
+        # AND V7 STILL CERTIFIED "constructions agree to 0.00%" WITH NOTHING TO COMPARE
+        # (v67 / P10.8, the second-order half). P9.27 closed the route where an UNREADABLE
+        # earnings payload made the two constructions identical; the same certification came
+        # back through the AS-OF door, on a payload that reads perfectly. Where no quarter of
+        # year 1 has reported by the as-of date, `hybrid` IS the est-only sum term for term,
+        # so gap is exactly 0.0 by construction and the record asserted that the two
+        # admissible constructions agree. Measured on the shipped WSO pair at 2022-03-01:
+        # reported_quarters [] and v7 "constructions agree to 0.00%" — a measurement of
+        # nothing, printed in the same words as JBHT's real 2.92%. P9.27's overdue guard
+        # cannot see this: it fires on a quarter that ENDED more than REPORTED_BY_DAYS before
+        # the as-of date, and early in a fiscal year none of its quarters has ended at all.
+        # An unreported year is a legitimate state, unlike an unreadable payload, so this is
+        # not a refusal — it is V7 NOT RUN, stamped the way the earnings=None skip above is,
+        # with construction_gap None rather than a 0.0 nobody measured.
+        a.update(hybrid=hybrid, composition=comp, construction_gap=None,
+                 reported_quarters=[])
+        a["v7"] = (f"not run — no quarter of the fiscal year ending {a['fy_end']} had "
+                   f"reported by {as_of}, so actual+est is the est-only sum term for term "
+                   f"and their agreement would be a construction, not a measurement")
+        _v1(a)
+        return a
     gap = abs(hybrid - a["anchor"]) / abs(a["anchor"]) if a["anchor"] else float("inf")
     a.update(hybrid=hybrid, composition=comp, construction_gap=gap,
-             reported_quarters=[k for k, w, *_ in comp if w == "actual"])
+             reported_quarters=reported)
     if gap > ANCHOR_SPLIT_TOL:
         moved = [(k, e, v) for k, w, v, e in comp if w == "actual"
                  and e and abs(v - e) / abs(e) > ANCHOR_SPLIT_TOL]

@@ -40,6 +40,50 @@ LOG_PATH = os.path.join(_STATE, "interventions.json")
 PROMOTED_PATH = os.path.join(_STATE, "promoted.json")
 PROMOTION_THRESHOLD = 3          # distinct names showing the code, same resolution
 
+RAISE = "interventions."
+
+
+class Raise(Exception):
+    """A named refusal, in the same shape as `sources.Raise`, `receptivity.Raise` and
+    `envelope.Raise`. THIS MODULE ROUTES ON `.code`, so it is the last module in the package
+    that may raise without one: `_code_of` would bucket its own uncoded raise by traceback
+    site, which is a correct answer to the wrong question. It carries no `klass`, so
+    `_klass_of` reads UNCLASSIFIED and limb (a) refuses it — a refusal about the log is not a
+    resolution anybody may promote."""
+    def __init__(self, code, detail=""):
+        self.code, self.detail = RAISE + code, detail
+        super().__init__(f"{self.code}: {detail}")
+
+
+# v67 · P10.7. THE LAST TWO WALL-CLOCK READS IN pipeline/ OUTSIDE consensus.py WERE HERE, and
+# P4.3's ten-site enumeration missed both: `ts=` on every logged intervention and
+# `promoted_at=` on every promotion read `datetime.now(utc)` while neither function took, nor
+# was passed, the analysis date. Every row a 2024 backtest wrote was stamped 2026.
+# `pipeline/state/interventions.json` and `promoted.json` SHIP INSIDE THE PACKAGE and are
+# byte-compared by C8, so the artefact was not reproducible from the same inputs — two runs of
+# one backtest differed in the log by construction. Nothing reads either field back today
+# (grep over pipeline/*.py finds no consumer), so no published number moved; it was a
+# provenance and byte-identity defect and it is fixed at that weight.
+#
+# The shape follows `primitives.require_as_of`: REQUIRED, parsed, and refused by name rather
+# than defaulted. `datetime` stays imported because it now PARSES the date the caller supplied
+# instead of reading the clock — which is the whole distinction P4.3 drew.
+def _as_of_str(as_of, where):
+    """The analysis date as 'YYYY-MM-DD'. A date nobody supplied is not a date."""
+    if as_of is None or as_of == "":
+        raise Raise("as_of_required",
+                    f"{where} was called with no as-of date, so the row it writes would be "
+                    f"stamped with the wall clock. This skill analyses AS OF a stated date and "
+                    f"these files SHIP and are byte-compared (C8): a 2024 backtest stamping "
+                    f"2026 is an artefact that cannot be reproduced from its own inputs. Pass "
+                    f"the analysis date ('YYYY-MM-DD' or a datetime.date).")
+    try:
+        return str(_dt.date.fromisoformat(str(as_of)[:10]))
+    except ValueError:
+        raise Raise("as_of_unparseable",
+                    f"{where} was handed an as-of date it cannot parse ({as_of!r}) — pass "
+                    f"'YYYY-MM-DD' or a datetime.date.") from None
+
 
 # ------------------------------------------------------------------ the log
 
@@ -52,13 +96,16 @@ class InterventionLog:
         self.rows = json.load(open(path)) if os.path.exists(path) else []
 
     def add(self, *, ticker, code, klass, concept, reason, resolution, resolver,
-            rule_cited=None, check=None, note=None):
+            as_of=None, rule_cited=None, check=None, note=None):
         # v61 · P5.8. `note` IS A SEPARATE COLUMN BECAUSE IT IS A SEPARATE THING. A resolver
         # returns `(resolution, note)`; the note explains the ATTEMPT and is written whether or
         # not there was an answer, and it must never be able to stand in for one.
+        # v67 · P10.7. `ts` WAS `datetime.now(utc)` — the run's wall clock, on a skill whose
+        # stated feature is as-of backtesting, in a file that ships. It is the ANALYSIS DATE
+        # now, and it is required: `as_of=None` raises rather than quietly becoming today.
         row = dict(
             id=hashlib.sha1(f"{ticker}|{code}|{concept}".encode()).hexdigest()[:12],
-            ts=_dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
+            ts=_as_of_str(as_of, "InterventionLog.add"),
             ticker=ticker, check=check, code=code, klass=klass, concept=concept,
             reason=reason, resolution=resolution, resolver=resolver, rule_cited=rule_cited,
             note=note)
@@ -98,9 +145,15 @@ class PromotedRules:
     def get(self, code):
         return self.rules.get(code)
 
-    def promote(self, code, resolution, evidence):
+    def promote(self, code, resolution, evidence, as_of=None):
+        # v67 · P10.7. `promoted_at` WAS THE WALL CLOCK, the second of the two reads P4.3's
+        # enumeration missed. `promoted.json` ships and is byte-compared by C8, so a promotion
+        # replayed from the same inputs produced a different file every time it ran. The
+        # analysis date is REQUIRED here for the same reason it is required on the log: a
+        # promotion is the most consequential row this package writes, and the date on it must
+        # say when the RUN was, not when the file was written.
         self.rules[code] = dict(resolution=resolution, evidence=evidence,
-                                promoted_at=_dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"))
+                                promoted_at=_as_of_str(as_of, "PromotedRules.promote"))
         json.dump(self.rules, open(self.path, "w"), indent=1)
 
 
@@ -160,7 +213,11 @@ class Handler:
         self.promoted = promoted or PromotedRules()
         self.resolver = resolver or NullResolver()
 
-    def handle(self, exc, *, ticker, check=None):
+    def handle(self, exc, *, ticker, check=None, as_of=None):
+        # v67 · P10.7. The as-of date is resolved HERE, before the resolver is called, rather
+        # than at the `log.add` below it: a run with no analysis date must not spend an LLM
+        # escalation and then discover it has nowhere to record the answer.
+        as_of = _as_of_str(as_of, "Handler.handle")
         code, klass = _code_of(exc), _klass_of(exc)
         concept = getattr(exc, "concept", None)
         reason = getattr(exc, "reason", str(exc))
@@ -168,7 +225,7 @@ class Handler:
         if rule is not None:
             row = self.log.add(ticker=ticker, code=code, klass=klass, concept=concept,
                                reason=reason, resolution=rule["resolution"],
-                               resolver="promoted", check=check)
+                               resolver="promoted", check=check, as_of=as_of)
             return rule["resolution"], row
         resolution, note = self.resolver(dict(ticker=ticker, code=code, klass=klass,
                                               concept=concept, reason=reason))
@@ -183,7 +240,7 @@ class Handler:
         # The absence of an answer is now recorded as the absence of an answer.
         row = self.log.add(ticker=ticker, code=code, klass=klass, concept=concept,
                            reason=reason, resolution=resolution,
-                           resolver=self.resolver.name, check=check, note=note)
+                           resolver=self.resolver.name, check=check, note=note, as_of=as_of)
         return resolution, row
 
 

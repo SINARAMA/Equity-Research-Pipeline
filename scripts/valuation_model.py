@@ -419,6 +419,50 @@ def lattice(values: dict, leg_probs: dict, base_value, cond: dict = None, overri
     # carrying 42% of the mass cannot silently take a value the caller did not state.
     cells = [''] + [''.join(c) for r in range(1, len(legs) + 1)
                     for c in itertools.combinations(legs, r)]
+    # v68 / P10.3. `values` WAS REBUILT AS {norm(k): v for k, v in values.items()} AND THAT
+    # COMPREHENSION IS A SILENT DISCARD TWICE OVER. Two keys naming the SAME cell -- 'gm' and
+    # 'mg' -- collapsed onto one entry and whichever the caller wrote LAST survived, so a
+    # stated cell value vanished and which one vanished was dict write order: measured on
+    # lattice({'g':100,'m':200,'gm':300,'mg':900}, {'g':0.5,'m':0.5}, 100.0) the composite is
+    # 325.000000 written one way and 175.000000 written the other, an 85.7% swing on nothing
+    # but the order of two lines. And a key naming NO cell at all ('x' on a two-leg lattice)
+    # was dropped without a word -- 175.000000 with no raise -- where the SAME key in
+    # `overrides` raises that it is not one of the cells. This is the third sibling calling
+    # this norm(): v67 closed exactly this for mc()'s corr dict (P9.63) and v61 for `overrides`
+    # (P4.16), and `values` got neither guard. Both are now stated here, on the same reasoning
+    # both siblings state: a cell value naming a cell that does not exist is a
+    # mis-specification, not a new cell, and two statements about one cell is a
+    # mis-specification with no admissible reading -- no combination rule exists for them and
+    # picking the last one written is not a rule.
+    _stated, _wrote = {}, {}
+    for _k, _v in values.items():
+        _cell = norm(_k)
+        if _cell not in cells:
+            raise ValueError(
+                f"lattice(): values key {_k!r} (normalised {_cell!r}) is not one of the "
+                f"{len(cells)} cells {cells}. A cell value names an EXISTING combination of "
+                f"the legs in leg_probs; until v68 a key matching none of them was silently "
+                f"DROPPED (composite 175.000000 returned with no raise), where the same key in "
+                f"`overrides` has raised since v61. Fix the key or add the leg to leg_probs.")
+        if _cell in _stated:
+            raise ValueError(
+                f"lattice(): values keys {_wrote[_cell]!r} and {_k!r} both name the cell "
+                f"{_cell!r}, so one of the two stated values is discarded by the normalisation "
+                f"and which one survives is dict write order -- measured at composite "
+                f"325.000000 against 175.000000 on the same four entries, 85.7%. There is no "
+                f"combination rule for two values of one cell anywhere in the corpus. State "
+                f"each cell once.")
+        _stated[_cell], _wrote[_cell] = _v, _k
+    if '' in _stated:
+        raise ValueError(
+            f"lattice(): values states the EMPTY cell '' = {_stated['']!r} and base_value = "
+            f"{base_value!r} states it too. The empty cell -- the outcome in which no leg "
+            f"fires, and the largest single cell on most lattices (42% of the mass on the "
+            f"P8.4 fixture) -- is valued by `base_value` per SKILL.md:794, and until v68 the "
+            f"line below overwrote the stated values[''] with it silently. Drop the '' entry "
+            f"from values, or pass its value as base_value; two statements of one cell have "
+            f"no combination rule.")
+    values = _stated
     values[''] = base_value
     # v64 / P8.42. `cond` USED TO CARRY ONE HALF OF A CONDITIONAL AND THE CODE INVENTED THE
     # OTHER. The loop below read `if leg == a and b in cell: pl = pab`, so p(m | c) was applied
@@ -454,6 +498,53 @@ def lattice(values: dict, leg_probs: dict, base_value, cond: dict = None, overri
                 f"branches of a stated dependency are required (SKILL.md:794, v64/P8.42); a "
                 f"lattice that states one and leaves the other to leg_probs is asserting a "
                 f"correlation it has not evidenced. Add ({a!r}, {b[1:]!r}).")
+    # v68 / P10.2. A SECOND STATED CONDITIONAL ON THE SAME LEG WAS SILENTLY OVERWRITTEN BY THE
+    # FIRST. The weight loop below applied the paired conditionals with `for (a, b), ... in
+    # paired.items(): if leg == a: pl = ...`, with no break -- so on a leg carrying TWO
+    # legitimate, fully-paired dependencies (p(m|c) with p(m|not c) AND p(m|g) with p(m|not g),
+    # both required by P8.42, both evidenced, both admissible) the LAST MATCH WON and the
+    # earlier statement was discarded, leaving the rule-211 composite decided by the order the
+    # analyst typed the cond dict. Measured on legs c/g/m with all four branches stated and
+    # ONLY the dict order differing: (m|c) written first gives composite 99.930000 with
+    # w[cg] = 0.04 and w[cgm] = 0.16; (m|g) written first gives 98.220000 with w[cg] = 0.02 and
+    # w[cgm] = 0.18 -- 1.71% on the composite and a 2x swing in individual cell weights, with
+    # no raise and nothing in the table to show which conditional was applied. NO COMBINATION
+    # RULE FOR TWO CONDITIONERS ON ONE LEG EXISTS ANYWHERE IN THE CORPUS -- p(m | c and g) is a
+    # THIRD object and SKILL.md:794 requires each stated dependency to carry its own evidence,
+    # so composing them here would be inventing the joint the caller did not state. It is
+    # refused, naming both conditioners, the same way P8.42 refuses a half-stated pair: P8.42
+    # tests only a HALF-supplied pair on a SINGLE conditioned leg, so this shape has never been
+    # executed. Found and closed at the same site: `a` and `b` were never checked against
+    # `legs`, and `b in cell` on a leg that does not exist is ALWAYS False, so cond
+    # {('m','x'): 0.9, ('m','!x'): 0.3} pinned p(m) at 0.30 everywhere with no error and a
+    # conditioned leg `a` that names no leg was ignored outright -- the same silent absorption
+    # P4.16 refuses for `overrides` keys and P9.3 for `corr` keys, so it is named here too.
+    _conditioners = {}
+    for (a, b) in paired:
+        for _name, _role in ((a, "conditioned leg"), (b, "conditioning leg")):
+            if _name not in leg_probs:
+                raise ValueError(
+                    f"lattice(): cond names {_name!r} as the {_role} of p({a} | {b}), and it "
+                    f"is not one of the legs {sorted(leg_probs)}. Until v68 neither name was "
+                    f"checked: an unknown CONDITIONING leg makes `b in cell` always False, so "
+                    f"the not-{b} branch was applied to every cell (p({a}) pinned at the "
+                    f"p({a} | not {b}) value everywhere), and an unknown CONDITIONED leg was "
+                    f"dropped entirely -- both silently. Fix the name or add the leg to "
+                    f"leg_probs.")
+        if a in _conditioners:
+            raise ValueError(
+                f"lattice(): cond states p({a} | {_conditioners[a]}) AND p({a} | {b}) -- two "
+                f"dependencies on the same leg {a!r}. Until v68 the weight loop assigned on "
+                f"`if leg == a` with no break, so the LAST one written won and the other was "
+                f"silently discarded: on legs c/g/m with all four branches stated and only the "
+                f"dict order differing, the composite is 99.930000 one way and 98.220000 the "
+                f"other (1.71%), with w[cg] 0.04 against 0.02. Both statements are admissible "
+                f"and there is NO combination rule for them in the corpus -- the cell "
+                f"containing both {_conditioners[a]!r} and {b!r} needs p({a} | "
+                f"{_conditioners[a]} and {b}), which is a THIRD object requiring its own "
+                f"evidence (SKILL.md:794). State ONE conditioner for {a!r}, or model the joint "
+                f"explicitly as its own leg; the engine will not compose them.")
+        _conditioners[a] = b
     w = {}
     for cell in cells:
         p = 1.0
@@ -744,13 +835,41 @@ def beta_band(inp: Inputs, scen_base: Scenario, rf, erp, beta, band=0.15, crp=0.
     sensitivity around the wrong centre is not a sensitivity. The premia are now passed
     through, AND the centre is asserted to reproduce `dcf(inp, scen_base)["ps"]` — the
     band's job is to move ONE input around the locked value, so a centre that does not
-    land on it means the build-up handed here is not the build-up that produced `inp.r`."""
+    land on it means the build-up handed here is not the build-up that produced `inp.r`.
+
+    Returns {'lo'|'centre'|'hi': {'beta','r','ps'}, 'beta','band'} — keyed by POSITION in the
+    band, never by the beta value itself (v68 / P10.4, below)."""
     centre_r = cost_of_equity(rf, beta, erp, crp, size, illiq)
-    out = {}
-    for b in (beta - band, beta, beta + band):
-        out[round(b, 2)] = dcf(inp, scen_base, r=cost_of_equity(rf, b, erp, crp, size, illiq))["ps"]
+    # v68 / P10.4. THE MANDATORY RULE-128 SENSITIVITY CAME BACK KEYED BY A ROUNDED FLOAT.
+    # `out[round(b, 2)] = ...` made the three band points reachable only by re-deriving the
+    # same rounding, so the natural caller index missed OUTRIGHT: at beta 1.10 / band 0.15 the
+    # keys are [0.95, 1.1, 1.25] and `out[beta - band]` raises KeyError(0.9500000000000001),
+    # because 1.10 - 0.15 is not 0.95 in binary. Worse at a narrow band, where round(x, 2)
+    # maps two or three DISTINCT betas onto ONE key and the dict silently COLLAPSES: at
+    # band = 0.004 all three of 1.096/1.100/1.104 round to 1.1, `out` holds a single entry --
+    # the LAST written, the HIGH end -- and `centre_ps = out[round(beta, 2)]` then read the
+    # high end as the centre and the P4.9 assertion below fired with "the band CENTRE prices
+    # at 1.6741 but the locked base at inp.r = 0.137000 prices at 1.6767", blaming the build-up
+    # for what is a rounding collision. Rule 128 pins the band at +/-0.15, which is why this
+    # stayed narrow; it goes live the moment anyone acts on OPEN row P8.44's own note that a
+    # caller CAN get both ends with two calls at different band values. The band is now keyed
+    # by POSITION -- lo / centre / hi, which is what the three points ARE -- and each entry
+    # carries its exact beta and its exact rate, so nothing has to be re-derived to read it and
+    # no two points can collide. A band that is not a positive number is refused rather than
+    # returned as three copies of the centre.
+    if isinstance(band, bool) or not isinstance(band, (int, float)) or not band > 0:
+        raise ValueError(
+            f"beta_band(): band = {band!r} is not a positive half-width, so the three points "
+            f"lo/centre/hi are not three points. Rule 128 states the sensitivity as beta "
+            f"+/- 0.15 around the locked beta; until v68 the ends were keyed by round(b, 2) "
+            f"and a band that collapsed them onto the centre key returned a ONE-entry dict "
+            f"whose 'centre' was the high end. State the half-width.")
+    out = {"beta": beta, "band": band}
+    for _label, b in (("lo", beta - band), ("centre", beta), ("hi", beta + band)):
+        _r = cost_of_equity(rf, b, erp, crp, size, illiq)
+        out[_label] = dict(beta=b, r=_r, ps=dcf(inp, scen_base, r=_r)["ps"])
     locked_ps = dcf(inp, scen_base)["ps"]          # at inp.r — the rate the run locked
-    centre_ps = out[round(beta, 2)]
+    centre_ps = out["centre"]["ps"]
     if abs(centre_ps - locked_ps) > 1e-6 * max(1.0, abs(locked_ps)):
         raise ValueError(
             f"beta_band(): the band's CENTRE prices at {centre_ps:,.4f} but the locked base "

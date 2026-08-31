@@ -113,6 +113,97 @@ def as_of_str(as_of, where):
     return str(require_as_of(as_of, where))[:10]
 
 
+# --- AND THE WALL IS THE FILED DATE, NOT THE PERIOD END (P10.11, P10.21). P4.3 gave two
+# --- functions an as-of date and both of them compared it against a fact's `end` — the
+# --- period the filer was reporting ON, never the date the filer actually FILED. Those are
+# --- different walls and only one of them is the one a backtest stands behind: a February-
+# --- filed 10-K exists in March, not in January (references/backtesting.md:14). Measured on
+# --- the shipped CAT payload, latest_reported_period(as_of='2024-04-15') returned 2024-03-31
+# --- when the EARLIEST filing of any fact for that period was 2025-05-07 — thirteen months of
+# --- hindsight reported as "the filer's most recent REPORTED period". The eleven walks in
+# --- this module that took no as-of at all were worse: they took the whole payload.
+# ---
+# --- The second half is the VALUE. `pts[(start, end)] = x["val"]` over an unordered fact list
+# --- is last-write-wins, so the number that survived was whichever restatement the SEC
+# --- happened to serialise last — measured, a FY2022 revenue of 1200.0 restated in 2024
+# --- replacing the 1000.0 an analyst standing at T0 2023-02-10 could actually have read. The
+# --- fact that stands is the LATEST FILING ON OR BEFORE the as-of date, which is the as-filed
+# --- original until the restatement itself lands.
+def _as_filed(pts, cutoff, tag, code="asof.fact_undated"):
+    """{(start, end): (filed, value)} — the filer's facts AS THEY STOOD ON `cutoff`.
+
+    An UNDATED fact raises rather than being skipped: a fact carrying no `filed` cannot be
+    placed on the wall at all, and dropping it quietly understates the series by exactly the
+    facts the wall cannot see. All 2599 facts across the seven shipped fixtures carry one,
+    so this fires only where the payload really cannot support an as-of read (P9.38's note
+    on `_filed_or_raise` records the same reasoning for the split lattice).
+    """
+    out, undated = {}, []
+    for x in pts:
+        if not x.get("end"):
+            continue
+        fl = x.get("filed")
+        if not fl:
+            undated.append((x.get("start"), x["end"]))
+            continue
+        if fl > cutoff or x["end"] > cutoff:
+            continue
+        k = (x.get("start"), x["end"])
+        if k not in out or fl > out[k][0]:
+            out[k] = (fl, x["val"])
+        elif fl == out[k][0] and x["val"] != out[k][1]:
+            # Two facts for one period, filed the SAME DAY, disagreeing. The filed-date
+            # lattice is the only instrument this module has for choosing between them and
+            # it cannot separate these, so nothing here may pick — the serialisation order
+            # used to.
+            raise SourcingRaise(
+                f"tag {tag} reports period {k[0]}..{k[1]} twice, both filed {fl}, with "
+                f"different values ({out[k][1]} and {x['val']}). The filed-date lattice "
+                f"cannot order two facts filed the same day, and the last one serialised "
+                f"used to win silently. Name the accession this run reads, or source the "
+                f"period elsewhere",
+                "STRUCTURAL", tag, code="asof.restatement_ambiguous")
+    if undated:
+        raise SourcingRaise(
+            f"{len(undated)} fact(s) on tag {tag} carry no `filed` date (e.g. "
+            f"{undated[:2]}), so they cannot be placed on the as-of wall and this series "
+            f"cannot be read as of {cutoff}. A fact skipped for want of a filing date is a "
+            f"hole in the series that reads exactly like a period the filer never reported. "
+            f"Re-fetch companyfacts, which carries `filed` on every fact",
+            "STRUCTURAL", tag, code=code)
+    return out
+
+
+def _dated_ends(facts, cutoff):
+    """Every period end in the payload the filer had actually FILED by `cutoff`.
+
+    The payload-wide half of the same wall. `end <= cutoff` is kept BESIDE `filed <= cutoff`
+    rather than replaced by it: ORCL's single 2199-12-31 fact (see latest_reported_period)
+    was filed years ago and is forward-looking, so the filing date alone does not exclude it.
+    """
+    ends, undated = [], []
+    for tax, tags in facts.get("facts", facts).items():
+        for tag, t in tags.items():
+            for pts in t["units"].values():
+                for x in pts:
+                    if not x.get("end"):
+                        continue
+                    fl = x.get("filed")
+                    if not fl:
+                        undated.append(tag)
+                        continue
+                    if fl <= cutoff and x["end"] <= cutoff:
+                        ends.append(x["end"])
+    if undated:
+        raise SourcingRaise(
+            f"{len(undated)} fact(s) in this payload carry no `filed` date (tags "
+            f"{sorted(set(undated))[:4]}), so the filer's latest REPORTED period cannot be "
+            f"read as of {cutoff} — an undated fact is invisible to the wall and its period "
+            f"would be reported as filed on any date at all. Re-fetch companyfacts",
+            "STRUCTURAL", None, code="asof.fact_undated")
+    return ends
+
+
 def latest_reported_period(facts, as_of):
     """The filer's most recent reported period end AS OF `as_of` — ROBUST.
 
@@ -128,14 +219,28 @@ def latest_reported_period(facts, as_of):
     as its latest reported period, and every staleness verdict (C13) downstream of it was
     computed against five years of hindsight. The cutoff is the caller's analysis date now
     and it is REQUIRED.
+
+    P10.11: AND THE CUTOFF WAS COMPARED AGAINST `x['end']`, THE PERIOD END, NEVER THE FILED
+    DATE — in the function whose own docstring says "most recent REPORTED period end as of
+    as_of". A period end on or before the as-of date says nothing about whether the filer
+    had filed it: the 10-Q deadline alone is 40-45 days, so the error is at least one quarter
+    on any payload. Measured on the shipped CAT companyfacts, as_of 2024-04-15 returned
+    2024-03-31 while the earliest filing of ANY fact for that period was 2025-05-07 — not one
+    fact for it existed on the as-of date; the latest end the filer had actually FILED by then
+    is 2022-09-30. (That gap is exaggerated by the fixture's trimming, which drops superseded
+    restatements, but the direction is not.) Its opposite number in the other module,
+    consensus.year1_anchor, has filtered its actuals on `reportedDate <= as_of` since v61.
+    Both dates are tested now, and the filed date is the one that carries the wall.
     """
     cutoff = as_of_str(as_of, "primitives.latest_reported_period")
-    ends = [x["end"] for tax in facts.get("facts", facts).values() for t in tax.values()
-            for pts in t["units"].values() for x in pts
-            if x.get("end") and x["end"] <= cutoff]
+    ends = _dated_ends(facts, cutoff)
     if not ends:
-        raise SourcingRaise(f"no fact dated on or before the as-of date {cutoff}",
-                            "STRUCTURAL", None, code="filer.no_dated_facts")
+        raise SourcingRaise(
+            f"no fact was FILED on or before the as-of date {cutoff} (the payload may well "
+            f"carry periods ENDING before it — that is not the same thing and is what this "
+            f"function used to answer). Move the as-of date past the filer's first filing, "
+            f"or source the period elsewhere",
+            "STRUCTURAL", None, code="filer.no_dated_facts")
     return max(ends)
 
 
@@ -169,13 +274,26 @@ def check_entity(cik, subs):
 
 # --------------------------------------------------------------------- RC3
 
-def stitch(facts, concept, prefer_unit=None):
+def stitch(facts, concept, prefer_unit=None, *, as_of=None):
     """Walk EVERY candidate tag for a concept and stitch the generations into one
     series. Returns dict(series, tags_used, overlaps, conflicts, latest_end, unit).
 
     series: {(start, end): value}. Newer generations win on a contested period;
     older ones fill periods the newer generation does not reach.
+
+    `as_of` IS REQUIRED AND IT IS THE FILED-DATE WALL (P10.21, code limb). 217b makes
+    primitives.quarterly() and primitives.stitched_or_raise() the only admissible route to a
+    quarterly or annual series, and their sole as-of control was `latest_period` — a PERIOD-END
+    bound, which is exactly the basis references/backtesting.md:14 forbids. Two consequences,
+    both measured on a fixture with T0 2023-02-10: a FY2022 10-K FILED 2023-02-20 was handed
+    to a backtest standing ten days before it, and the same period's 2024 restatement (1200.0)
+    was returned in place of the as-filed 1000.0 the analyst could actually have read, because
+    `pts[(start, end)] = x["val"]` is last-write-wins over the SEC's serialisation order. A
+    backtest anchored days before a 10-K lands took that 10-K's whole year — the year-1 anchor
+    base, the EPV 8-quarter window, the ROIC series. Facts are cut on `filed` now, and the fact
+    that stands for a period is the latest one filed ON OR BEFORE the as-of date.
     """
+    cutoff = as_of_str(as_of, "primitives.stitch")
     t = facts.get("facts", facts)
     cands = list(xbrl.CONCEPTS[concept]) + [c for c in EXTRA_CANDIDATES.get(concept, [])
                                             if c not in xbrl.CONCEPTS[concept]]
@@ -207,18 +325,24 @@ def stitch(facts, concept, prefer_unit=None):
                     f"facts that way). Pass prefer_unit= naming the unit this concept is "
                     f"measured in",
                     "STRUCTURAL", concept, code="tag.unit_ambiguous")
-            pts = {}
-            for x in units[unit]:
-                if x.get("start") and x.get("end"):
-                    pts[(x["start"], x["end"])] = x["val"]
-                elif x.get("end"):                      # instant fact (balance sheet)
-                    pts[(None, x["end"])] = x["val"]
+            # `pts[(x["start"], x["end"])] = x["val"]` STOOD HERE, OVER EVERY FACT, WITH NO
+            # FILED FILTER AND NO AS-OF, LAST WRITE WINNING (P10.21). Both halves are the
+            # wall: `_as_filed` drops what the filer had not yet FILED on the as-of date and
+            # keeps the latest filing on or before it, so a restatement lands only once it
+            # has actually landed. Instant facts (balance sheet) carry start=None and are
+            # keyed (None, end) exactly as before.
+            pts = {k: v for k, (_fl, v) in _as_filed(units[unit], cutoff, cand).items()}
             if pts:
                 gens.append(dict(tag=cand, tax=tax, unit=unit, pts=pts,
                                  latest=max(e for _, e in pts)))
     if not gens:
+        # The as-of date is NAMED in this message because it is now one of the two ways to
+        # reach it (P10.21): a tag can exist in the payload and carry no fact the filer had
+        # FILED by the as-of date, and a reader told only "no candidate tag" would go looking
+        # for a tag-name problem that is not there.
         raise SourcingRaise(
-            f"no candidate tag for '{concept}' in any taxonomy (tried {cands})",
+            f"no candidate tag for '{concept}' carries a fact FILED on or before {cutoff} "
+            f"in any taxonomy (tried {cands})",
             "STRUCTURAL", concept, code="tag.none_found")
 
     # ---- GENERATIONS vs VARIANTS (v2, found by building this and running it) -----
@@ -312,7 +436,7 @@ def stitch(facts, concept, prefer_unit=None):
                 latest_end=max(e for _, e in series), owner=owner)
 
 
-def filer_latest_period(facts):
+def filer_latest_period(facts, as_of):
     """The filer's own latest reported period end, derived from the facts themselves.
 
     WHY THIS EXISTS (P9.31). stitched_or_raise()'s staleness gate was guarded on
@@ -327,42 +451,58 @@ def filer_latest_period(facts):
     IT IS NOT A PLAIN max(). latest_reported_period() records why: ORCL carries exactly one
     fact dated 2199-12-31 (a forward-looking figure in a 10-Q/A) and an extremum made every
     ORCL series look 170 years stale. That function excludes future-dated facts against the
-    caller's AS-OF date; there is no as-of date on this path, so the discriminator here is
-    the filer's own calendar — an end standing more than STALE_DAYS beyond every other
-    recorded end is not a period the filer has reported. A forward-looking fact landing
-    INSIDE that window is not separable without an as-of date, so a caller that has one
-    should pass `latest_period` explicitly rather than rely on this.
+    caller's AS-OF date; the discriminator kept here is the filer's own calendar — an end
+    standing more than STALE_DAYS beyond every other recorded end is not a period the filer
+    has reported.
+
+    P10.11/P10.21: "THERE IS NO AS-OF DATE ON THIS PATH" IS WHAT THIS DOCSTRING USED TO SAY,
+    AND IT WAS THE DEFECT. The path is stitched_or_raise() -> quarterly()/annual(), which is
+    217b's whole admissible route, so the C13 staleness gate that hangs off this value was
+    computed against the payload's NEWEST filing on every backtest — a series stale as of the
+    analysis date was measured against a period the filer reported years later, and passed.
+    The as-of date is REQUIRED here now and the walk is cut on `filed`; the STALE_DAYS trim
+    stays as the second line of defence for a forward-looking fact filed long ago.
     """
-    ends = sorted({x["end"] for tax in facts.get("facts", facts).values() for t in tax.values()
-                   for pts in t["units"].values() for x in pts if x.get("end")})
+    cutoff = as_of_str(as_of, "primitives.filer_latest_period")
+    ends = sorted(set(_dated_ends(facts, cutoff)))
     if not ends:
         raise SourcingRaise(
-            "no fact in this payload carries a period end, so the filer's latest reported "
-            "period cannot be derived and the C13 staleness gate has nothing to test the "
-            "series against. Pass latest_period= explicitly",
+            f"no fact in this payload was FILED on or before {cutoff}, so the filer's latest "
+            f"reported period cannot be derived and the C13 staleness gate has nothing to "
+            f"test the series against. Pass latest_period= explicitly, or move the as-of "
+            f"date past the filer's first filing",
             "STRUCTURAL", None, code="filer.no_dated_facts")
     while len(ends) > 1 and (_d(ends[-1]) - _d(ends[-2])).days > STALE_DAYS:
         ends.pop()
     return ends[-1]
 
 
-def stitched_or_raise(facts, concept, latest_period=None, prefer_unit=None):
+def stitched_or_raise(facts, concept, latest_period=None, prefer_unit=None, *, as_of=None):
     """stitch() plus the staleness gate (C13). Raises if the stitched series stops
     more than a reporting year before the filer's own latest reported period.
 
     `latest_period=None` used to mean "do not run the gate", silently. It now means "derive
     the filer's latest reported period from these facts" (see filer_latest_period), and the
     receipt says which of the two happened in `staleness_basis`.
+
+    P10.21 (code limb): `latest_period` IS A PERIOD-END BOUND AND IT WAS THE ONLY AS-OF
+    CONTROL ON 217b's ADMISSIBLE ROUTE. It bounds nothing about what had been FILED, so this
+    function returned a series containing filings that post-dated the analysis date. The
+    as-of date is a separate, required argument and it cuts on `filed`; the receipt carries
+    it in `as_of` so a reader can see which wall the series was read behind.
     """
-    s = stitch(facts, concept, prefer_unit)
+    cutoff = as_of_str(as_of, "primitives.stitched_or_raise")
+    s = stitch(facts, concept, prefer_unit, as_of=cutoff)
     if not s["series"]:
         raise SourcingRaise(f"'{concept}': every candidate rejected as a variant", "STRUCTURAL", concept, code="tag.all_variants_rejected")
     if latest_period is None:
-        latest_period, basis = filer_latest_period(facts), "derived from the filer's own facts"
+        latest_period, basis = (filer_latest_period(facts, cutoff),
+                                "derived from the filer's own facts")
     else:
         basis = "supplied by the caller"
     s["latest_period"] = str(latest_period)
     s["staleness_basis"] = basis
+    s["as_of"] = cutoff
     if (_d(str(latest_period)[:10]) - _d(s["latest_end"])).days > 400:
         raise SourcingRaise(
             f"'{concept}' stitched series stops at {s['latest_end']} against a latest "
@@ -504,9 +644,15 @@ def certify_annual_bridge(tagged, bridged, tol=ANNUAL_BRIDGE_TOL):
     return (worst is not None and worst <= tol), worst, len(common)
 
 
-def quarterly(facts, concept, latest_period=None, need=8):
-    """The pipeline entry point: stitched, derived, contiguity-checked quarters."""
-    s = stitched_or_raise(facts, concept, latest_period)
+def quarterly(facts, concept, latest_period=None, need=8, *, as_of=None):
+    """The pipeline entry point: stitched, derived, contiguity-checked quarters.
+
+    `as_of` is REQUIRED (P10.21). This is 217b's named route to a discrete quarter, and it
+    used to take the whole payload: an 8-quarter EPV window anchored days before a 10-K
+    landed was handed that 10-K's quarters, and its values were the latest restatement rather
+    than the numbers as filed.
+    """
+    s = stitched_or_raise(facts, concept, latest_period, as_of=as_of)
     q = derive_quarters(s["series"])
     # A derived quarter contradicting a tagged one is a NOTE, not a stop. The tagged
     # value always wins, and the usual cause is a restatement (originally-filed vs
@@ -577,9 +723,9 @@ def quarterly(facts, concept, latest_period=None, need=8):
     return dict(quarters=collapsed, tail=tail, meta=q, stitch=s, collapsed_ends=dupes)
 
 
-def annual(facts, concept, latest_period=None):
-    """Full-year periods from the stitched series."""
-    s = stitched_or_raise(facts, concept, latest_period)
+def annual(facts, concept, latest_period=None, *, as_of=None):
+    """Full-year periods from the stitched series. `as_of` is REQUIRED (P10.21)."""
+    s = stitched_or_raise(facts, concept, latest_period, as_of=as_of)
     fy = {k: v for k, v in s["series"].items()
           if k[0] and FY_MIN <= (_d(k[1]) - _d(k[0])).days <= FY_MAX}
     return dict(fy=dict(sorted(fy.items(), key=lambda kv: kv[0][1])), stitch=s)
@@ -618,21 +764,23 @@ _INTEREST = ["InterestExpense", "InterestExpenseNonoperating", "InterestExpenseD
 _INTEREST_NET = {"InterestIncomeExpenseNet", "InterestIncomeExpenseNonoperatingNet"}
 
 
-def _raw(facts, tags, unit="USD"):
+def _raw(facts, tags, cutoff, unit="USD"):
+    # SAME WALL AS stitch() (P10.21). This walk built `out[(start, end)] = x["val"]` over
+    # every fact with no filed filter and last write winning, and it feeds the DERIVED EBIT
+    # branch — the population with no tagged operating result, i.e. the one with nothing to
+    # check the answer against. Flow facts only: an instant has no start and EBIT is a flow.
     t = facts.get("facts", facts)
     for tag in tags:
         for tax in t:
             if tag in t[tax] and unit in t[tax][tag]["units"]:
-                out = {}
-                for x in t[tax][tag]["units"][unit]:
-                    if x.get("start") and x.get("end"):
-                        out[(x["start"], x["end"])] = x["val"]
+                out = {k: v for k, (_fl, v) in _as_filed(t[tax][tag]["units"][unit],
+                                                         cutoff, tag).items() if k[0]}
                 if out:
                     return tag, out
     return None, {}
 
 
-def ebit_series(facts, latest_period=None, net_interest_sign=None):
+def ebit_series(facts, latest_period=None, net_interest_sign=None, *, as_of=None):
     """EBIT, reported where the issuer presents it and DERIVED where it does not.
 
     `net_interest_sign` is the PROMOTION SOCKET for P5.3 (see the net branch below):
@@ -641,12 +789,13 @@ def ebit_series(facts, latest_period=None, net_interest_sign=None):
     only consulted where the sign cannot be certified against the issuer's own tagged
     operating result.
     """
+    cutoff = as_of_str(as_of, "primitives.ebit_series")
     try:
-        s = stitched_or_raise(facts, "ebit", latest_period)
+        s = stitched_or_raise(facts, "ebit", latest_period, as_of=cutoff)
         return dict(series=s["series"], basis="REPORTED", tags=s["tags_used"], stitch=s)
     except SourcingRaise as first:
-        pt, pre = _raw(facts, _PRETAX)
-        it, inte = _raw(facts, _INTEREST)
+        pt, pre = _raw(facts, _PRETAX, cutoff)
+        it, inte = _raw(facts, _INTEREST, cutoff)
         if not pre or not inte:
             raise SourcingRaise(
                 f"no operating-income concept and no pretax+interest derivation path "
@@ -708,7 +857,7 @@ def ebit_series(facts, latest_period=None, net_interest_sign=None):
                               f"against a tagged operating result",
                         tags=[pt, it], stitch=None)
         try:
-            tagged = stitch(facts, "ebit")["series"]
+            tagged = stitch(facts, "ebit", as_of=cutoff)["series"]
         except SourcingRaise:
             tagged = {}                      # no operating-income tag anywhere: no overlap
         ok_p, worst_p, n_ov = certify_annual_bridge(tagged, plus)
@@ -793,8 +942,20 @@ def _filed_or_raise(x, tag, what):
     return fl
 
 
-def split_events(facts):
-    """Every tagged split ratio, deduplicated, as [(disclosed_end, factor, first_filed)]."""
+def split_events(facts, *, as_of=None):
+    """Every tagged split ratio, deduplicated, as [(disclosed_end, factor, first_filed)].
+
+    `as_of` IS REQUIRED, AND IT IS WHY P10.9 IS BLOCKING. A split the filer had not yet
+    disclosed on the analysis date is not a split that had happened: the market, the price
+    series and every filing are on the pre-split convention until the ex-date. This function
+    returned EVERY tagged ratio in the payload, including ones whose first filing post-dated
+    the caller's own as-of date by years, and per_share_normalized() then rescaled the whole
+    reported history through them. Measured on the shipped FAST payload: the 2:1 whose FIRST
+    FILING is 2025-07-17 was applied to an FY2022 EPS fact filed 2025-02-06, returning 0.945
+    where the number on file at any as-of before the 2025-05-21 ex-date is 1.89 — exactly
+    half. A split whose first filing is after the as-of date is now not in the lattice.
+    """
+    cutoff = as_of_str(as_of, "primitives.split_events")
     t = facts.get("facts", facts)
     out = {}
     for tax, tags in t.items():
@@ -810,13 +971,21 @@ def split_events(facts):
                         # EMPTY first-filing date, which every downstream lattice test then
                         # read as "no constraint" and skipped. It raises now.
                         fl = _filed_or_raise(x, tag, f"split {k[1]}:1 disclosed {k[0]}")
+                        if fl > cutoff:
+                            continue                 # not yet disclosed on the as-of date
                         if k not in out or fl < out[k]:
                             out[k] = fl              # EARLIEST filing of this split fact
     return [(e, f, out[(e, f)]) for (e, f) in sorted(out)]
 
 
-def locate_and_adjust_splits(dates, px, facts, window_days=200):
+def locate_and_adjust_splits(dates, px, facts, window_days=200, *, as_of=None):
     """Split-adjust a RAW close series using tagged ratios.
+
+    `as_of` is REQUIRED and passed straight to split_events (P10.9): a price series that
+    stops at the analysis date carries no gap for a split the filer discloses afterwards,
+    so an unfiltered lattice raised price.split_gap_not_located on every backtest that ran
+    before a split — a refusal in the right direction, but for the wrong reason and on a
+    series that needed no adjustment at all.
 
     For each tagged factor, find the single day whose price gap best matches 1/factor
     within `window_days` of the disclosure, then scale everything before it. Returns
@@ -824,7 +993,7 @@ def locate_and_adjust_splits(dates, px, facts, window_days=200):
     located RAISES — silently skipping it would leave a fake -50% in the series.
     """
     import bisect
-    ev = split_events(facts)
+    ev = split_events(facts, as_of=as_of)
     if not ev:
         return dates, px, dict(splits=[], adjusted=False)
     adj = list(px)
@@ -860,15 +1029,51 @@ def locate_and_adjust_splits(dates, px, facts, window_days=200):
 # NEXT fiscal year end after the analysis date. That is derivable from the filer's own
 # reported period ends, including for 52/53-week filers whose year-end DRIFTS (TSCO
 # 1228, JNJ 0103) and which no MMDD field can describe.
-def fiscal_calendar(facts, concept="revenue"):
-    """Derive the filer's fiscal calendar from its actual reported annual periods."""
-    a = annual(facts, concept)
+def _modal_gap(gaps, ends):
+    """The modal spacing of the filer's annual ends, or a REFUSAL where it is tied.
+
+    `modal = max(set(gaps), key=gaps.count)` STOOD AT THE CALL SITE (P10.12), and max() over
+    a SET returns the first element of the iteration order at the maximum, so a tie is broken
+    by the set's internal layout and not by anything about the filer. This function admits as
+    few as three annual ends — TWO gaps — so any 52/53-week filer whose recorded window
+    straddles one 53-week year yields a GUARANTEED tie. Measured on ends 2020-12-26 /
+    2021-12-25 / 2022-12-31: gaps are [364, 371], list(set(gaps)) is [371, 364], the modal gap
+    came back 371, and next_fy_end(as_of='2023-06-30') returned 2024-01-06 where 364 returns
+    2023-12-30 — seven days, in rule 207b's NTM day-count straddle. This is the same
+    max-over-a-set reduction as P10.10 in consensus.py; the rulebook states no tie-break for
+    it, so a tie is a coded raise and never an invented precedence. Naming the ends in the
+    message is what lets the caller widen the window, which is the actual repair.
+    """
+    counts = {}
+    for g in gaps:
+        counts[g] = counts.get(g, 0) + 1
+    top = max(counts.values())
+    modes = sorted(g for g, c in counts.items() if c == top)
+    if len(modes) > 1:
+        raise SourcingRaise(
+            f"the filer's annual period gaps {gaps} have no single mode — {modes} all occur "
+            f"{top} time(s), so the modal fiscal year length is decided by nothing in the "
+            f"data (it used to be decided by set iteration order). A 52/53-week filer needs "
+            f"a recorded window that does not straddle exactly one 53-week year: source more "
+            f"annual periods, or state the fiscal convention. Recorded ends {ends}",
+            "STRUCTURAL", "calendar", code="calendar.modal_gap_tied")
+    return modes[0]
+
+
+def fiscal_calendar(facts, concept="revenue", *, as_of=None):
+    """Derive the filer's fiscal calendar from its actual reported annual periods.
+
+    `as_of` is REQUIRED and threaded to annual() (P10.21): the calendar 207b's straddle is
+    built from used to be read off every annual period in the payload, including years the
+    filer had not reported on the analysis date.
+    """
+    a = annual(facts, concept, as_of=as_of)
     ends = sorted(k[1] for k in a["fy"])
     if len(ends) < 3:
         raise SourcingRaise(f"only {len(ends)} annual periods — cannot infer a fiscal calendar",
                             "STRUCTURAL", "calendar", code="calendar.insufficient_periods")
     gaps = [( _d(ends[i + 1]) - _d(ends[i]) ).days for i in range(len(ends) - 1)]
-    modal = max(set(gaps), key=gaps.count)
+    modal = _modal_gap(gaps, ends)
     drifts = len({e[5:] for e in ends}) > 1          # 52/53-week filers move their MM-DD
     return dict(ends=ends, last=ends[-1], modal_gap=modal, weeks_52_53=drifts,
                 calendar_year_end=ends[-1][5:] == "12-31" and not drifts)
@@ -900,7 +1105,11 @@ def next_fy_end(facts, as_of, concept="revenue"):
     unclassifiably, and it now raises here with a code, naming the two ends it sits between.
     """
     require_as_of(as_of, "primitives.next_fy_end")
-    cal = fiscal_calendar(facts, concept)
+    # THE AS-OF DATE IS PASSED DOWN NOW (P10.21). This function has had the parameter since
+    # P5.4 and used it only to pick among ends the calendar had ALREADY been built from off
+    # the whole payload — so a backtest's "recorded ends" included fiscal years the filer had
+    # not yet filed, and its projection stepped off them.
+    cal = fiscal_calendar(facts, concept, as_of=as_of)
     a = _d(str(as_of)[:10])
     recorded = sorted(e for e in cal["ends"] if _d(e) > a)
     if recorded:
@@ -953,29 +1162,60 @@ def next_fy_end(facts, as_of, concept="revenue"):
 # a 15x error on ORLY, silently, in a scored input. Nothing in the rulebook or the
 # engine guards this today.
 #
-# The fix is deterministic: for each period take the fact from the LATEST FILING, which
-# is the current (restated) convention, and reconcile EPS x diluted shares to net income.
-def per_share(facts, tag="EarningsPerShareDiluted", unit="USD/shares"):
-    """Per-share series on ONE split convention: latest filing wins, per period."""
+# The fix is deterministic: for each period take the fact from the LATEST FILING AS OF THE
+# ANALYSIS DATE — the current convention on that date — and reconcile EPS x diluted shares to
+# net income.
+#
+# "AS OF THE ANALYSIS DATE" IS P10.9, AND IT IS THE WHOLE OF THIS BLOCK'S CORRECTION. The
+# entire per-share path took NO as_of at all: `if k not in best or filed > best[k][0]` resolved
+# every period to the payload's LATEST FILING, full stop, and per_share_normalized() then
+# rescaled the series through every tagged split whose first filing post-dated that period's
+# own filing. The lattice was anchored on the newest filing in the payload rather than on the
+# analysis date, so a backtest was handed a series expressed in a split convention that did not
+# exist on its as-of date. The asymmetry was the tell: harvest/probe6.py called
+# next_fy_end(facts, '2026-08-30') and per_share_or_raise(facts) in the same run.
+#
+#   FAST  FY2022 EPS 1.89 filed 2025-02-06, splits first filed 2012-04-20 / 2019-07-16 /
+#         2025-07-17. Unfiltered the 2025 2:1 applies and the series says 0.945; at any as-of
+#         before the 2025-05-21 ex-date the answer is 1.89.
+#   ORLY  the 15x version. FY2020 23.53 -> 1.5687 and FY2019 17.88 -> 1.1920 on the 15:1 first
+#         filed 2025-11-07. A 2021 price of ~560 over 1.5687 is a trailing P/E of 357 against
+#         23.8 — the ORLY 15x error this module's header says it exists to eliminate, arrived
+#         at from the other side.
+def per_share(facts, tag="EarningsPerShareDiluted", unit="USD/shares", *, as_of=None):
+    """Per-share series on ONE split convention: latest filing AS OF `as_of` wins, per period.
+
+    `as_of` is REQUIRED (P10.9). `filed = x.get("filed", "")` also stood here — a silent
+    default on the one field the whole convention argument turns on — and it is `_as_filed`'s
+    coded refusal now.
+    """
+    cutoff = as_of_str(as_of, "primitives.per_share")
     t = facts.get("facts", facts)
     best = {}
     for tax, tags in t.items():
         if tag not in tags or unit not in tags[tag]["units"]:
             continue
-        for x in tags[tag]["units"][unit]:
-            if not (x.get("start") and x.get("end")):
+        for k, fv in _as_filed(tags[tag]["units"][unit], cutoff, tag,
+                               code="per_share.fact_undated").items():
+            if not k[0]:                             # flows only; an EPS instant is meaningless
                 continue
-            k = (x["start"], x["end"])
-            filed = x.get("filed", "")
-            if k not in best or filed > best[k][0]:
-                best[k] = (filed, x["val"])
+            if k not in best or fv[0] > best[k][0]:
+                best[k] = fv
     if not best:
-        raise SourcingRaise(f"no {tag} facts", "STRUCTURAL", tag, code="per_share.no_facts")
+        raise SourcingRaise(
+            f"no {tag} facts FILED on or before {cutoff}", "STRUCTURAL", tag,
+            code="per_share.no_facts")
     return {k: v for k, (f, v) in best.items()}
 
 
-def per_share_convention_check(facts, tag="EarningsPerShareDiluted"):
-    """Report periods where companyfacts carries more than one split convention."""
+def per_share_convention_check(facts, tag="EarningsPerShareDiluted", *, as_of=None):
+    """Report periods where companyfacts carries more than one split convention.
+
+    `as_of` is REQUIRED (P10.9): a period looks "mixed" only because the payload carries both
+    the as-filed and the restated value, and whether the restated one exists YET is exactly
+    what the analysis date decides.
+    """
+    cutoff = as_of_str(as_of, "primitives.per_share_convention_check")
     t = facts.get("facts", facts)
     seen = {}
     for tax, tags in t.items():
@@ -984,6 +1224,9 @@ def per_share_convention_check(facts, tag="EarningsPerShareDiluted"):
         for unit, pts in tags[tag]["units"].items():
             for x in pts:
                 if x.get("start") and x.get("end"):
+                    fl = _filed_or_raise(x, tag, f"period {x['start']}..{x['end']}")
+                    if fl > cutoff or x["end"] > cutoff:
+                        continue
                     seen.setdefault((x["start"], x["end"]), set()).add(round(x["val"], 4))
     mixed = {k: sorted(v) for k, v in seen.items() if len(v) > 1
              and max(map(abs, v)) > 1.15 * min(map(abs, v))}
@@ -992,7 +1235,7 @@ def per_share_convention_check(facts, tag="EarningsPerShareDiluted"):
                                 for v in mixed.values()}))
 
 
-def per_share_normalized(facts, tag="EarningsPerShareDiluted"):
+def per_share_normalized(facts, tag="EarningsPerShareDiluted", *, as_of=None):
     """One split convention across the WHOLE series, using FILED DATES — not ratios.
 
     First attempt used the ratio between consecutive years and matched it to a tagged
@@ -1006,29 +1249,39 @@ def per_share_normalized(facts, tag="EarningsPerShareDiluted"):
     convention, a fact filed after is on the new one. Both are in companyfacts. So for
     each period take the latest-filed fact and divide by the product of every split
     effective AFTER that filing date. No inference, no tolerance, no guessing.
+
+    P10.9: AND "EVERY SPLIT" MEANT EVERY SPLIT IN THE PAYLOAD, ON A SERIES RESOLVED TO THE
+    PAYLOAD'S NEWEST FILING, WITH NO AS-OF DATE ANYWHERE. Both ends of the lattice are cut on
+    the analysis date now — split_events() drops a split the filer had not yet disclosed, and
+    the fact taken for each period is the latest one FILED by then. FAST FY2022 comes back
+    1.89 at any as-of before 2025-05-21's ex-date, where it used to come back 0.945 on every
+    date including 2021.
     """
+    cutoff = as_of_str(as_of, "primitives.per_share_normalized")
     t = facts.get("facts", facts)
-    ev = split_events(facts)                      # [(context_end, factor, first_filed)]
+    ev = split_events(facts, as_of=cutoff)        # [(context_end, factor, first_filed)]
     best = {}
     for tax, tags in t.items():
         if tag not in tags:
             continue
         for unit, pts in tags[tag]["units"].items():
-            for x in pts:
-                if not (x.get("start") and x.get("end")):
+            # `fl = x.get("filed", "") if not ev` STOOD HERE (P9.38's residual). An undated
+            # per-share fact both won the latest-filing comparison on the wrong evidence and
+            # then sat out the rescale test below, which was guarded on the same truthiness —
+            # and the `if ev` made the whole guard conditional on the filer having tagged a
+            # split, so a filer with none was read on empty strings. The wall is not optional
+            # and neither is the date: `_as_filed` refuses an undated fact whatever the
+            # lattice looks like, and it cuts on the as-of date (P10.9).
+            for k, fv in _as_filed(pts, cutoff, tag,
+                                   code="per_share.fact_undated").items():
+                if not k[0]:
                     continue
-                k = (x["start"], x["end"])
-                # `fl = x.get("filed", "")` (P9.38). An undated per-share fact both won the
-                # latest-filing comparison on the wrong evidence and then sat out the rescale
-                # test below, which is guarded on the same truthiness. Where the filer has
-                # tagged a split there is a lattice to be placed on and a fact that cannot be
-                # placed on it is a missing input, not a period needing no work.
-                fl = (_filed_or_raise(x, tag, f"period {k[0]}..{k[1]}") if ev
-                      else x.get("filed", ""))
-                if k not in best or fl > best[k][0]:
-                    best[k] = (fl, x["val"])
+                if k not in best or fv[0] > best[k][0]:
+                    best[k] = fv
     if not best:
-        raise SourcingRaise(f"no {tag} facts", "STRUCTURAL", tag, code="per_share.no_facts")
+        raise SourcingRaise(
+            f"no {tag} facts FILED on or before {cutoff}", "STRUCTURAL", tag,
+            code="per_share.no_facts")
 
     series, applied = {}, []
     for k, (fl, v) in best.items():
@@ -1050,15 +1303,20 @@ def per_share_normalized(facts, tag="EarningsPerShareDiluted"):
                 normalized=bool(applied))
 
 
-def per_share_or_raise(facts, tag="EarningsPerShareDiluted"):
+def per_share_or_raise(facts, tag="EarningsPerShareDiluted", *, as_of=None):
     """Detect, normalize where the metadata settles it, RAISE where it does not.
 
     Per the exception-handler design: code detects reliably and hands the LLM a fully
     characterised problem (the tagged factor, the periods, the filing dates). It does
     not guess. A surviving break is exactly the kind of raise the handler exists for,
     and once its resolution is proven it gets promoted back into this function.
+
+    `as_of` is REQUIRED and threaded to every limb below (P10.9). This is the function rule
+    40c divides a split-adjusted price by, and it is the one harvest/probe6.py called with no
+    date in the same run in which it called next_fy_end(facts, '2026-08-30').
     """
-    r = per_share_normalized(facts, tag)
+    cutoff = as_of_str(as_of, "primitives.per_share_or_raise")
+    r = per_share_normalized(facts, tag, as_of=cutoff)
     # The consecutive-year ratio check that stood here is DELETED. It is the exact
     # instrument this module's docstring bans — real earnings changes ride on top of
     # the factor — and it duly false-positived on AOS (a 0.648 ratio in 2009 tripping
@@ -1071,7 +1329,7 @@ def per_share_or_raise(facts, tag="EarningsPerShareDiluted"):
     # metadata the normalizer runs on. A period is UNRESOLVED when its latest filing
     # predates a split it should have been restated through and the normalizer did not
     # rescale it — no ratios, no tolerances, no inference from values.
-    ev = split_events(facts)
+    ev = split_events(facts, as_of=cutoff)
     # RUNS ON EVERY FILER, not only splitters: POOL carries a units defect and no split
     # at all, so a split-gated check would never have seen it.
     # PROMOTED 2026-08-30. This stood as an UNCONDITIONAL escalation on any filer with a
@@ -1103,7 +1361,7 @@ def per_share_or_raise(facts, tag="EarningsPerShareDiluted"):
         # rule 40c divides a split-ADJUSTED price by it whether or not the filer ever split.
         # So the raise is UNCONDITIONAL now and keeps the code the swallowed one carried.
         try:
-            ident = per_share_identity(facts, tag)
+            ident = per_share_identity(facts, tag, as_of=cutoff)
         except SourcingRaise as no_inputs:
             raise SourcingRaise(
                 f"'{tag}': the accounting identity (EPS x diluted shares == net income) "
@@ -1154,8 +1412,15 @@ def per_share_or_raise(facts, tag="EarningsPerShareDiluted"):
                             # `f and d2` (P9.38): the backstop that exists to catch a period
                             # the normalizer did not rescale reported NOTHING on exactly the
                             # input that disables the normalizer. Both dates are required.
-                            filed[k] = max(filed.get(k, ""),
-                                           _filed_or_raise(x, tag, f"period {k[0]}..{k[1]}"))
+                            fl = _filed_or_raise(x, tag, f"period {k[0]}..{k[1]}")
+                            # AND IT COMPARED EVERY FILING IN THE PAYLOAD (P10.9). This
+                            # backstop took the max filing date over facts the filer had not
+                            # made yet, so a period whose only post-as-of filing was a
+                            # restatement looked "already restated through" the split and the
+                            # residual it exists to find was never reported.
+                            if fl > cutoff or x["end"] > cutoff:
+                                continue
+                            filed[k] = max(filed.get(k, ""), fl)
         for k in r["annual"]:
             if k not in filed:
                 raise SourcingRaise(
@@ -1311,19 +1576,23 @@ _NETINC = ("NetIncomeLoss", "ProfitLoss",
 IDENTITY_TOL = 0.05
 
 
-def _series(facts, names, unit):
+def _series(facts, names, unit, cutoff):
+    # `x.get("filed", "")` TWICE, AND NO AS-OF (P10.9). These are the identity's OTHER TWO
+    # legs — the diluted share count and net income — and reading them off the whole payload
+    # while the EPS leg is read as of a date would compare a pre-split EPS against a restated
+    # share count and report the split as a convention break. All three legs are cut on the
+    # same wall now, and an undated fact is refused rather than sorted as an empty string.
     t = facts.get("facts", facts)
     for n in names:
         best = {}
         for tax, tags in t.items():
             if n not in tags or unit not in tags[n]["units"]:
                 continue
-            for x in tags[n]["units"][unit]:
-                if not (x.get("start") and x.get("end")):
+            for k, fv in _as_filed(tags[n]["units"][unit], cutoff, n).items():
+                if not k[0]:
                     continue
-                k = (x["start"], x["end"])
-                if k not in best or x.get("filed", "") > best[k][0]:
-                    best[k] = (x.get("filed", ""), x["val"])
+                if k not in best or fv[0] > best[k][0]:
+                    best[k] = fv
         if best:
             return n, {k: v for k, (f, v) in best.items()}
     return None, {}
@@ -1366,8 +1635,13 @@ def _print_decimals(vals, minimum=EPS_MIN_DECIMALS):
     return max([minimum] + obs)
 
 
-def per_share_identity(facts, tag="EarningsPerShareDiluted", window_years=IDENTITY_WINDOW_YEARS):
+def per_share_identity(facts, tag="EarningsPerShareDiluted", window_years=IDENTITY_WINDOW_YEARS,
+                       *, as_of=None):
     """Verify EPS x diluted shares == net income, period by period.
+
+    `as_of` is REQUIRED (P10.9). All three legs are read as of that date; a run that read
+    them off the whole payload verified a series no analyst standing at the analysis date
+    could have assembled.
 
     Three refinements, each forced by a control name rather than anticipated:
 
@@ -1390,15 +1664,16 @@ def per_share_identity(facts, tag="EarningsPerShareDiluted", window_years=IDENTI
         and escalates as such. FAST 2018Q1 reads 0.4955 against a tagged 2.0 -- EPS
         restated through the 2019 split, shares left as filed.
     """
-    eps = per_share(facts, tag)
-    st, sh = _series(facts, _SHARES_D, "shares")
-    nt, ni = _series(facts, _NETINC, "USD")
+    cutoff = as_of_str(as_of, "primitives.per_share_identity")
+    eps = per_share(facts, tag, as_of=cutoff)
+    st, sh = _series(facts, _SHARES_D, "shares", cutoff)
+    nt, ni = _series(facts, _NETINC, "USD", cutoff)
     if not sh or not ni:
         raise SourcingRaise(
             f"cannot run the per-share identity: shares={bool(sh)} netincome={bool(ni)}",
             "STRUCTURAL", tag, code="per_share.identity_no_inputs")
 
-    tagged = {round(float(f), 3) for _, f, *_ in split_events(facts)} or set()
+    tagged = {round(float(f), 3) for _, f, *_ in split_events(facts, as_of=cutoff)} or set()
     tagged |= {round(1 / f, 3) for f in list(tagged) if f}
 
     # SCOPED TO THE ANALYSIS WINDOW. POOL tags its 2009 share counts in THOUSANDS -- a

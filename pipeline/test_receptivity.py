@@ -27,13 +27,56 @@ ok(all(p["tool"] == p["tool"].upper() for p in post), "tool slugs are literal, n
 ok(post[0]["arguments"] == {"symbol": "GWW"}, "arguments fixed by the module, not the caller")
 raises(lambda: R.plan("GWW", phase="whenever"), "receptivity.bad_phase", "bad phase raises")
 
+# v67 · P10.6, the plan's own limb. The two windowed calls it mandates are {'window': '5Y'} and
+# {'limit': 24}, and BOTH WINDOWS END AT NOW; `plan()` took no as-of, so the analysis date was
+# nowhere in the mandated call. Neither vendor window can be closed from here without asserting
+# a query parameter nobody has verified against the live tool, so the plan CARRIES the date and
+# names the bound its reader applies — and all three readers now refuse without one.
+_pl106 = R.plan("GWW", phase="post_lock", as_of="2024-06-30")
+ok(all(row["as_of"] == "2024-06-30" for row in _pl106),
+   "P10.6  every mandated call carries the ANALYSIS DATE", str([r["as_of"] for r in _pl106]))
+ok(all("TRUNCATES at 2024-06-30" in row["bound"] for row in _pl106),
+   "P10.6  and names the bound its reader must apply, because the vendor window's upper bound "
+   "is NOW and cannot be closed from here without inventing a parameter",
+   str(_pl106[0]["bound"])[:60])
+ok(all(row["as_of"] is None and "LIVE RUN" in row["bound"] for row in R.plan("GWW")),
+   "P10.6  a plan with no as-of is a LIVE plan and SAYS SO in the row — the vendor window "
+   "ending now is then the correct window, exactly as `sources.truncate_series(at=None)` is "
+   "correct on a live run; the readers still refuse to read it undated")
+raises(lambda: R.plan("GWW", as_of="2024/06/30"), "receptivity.bad_as_of",
+       "P10.6  and a malformed as-of is refused at the plan, before a call is spent on it")
+ok(_pl106[0]["arguments"] == {"symbol": "GWW"},
+   "P10.6  the ARGUMENTS are unchanged: this fix does not invent a vendor parameter it has not "
+   "verified — rule 221, the search SELECTS and the document VERIFIES",
+   str(_pl106[0]["arguments"]))
+
 print("\n-- read_multiple_percentile against the LIVE GWW 5Y payload shape")
 # The real feed repeats the final bar as a bare quote with no volume. De-duplication by date
 # is not cosmetic: without it the last close is double-counted and the percentile is wrong.
-graph = [{"date": f"W{i:03d}", "price": 400.0 + i * 3.5, "volume": 1000} for i in range(260)]
-graph.append({"date": "W259", "price": 1306.3})          # the duplicate bare quote
+#
+# v67 · P10.6. THIS FIXTURE'S DATE FIELD WAS f"W{i:03d}" — SYNTHETIC ORDINALS, NOT DATES — and
+# the assertion below it read `r["current"] == 400.0 + 259 * 3.5`, i.e. THE LAST ELEMENT OF THE
+# LIST. So the suite was structurally incapable of telling "the latest close by date" from "the
+# last row the vendor sent", and then asserted the second one. It was a fixture built out of
+# the defect it stood over, the family P9.64 and P9.75 record. Real dates now, a window that
+# RUNS PAST the as-of date (the only shape a backtest ever has), and the reading is asserted
+# against the DATE.
+import datetime as _dt106
+ASOF106 = "2024-06-30"
+_wk = [(_dt106.date(2019, 7, 7) + _dt106.timedelta(days=7 * i)).isoformat() for i in range(365)]
+# 100 -> 300.2 by the as-of bar, then all the way back down to 97.84 by 2026: the level at the
+# analysis date is the TOP of its own five-year range and the level today is the BOTTOM.
+_pre = [round(100.0 + 0.77 * i, 2) for i in range(261)]
+_post = [round(300.2 + (97.84 - 300.2) * (j + 1) / 104.0, 2) for j in range(104)]
+graph = [{"date": d, "price": p, "volume": 1000}
+         for d, p in zip(_wk, _pre + _post)]
+graph.append({"date": _wk[-1], "price": _post[-1]})      # the duplicate bare quote
 payload = {"data": {"results": {"graph": graph}}}
-r = R.read_multiple_percentile(payload)
+ok(len(graph) == 366 and _wk[260] == ASOF106 and _pre[-1] == 300.2 and _post[-1] == 97.84,
+   "P10.6  the fixture: 365 weekly bars, 261 of them at or before 2024-06-30, running 100 -> "
+   "300.2 at the as-of bar and back down to 97.84 by 2026",
+   f"{_wk[0]}..{_wk[-1]} / {_pre[-1]} -> {_post[-1]}")
+r = R.read_multiple_percentile(payload, as_of=ASOF106)
 # v66 · P9.48. `r` IS REBOUND to a read_revisions row by the loop 40 lines below, and the
 # `receptivity(...)` call at the bottom of this file then passed THAT as its `percentile` leg.
 # It passed, and reported full weight, because the combiner tested the three legs for
@@ -41,31 +84,103 @@ r = R.read_multiple_percentile(payload)
 # under its own name here so the combiner's fixture is the reading it claims to be; the shape
 # check is what turned this from a silent pass into a visible one.
 PCTL = r
-ok(r["n"] == 260, "duplicate final bar de-duplicated", f"n={r['n']}")
-ok(r["current"] == 400.0 + 259 * 3.5, "current = last DISTINCT close")
+ok(r["n"] == 261, "duplicate final bar de-duplicated, and the window ENDS AT THE AS-OF DATE",
+   f"n={r['n']}")
+ok(r["current"] == 300.2 and r["current_bar"] == ASOF106,
+   "P10.6  current = the latest close BY DATE at or before the analysis date. It was `px[-1]`, "
+   "the last element of the list, in the module whose sibling reader sorts by settlement_date "
+   "before taking its last row and whose other sibling's docstring says THE ROW IS SELECTED BY "
+   "DATE, NEVER BY POSITION", f"{r['current']} @ {r.get('current_bar')}")
 ok(abs(r["percentile"] - 99.6) < 0.2, "monotone series puts today at the top", str(r["percentile"]))
 ok("PRICE percentile" in r["basis"],
    "THE SUBSTITUTION IS NAMED — a price percentile is not a multiple percentile")
-r2 = R.read_multiple_percentile(payload, current=500.0)
-ok(0 < r2["percentile"] < 15, "explicit current is honoured", str(r2["percentile"]))
-raises(lambda: R.read_multiple_percentile({"data": {"results": {"graph": graph[:50]}}}),
+r2 = R.read_multiple_percentile(payload, current=120.0, as_of=ASOF106)
+ok(0 < r2["percentile"] < 15, "explicit current is honoured — a level near the FLOOR of the "
+   "as-of window reads near the floor (the old fixture's 500.0 was near this one's floor and "
+   "is near this one's top: same assertion, re-anchored to the new series)", str(r2["percentile"]))
+raises(lambda: R.read_multiple_percentile({"data": {"results": {"graph": graph[:50]}}},
+                                          as_of=ASOF106),
        "receptivity.thin_series", "thin series raises rather than asserting")
+
+print("\n-- v67 · P10.6: two of the three struck-input readers had NO as-of at all")
+# Measured on this fixture: at as_of 2024-06-30 the correct reading is percentile 99.6 on n=261
+# with current 300.2 — the TOP of its own five-year range. The reader returned 0.0 on n=365
+# with current 97.84, a 2026 close compared against a window that also ran to 2026: the BOTTOM.
+# `c` is one of three votes on rule 205's rung and `c` enters E directly.
+_wide = R.read_multiple_percentile(payload, as_of="2026-12-31")
+ok(_wide["n"] == 365 and _wide["current"] == 97.84 and _wide["percentile"] == 0.0,
+   "P10.6  READ TO THE END OF THE FETCHED PAYLOAD the same fixture gives percentile 0.0 on "
+   "n=365 with current 97.84 — that is the number a 2024 backtest was getting, and the "
+   "difference from 99.6/261/300.2 is the BOUND, not the fixture",
+   f"{_wide['percentile']} / n={_wide['n']} / {_wide['current']}")
+ok((r["percentile"], r["n"], r["current"]) == (99.6, 261, 300.2),
+   "P10.6  while the as-of read is 99.6 on n=261 with current 300.2 — hostile (>80th) against "
+   "cheap (<20th), on one window, one payload and one fixture",
+   f"{r['percentile']} / n={r['n']} / {r['current']}")
+_rev = R.read_multiple_percentile({"data": {"results": {"graph": list(reversed(graph))}}},
+                                  as_of=ASOF106)
+ok((_rev["percentile"], _rev["n"], _rev["current"]) == (r["percentile"], r["n"], r["current"]),
+   "P10.6  AND PAYLOAD ORDER CANNOT MOVE THE ANSWER: the same observations newest-first gave "
+   "0.0 where ascending gave 99.6, so two legs of one acceptance pair could disagree on "
+   "nothing but the order the vendor replied in", f"{_rev['percentile']} vs {r['percentile']}")
+raises(lambda: R.read_multiple_percentile(payload), "receptivity.as_of_required",
+       "P10.6  no as-of is a REFUSAL, on read_revisions' own precedent — it took (payload, "
+       "current=None) and read today's level as the end of the list")
+raises(lambda: R.read_multiple_percentile(payload, as_of="2024-6-1"), "receptivity.bad_as_of",
+       "P10.6  and a non-ISO as-of is refused rather than string-compared: '2024-6-1' sorts "
+       "AFTER '2024-06-30'")
+raises(lambda: R.read_multiple_percentile(
+           {"data": {"results": {"graph": [{"date": f"W{i:03d}", "price": 400.0 + i * 3.5}
+                                           for i in range(260)]}}}, as_of=ASOF106),
+       "receptivity.undated_series",
+       "P10.6  and THE OLD FIXTURE'S OWN SHAPE — dates 'W000'..'W259' — now RAISES: a bar that "
+       "cannot be placed relative to the analysis date is not a bar this reader can admit, and "
+       "the suite that stood over this defect was built out of it")
 
 print("\n-- read_short_interest")
 rows = [{"settlement_date": "2026-06-30", "short_interest": 1_000_000},
         {"settlement_date": "2026-07-15", "short_interest": 1_100_000},
         {"settlement_date": "2026-07-31", "short_interest": 1_320_000}]
-s = R.read_short_interest({"data": {"results": rows}}, adv_shares=1_200_000)
+s = R.read_short_interest({"data": {"results": rows}}, adv_shares=1_200_000, as_of="2026-08-30")
 ok(s["short_interest"] == 1_320_000, "takes the LATEST settlement, not the first row")
 ok(abs(s["days_to_cover"] - 1.1) < 1e-9, "days-to-cover derived when the vendor omits it")
 ok(abs(s["delta_vs_prior"] - 0.2) < 1e-9, "trend vs prior period", str(s["delta_vs_prior"]))
 ok(R.read_short_interest({"data": {"results": list(reversed(rows))}},
-                         adv_shares=1_200_000)["settlement"]
+                         adv_shares=1_200_000, as_of="2026-08-30")["settlement"]
    == "2026-07-31", "row order in the payload cannot change the answer "
                     "(adv_shares supplied — v61/P5.12: a payload with no days-to-cover and no "
                     "ADV is a PARSER FAILURE now, not a dict with a None in it)")
-raises(lambda: R.read_short_interest({"data": {"results": []}}),
+raises(lambda: R.read_short_interest({"data": {"results": []}}, as_of="2026-08-30"),
        "receptivity.no_short_interest", "empty payload raises")
+
+# v67 · P10.6, the sibling that already sorted by date and had nothing to sort against.
+# `{'limit': 24}` counts 24 semi-monthly periods back from NOW, so the payload a 2024 backtest
+# is handed reaches into 2026 and this reader took its last row: a 2026 settlement's
+# days-to-cover published beside a 2024 as-of date.
+_si106 = R.read_short_interest({"data": {"results": rows}}, adv_shares=1_200_000,
+                               as_of="2026-07-20")
+ok(_si106["settlement"] == "2026-07-15" and _si106["short_interest"] == 1_100_000
+   and _si106["n_periods"] == 2,
+   "P10.6  the LATEST SETTLEMENT AT OR BEFORE the analysis date, not the latest in the "
+   "payload — it read 2026-07-31 at every as-of date, and `n_periods` counts the window that "
+   "stands behind the reading rather than the 24 the vendor sent",
+   f"{_si106['settlement']} / {_si106['short_interest']} / n={_si106['n_periods']}")
+raises(lambda: R.read_short_interest({"data": {"results": rows}}, adv_shares=1_200_000),
+       "receptivity.as_of_required",
+       "P10.6  no as-of is a REFUSAL here too — of the three struck-input readers exactly ONE "
+       "took the analysis date, and the asymmetry between siblings is the whole defect")
+raises(lambda: R.read_short_interest({"data": {"results": rows}}, adv_shares=1_200_000,
+                                     as_of="2024-06-30"),
+       "receptivity.si_rows_future",
+       "P10.6  and a payload whose every settlement postdates the analysis date RAISES rather "
+       "than reporting one of them — there is no reading at that date")
+raises(lambda: R.read_short_interest(
+           {"data": {"results": [{"short_interest": 900_000}] + rows}},
+           adv_shares=1_200_000, as_of="2026-08-30"),
+       "receptivity.no_settlement_date",
+       "P10.6  an UNDATED row raises instead of being sorted silently to the front by "
+       "`r.get('settlement_date') or ''` — the settlement date is published AS this reading's "
+       "provenance, so it cannot be one nobody knows")
 
 print("\n-- read_revisions, against the REAL cached EARNINGS_ESTIMATES payloads")
 import json, glob

@@ -13,7 +13,8 @@ Invoked when the user supplies an as-of date: *"imagine today is 2025-06-01 — 
 | Guidance | Only guidance issued on or before T₀; the "latest call" is the last call held ≤ T₀ |
 | Filings & fundamentals | Only filings **filed** ≤ T₀ (filing date, not period end — a February-filed 10-K exists in March, not in January) |
 | Transcripts | Only calls held ≤ T₀ |
-| Discount-rate inputs | rf = the 10-yr yield on T₀ (the daily Treasury series has full history); ERP, industry-beta table and CRP at the provider's **vintage nearest before T₀** (Damodaran archives); each input dated |
+| Discount-rate inputs | rf = the 10-yr yield on T₀ — `macro.treasury_10y(as_of)`, whose `as_of` is required (the daily Treasury series has full history); ERP, industry-beta table and CRP at the provider's **vintage nearest before T₀** (Damodaran archives); each input dated |
+| Industry beta — the Fama-French **regression** leg | `macro.ff_industry_beta(name, years, as_of)` with `as_of = T₀`. **The row above re-anchors the industry-beta TABLE by vintage; this leg is not a table and has no vintage to fall back on** — it is a regression computed here from the Kenneth French daily series, so its window bound is an argument the caller states or it ends at the last date in whatever zip is cached on the box. *(v67 / P10.23: this table re-anchored the Damodaran table and never the French regression, so the second of the two legs `sources.COMPOSITES` composes `beta_industry` from had no row here at all — 1.278 unbounded against 0.601 at T₀ on a cache with a break at T₀, in the input that reprices every scenario.)* |
 | Insiders | Form 4 feed filtered to filings ≤ T₀ |
 | Score expiry | T₀ + the standard rule (earlier of next earnings *as known at T₀* or +45 days) |
 | Six-month horizon | T₀ + 6 months — which may lie in the analyst's past; that changes nothing inside the memo |

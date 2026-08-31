@@ -1,6 +1,6 @@
 """Fixtures for pipeline/consensus.py — every one encodes a defect found in live data.
 No API calls: the defects are pinned so they cannot silently return."""
-import sys, os, datetime as _dt
+import sys, os, glob as _glob, datetime as _dt
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import consensus as C
 from primitives import SourcingRaise
@@ -710,8 +710,18 @@ for _label, _bad in (("a rate-limit note", _NOTE), ("an empty dict", {}),
           kind == "raise" and _code(kind, r) == "consensus.earnings_payload_unreadable",
           (_code(kind, r) or f"{kind}: {r}") if kind != "value" else f"returned {r!r}")
 _ZZ = "__ZZ929"
-for _ep, _want in (("EARNINGS", "consensus.earnings_payload_unreadable"),
-                   ("ESTIMATES", "consensus.estimates_payload_unreadable")):
+# v67 / P10.13: THIS LOOP USED TO READ ("EARNINGS", ...) AND ("ESTIMATES", ...). It invented
+# the second name instead of reading the one the shipped cache files carry, and that invention
+# is the whole reason P9.29's guard spent a release watching a string no run ever passes —
+# the block certified the endpoint it had made up. The names are read OFF DISK now, so this
+# check cannot pass unless the module verifies the endpoint production actually uses.
+_EPS_ON_DISK = sorted({os.path.basename(_f).split(".")[1]
+                       for _f in _glob.glob(os.path.join(C.CACHE_DIR, "*.json"))
+                       if not os.path.basename(_f).startswith("__ZZ")})
+_WANT_BY_EP = {"EARNINGS": "consensus.earnings_payload_unreadable",
+               "EARNINGS_ESTIMATES": "consensus.estimates_payload_unreadable"}
+for _ep in _EPS_ON_DISK:
+    _want = _WANT_BY_EP[_ep]
     _p = C.cache_path(_ZZ, _ep)
     if os.path.exists(_p):
         os.remove(_p)
@@ -813,6 +823,191 @@ check("P9.36 and a readable ROL array is unchanged: the 0.56 H1 stub is still dr
       len(drop936) == 1 and drop936[0]["period"] == "2026-06-30"
       and [r["fiscalDateEnding"] for r in kept936] == ["2025-12-31"],
       f"kept {[r['fiscalDateEnding'] for r in kept936]} dropped {[d['period'] for d in drop936]}")
+
+
+# =============================================================================
+# v67 / PASS 7, LENS L3 — determinism and the as-of wall. Every block below is run
+# at MORE THAN ONE as-of date on purpose: this file defined a single AS_OF at line
+# 11 — the caches' own fetch date — and all 101 checks used it, which is why a
+# quantity the as-of date could not move went three releases unnoticed.
+# =============================================================================
+_ROL_EARN = C.load_cached("ROL", "EARNINGS")["payload"]
+
+# ---- P10.8: the as-of date must reach the number that gets published ----------
+# `fys` is built ONLY from annualEstimates and Alpha Vantage publishes exactly two annual
+# rows, so `ahead[0]` was the payload's oldest annual horizon for EVERY as-of date back to
+# -infinity. P4.3 removed the wall clock from this function and the answer did not move.
+print("\nP10.8  the as-of date must reach the anchor, not only days_remaining")
+_AS_OFS = (_dt.date(2021, 6, 30), _dt.date(2022, 3, 1), AS_OF)
+kind, r = _verdict(C.current_fiscal_year, _WSO_EST, "2021-06-30")
+check("P10.8 current_fiscal_year on a 2021 as-of REFUSES instead of returning FY2026 with "
+      "2010d remaining — MIN_FY_REMAINING bounded that from below only",
+      kind == "raise" and _code(kind, r) == "consensus.fy_outside_payload",
+      (_code(kind, r) or f"{kind}: {r}") if kind != "value" else
+      f"fy_end {r['fy_end']} days_remaining {r['days_remaining']} — the payload's oldest "
+      f"annual horizon, returned for any as-of date whatsoever")
+_anchors = {}
+for _d8 in _AS_OFS:
+    _k, _r = _verdict(C.year1_anchor, _WSO_EST, _WSO_EARN, _d8)
+    _anchors[str(_d8)] = round(_r["anchor"], 4) if _k == "value" else _code(_k, _r)
+check("P10.8 THE PIN: the WSO anchor was BIT-IDENTICAL at 12.1431 across 2021, 2022 and "
+      "2026 while the bias measured beside it was not — it may not be, and is not",
+      len({v for v in _anchors.values()}) > 1 and _anchors[str(AS_OF)] == 12.1431
+      and _anchors["2021-06-30"] == "consensus.fy_outside_payload"
+      and _anchors["2022-03-01"] == "consensus.fy_outside_payload",
+      str(_anchors))
+# The two halves of 197c answered DIFFERENT fiscal years: a bias measured over the eight
+# quarters reported by 2022-03-01 (+15.472%), applied to a year closing 2026-12-31, published
+# 12.1431 x 1.15472 = 14.0218 — against 12.1431 x 0.94719 = 11.5019 at 2026-08-30, off one
+# and the same anchor. The bias is unchanged; what is refused is pairing it with that anchor.
+_b2022 = C.bias_and_resolution(_WSO_EARN["quarterlyEarnings"], _dt.date(2022, 3, 1))
+_b2026 = C.bias_and_resolution(_WSO_EARN["quarterlyEarnings"], AS_OF)
+kind, r = _verdict(C.year1_anchor, _WSO_EST, _WSO_EARN, _dt.date(2022, 3, 1))
+check("P10.8 the 2022 bias of +15.472% can no longer be applied to a year closing 2026-12-31 "
+      "(12.1431 x 1.15472 = 14.0218 against 11.5019 at 2026-08-30, one anchor, two years)",
+      abs(_b2022["bias"] - 0.15472) < 5e-5 and abs(_b2026["bias"] + 0.05281) < 5e-5
+      and kind == "raise" and _code(kind, r) == "consensus.fy_outside_payload",
+      f"bias(2022-03-01) {_b2022['bias']:+.5f} · bias({AS_OF}) {_b2026['bias']:+.5f} · "
+      + ((_code(kind, r) or str(r)) if kind != "value" else
+         f"anchor {r['anchor']:.4f} x {1 + _b2022['bias']:.5f} = "
+         f"{r['anchor'] * (1 + _b2022['bias']):.4f}"))
+# A fiscal year is at most 53 weeks long, so the year CONTAINING the as-of date ends at most
+# MAX_FY_REMAINING days after it. The bound is the length of the thing, not a tolerance, and
+# an as-of date one day inside it still anchors.
+# `getattr`, not C.MAX_FY_REMAINING: the constant's ABSENCE is one of the states this block
+# distinguishes (the module had no upper bound at all), and reaching for it unguarded aborts
+# the file and takes every check below with it — the same reason line 731 uses getattr.
+check("P10.8 MAX_FY_REMAINING is 371d — 53 weeks, the longest a fiscal year runs",
+      getattr(C, "MAX_FY_REMAINING", None) == 371,
+      f"{getattr(C, 'MAX_FY_REMAINING', 'ABSENT — days_remaining is bounded from below only')}")
+kind, r = _verdict(C.current_fiscal_year, _WSO_EST, _dt.date(2025, 12, 28))
+check("P10.8 and an as-of date INSIDE the payload's coverage still resolves year 1 (368d, "
+      "one day inside the bound)",
+      kind == "value" and r["fy_end"] == "2026-12-31" and r["days_remaining"] == 368,
+      f"{kind}: {r if kind != 'value' else (r['fy_end'], r['days_remaining'])}")
+# Second-order, and the shape P9.27 closed returning through the AS-OF door: early in a
+# fiscal year NO quarter of it has reported, so actual+est is the est-only sum term for term
+# and V7 certified "constructions agree to 0.00%" — a measurement of nothing, printed in the
+# same words as JBHT's real 2.92%. P9.27's overdue guard is structurally silent here, because
+# it fires on a quarter that ENDED more than REPORTED_BY_DAYS ago and none has ended yet.
+for _d8, _lab in ((_dt.date(2026, 1, 15), "mid-January"), (_dt.date(2025, 12, 28), "day 2")):
+    kind, r = _verdict(C.year1_anchor, _WSO_EST, _WSO_EARN, _d8)
+    check(f"P10.8 at {_d8} ({_lab} of FY2026) V7 records NOT RUN with construction_gap None, "
+          f"rather than certifying 'constructions agree to 0.00%' on zero reported quarters",
+          kind == "value" and r["reported_quarters"] == []
+          and r["construction_gap"] is None and r["v7"].startswith("not run"),
+          f"{kind}: " + (f"v7 {r['v7'][:72]!r} gap {r['construction_gap']} "
+                         f"reported {r['reported_quarters']}" if kind == "value" else str(r)))
+# ...and V7 still MEASURES where there is something to measure: the same payload at the
+# caches' own date has two reported quarters and a real 1.66% split.
+kind, r = _verdict(C.year1_anchor, _WSO_EST, _WSO_EARN, AS_OF)
+check("P10.8 and at 2026-08-30 the same pair still MEASURES a 1.66% agreement on two "
+      "reported quarters — the certification is withheld, not abolished",
+      kind == "value" and r["reported_quarters"] == ["2026-03-31", "2026-06-30"]
+      and abs(r["construction_gap"] - 0.0166) < 5e-4 and abs(r["anchor"] - 12.1431) < 1e-4,
+      f"{kind}: " + (f"anchor {r['anchor']:.4f} gap {r['construction_gap']:.2%} on "
+                     f"{r['reported_quarters']}" if kind == "value" else str(r)))
+
+# ---- P10.10: the modal fiscal-year-end month, decided by data not by hash order --
+# `max(set(months), key=months.count)` broke a tie by CPython's small-int hash-table layout,
+# and a tie is the NORMAL case: the vendor's annualEarnings array is short and its newest row
+# is a YTD stub, so one real year against one stub IS a tie.
+print("\nP10.10  fy_end_month may not break a tie by set-iteration order")
+_rol_a_q2 = _ROL_EARN["annualEarnings"][:2]           # 2026-06-30 stub 0.56, 2025-12-31 1.12
+check("P10.10 the shipped ROL annual array really is a 1-1 tie: months 12 and 6, one row each",
+      sorted(int(str(r["fiscalDateEnding"])[5:7]) for r in _rol_a_q2) == [6, 12],
+      str([(r["fiscalDateEnding"], r["reportedEPS"]) for r in _rol_a_q2]))
+# The SAME December filer one quarter earlier, which is the vintage nothing ever ran: the
+# newest annual row is the 2026-03-31 stub carrying ROL's Q1 EPS of 0.24.
+_rol_a_q1 = [{"fiscalDateEnding": "2026-03-31", "reportedEPS": "0.24"},
+             {"fiscalDateEnding": "2025-12-31", "reportedEPS": "1.12"}]
+_rol_q_q1 = [r for r in rol_q if str(r["fiscalDateEnding"])[:10] != "2026-06-30"]
+check("P10.10 the Q1 vintage of a DECEMBER filer returns fy_end_month 12, not the stub's 3",
+      C.fy_end_month(_rol_a_q1) == 12, f"{C.fy_end_month(_rol_a_q1)}")
+kept1010, drop1010 = C.drop_ytd_stubs(_rol_a_q1, _rol_q_q1)
+check("P10.10 so V3 FIRES on that vintage and ROL's Q1 EPS of 0.24 no longer survives in the "
+      "annual array as a complete fiscal year",
+      len(drop1010) == 1 and drop1010[0]["period"] == "2026-03-31"
+      and abs(drop1010[0]["value"] - 0.24) < 1e-9
+      and drop1010[0]["reason"] == "annual.ytd_stub"
+      and [r["fiscalDateEnding"] for r in kept1010] == ["2025-12-31"],
+      f"kept {[r['fiscalDateEnding'] for r in kept1010]} dropped {drop1010}")
+check("P10.10 and the Q2 vintage of the SAME payload still answers 12 and still drops 0.56",
+      C.fy_end_month(_rol_a_q2) == 12
+      and [d["period"] for d in C.drop_ytd_stubs(_rol_a_q2, rol_q)[1]] == ["2026-06-30"],
+      f"month {C.fy_end_month(_rol_a_q2)} dropped "
+      f"{[d['period'] for d in C.drop_ytd_stubs(_rol_a_q2, rol_q)[1]]}")
+# Every stub month a December filer can produce, not the four that happened to leave 12
+# standing: {01,02,03,08,09,10,11} used to return the STUB's month and switch V3 off.
+_by_month = {m: C.fy_end_month([{"fiscalDateEnding": f"2026-{m:02d}-28"},
+                                {"fiscalDateEnding": "2025-12-31"}]) for m in range(1, 12)}
+check("P10.10 THE PIN: all eleven stub months of a December filer now answer 12 — seven of "
+      "them used to answer the stub's own month",
+      set(_by_month.values()) == {12}, str(_by_month))
+# A tie the data cannot settle is REFUSED, not resolved by hash order: three CLOSED fiscal
+# years ending in three different months say nothing about the filer's calendar, and setting
+# the newest row aside — the only row V3 can be a stub — still leaves 12 against 3.
+kind, r = _verdict(C.fy_end_month, [{"fiscalDateEnding": "2026-06-30"},
+                                    {"fiscalDateEnding": "2025-12-31"},
+                                    {"fiscalDateEnding": "2024-03-31"}])
+check("P10.10 a tie that survives dropping the newest row RAISES consensus.fy_month_ambiguous "
+      "instead of being decided by arithmetic on a month number",
+      kind == "raise" and _code(kind, r) == "consensus.fy_month_ambiguous",
+      (_code(kind, r) or f"{kind}: {r}") if kind != "value" else f"answered {r}")
+check("P10.10 and a filer with an unambiguous mode is untouched: COST still answers August",
+      C.fy_end_month(cost_a) == 8, f"{C.fy_end_month(cost_a)}")
+
+# ---- P10.13: the verification guard binds on the endpoint name on disk ---------
+# `if verify and endpoint == "ESTIMATES"` — and no caller and no cache file has ever spelled
+# it that way. The guard P9.29 added never ran in production.
+print("\nP10.13  store()'s verification must bind on the endpoint name production uses")
+# `getattr` again: the module used to carry no endpoint table at all, and that ABSENCE is the
+# state this block exists to distinguish — reaching for C.ENDPOINTS unguarded would abort the
+# file instead of failing the check.
+_EPS_IN_MODULE = sorted(getattr(C, "ENDPOINTS", ()))
+_EP_EST = getattr(C, "EP_ESTIMATES", "EARNINGS_ESTIMATES")
+check("P10.13 the endpoint names the shipped cache files carry are exactly the names the "
+      "module knows — nothing in this file may invent a third",
+      tuple(_EPS_ON_DISK) == tuple(_EPS_IN_MODULE) and _EP_EST == "EARNINGS_ESTIMATES",
+      f"on disk {_EPS_ON_DISK} · module "
+      + (str(_EPS_IN_MODULE) if _EPS_IN_MODULE else
+         "ABSENT — the guard carries its own string literal"))
+_ZZ13 = "__ZZ1013"
+_p13 = C.cache_path(_ZZ13, _EP_EST)
+check("P10.13 and the filename the cache writes is derived from that same constant",
+      os.path.basename(_p13) == f"{_ZZ13}.EARNINGS_ESTIMATES.json", os.path.basename(_p13))
+if os.path.exists(_p13):
+    os.remove(_p13)
+kind, r = _verdict(C.store, _ZZ13, _EP_EST, _NOTE)
+_cached13 = C.load_cached(_ZZ13, _EP_EST)
+check("P10.13 a rate-limit note stored under EARNINGS_ESTIMATES — the name every caller and "
+      "every cache file uses — is REFUSED and nothing reaches disk",
+      kind == "raise" and _code(kind, r) == "consensus.estimates_payload_unreadable"
+      and _cached13 is None,
+      (_code(kind, r) or f"{kind}: {r}") if kind != "value" else
+      f"CACHED: load_cached returns {str(_cached13['payload'])[:58]!r} with verified="
+      f"{_cached13.get('verified')!r} — an Alpha Vantage note as a verified estimate record")
+if os.path.exists(_p13):
+    os.remove(_p13)
+# ...and the real payload still stores, with what could be verified recorded beside it.
+kind, r = _verdict(C.store, _ZZ13, _EP_EST, _WSO_EST)
+check("P10.13 the shipped WSO estimates payload still stores, and its record now carries a "
+      "`verified` block instead of None",
+      kind == "value" and isinstance(r.get("verified"), dict)
+      and r["verified"]["endpoint"] == "EARNINGS_ESTIMATES"
+      and r["verified"]["dated_with_estimate"] >= 4,
+      f"{kind}: " + (str(r.get("verified", "no `verified` block — the payload was written "
+                                            "unverified")) if kind == "value" else str(r)))
+if os.path.exists(_p13):
+    os.remove(_p13)
+# The invented name cannot come back: an endpoint this cache does not know is refused rather
+# than written unverified, so the guard and the filename cannot drift apart a second time.
+for _bad_ep in ("ESTIMATES", "earnings_estimates_v2"):
+    kind, r = _verdict(C.store, _ZZ13, _bad_ep, _NOTE)
+    check(f"P10.13 the endpoint name {_bad_ep!r} is REFUSED as unknown rather than written "
+          f"with no check at all",
+          kind == "raise" and _code(kind, r) == "consensus.endpoint_unknown",
+          (_code(kind, r) or f"{kind}: {r}") if kind != "value" else f"stored {r['endpoint']}")
 
 
 print(f"\n{'='*58}\n  {ok} passed, {fail} failed\n{'='*58}")

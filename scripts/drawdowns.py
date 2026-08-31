@@ -128,23 +128,72 @@ def _bench_move(bd, bp, a, b):
 # by the binary representation of a decimal — so every band test here now carries this tolerance.
 _BAND_TOL = 1e-9
 
-LAST_EXCLUSIONS = None       # the blind-exclusion receipt of the last episodes() call; see exclusions()
+# v67 / P10.18. This was `LAST_EXCLUSIONS = None`, a BARE MODULE GLOBAL overwritten by every
+# episodes() call, in a receipt whose own docstring cites public_px.px_receipt's standard — and
+# px_receipt is KEYED (symbol, years, field). SKILL.md's description explicitly covers "any request
+# ranking two or more stocks", so two subjects in one process is a designed-for case, and the second
+# call silently replaced the first's P9.10 blind-exclusion receipt. Measured: subject A recorded 18
+# blind exclusions with a deepest of -0.1284 and subject B recorded 30, after which re-reading A's
+# receipt as a caller writing A's memo would returned 30. The dangerous direction is worse — where B
+# is analysed WITH a benchmark it has nothing blind, so A's memo then read drawdowns.exclusions() ->
+# [] and asserted "no episode was undecided" for a run that had 18. A clean receipt for an unclean
+# run is exactly what P9.10's third limb was built to make impossible. The receipts are KEYED by the
+# series they were computed on now, and an ABSENT one is a coded raise, never an empty list.
+RECEIPTS = {}                # series key -> the blind-exclusion receipt of that episodes() call
 
 
-def exclusions():
-    """Episodes the last episodes() call could not decide, because the market leg was UNMEASURABLE.
+def _series_key(dates, px):
+    """The identity of a price series, for the exclusion receipt. Two calls on the same subject
+    overwrite each other — that is one run being re-run; two SUBJECTS never can."""
+    if not dates or not px or len(dates) != len(px):
+        raise DrawdownRaise(
+            f"drawdowns: an exclusion receipt needs an aligned non-empty (dates, px), got "
+            f"{len(dates or [])}/{len(px or [])}. Load the series before keying its receipt.",
+            code="drawdowns.receipt_key_unusable")
+    return (dates[0].isoformat(), dates[-1].isoformat(), len(dates), round(px[0], 6), round(px[-1], 6))
+
+
+def exclusions(dates=None, px=None):
+    """Episodes an episodes() call could not decide, because the market leg was UNMEASURABLE.
+
+    Pass THE SAME (dates, px) episodes() was called on — that is the key the receipt is filed
+    under. `exclusions()` with no series is answerable only while exactly one run is on record; with
+    two or more it refuses rather than hand one run's memo another run's receipt (v67 / P10.18).
 
     v66 / P9.10. episodes() used to delete such an episode with nothing in the return saying an
     episode had been excluded on an unmeasured limb. RAISES when episodes() has not run in this
     process — an absent receipt is not an empty one, which is public_px.px_receipt's standard.
     """
-    if LAST_EXCLUSIONS is None:
+    if not RECEIPTS:
         raise DrawdownRaise(
             "drawdowns.exclusions(): episodes() has not run in this process, so there is no "
             "blind-exclusion receipt to read. Call episodes() first; an absent receipt is not an "
             "empty one (public_px.px_receipt's standard).",
             code="drawdowns.no_exclusion_receipt")
-    return LAST_EXCLUSIONS
+    if dates is None or px is None:
+        # v67 / P10.18: with one run on record the receipt is not ambiguous and this is the P9.10
+        # single-subject call, unchanged. With two, the bare read is the defect itself — subject B's
+        # empty receipt answering for subject A's 18 undecided episodes — so it is REFUSED and the
+        # runs on record are named, rather than guessed at.
+        if len(RECEIPTS) > 1:
+            raise DrawdownRaise(
+                f"drawdowns.exclusions(): {len(RECEIPTS)} episodes() runs are on record in this "
+                f"process and no series was named, so there is no way to tell whose receipt this "
+                f"would be. The runs are {sorted(RECEIPTS)}. Pass the SAME (dates, px) you passed "
+                f"episodes() — a receipt read off the wrong run reports 'no episode was undecided' "
+                f"for a run that had some, which is precisely the clean-receipt-for-an-unclean-run "
+                f"P9.10's third limb exists to prevent.",
+                code="drawdowns.exclusion_receipt_ambiguous")
+        return next(iter(RECEIPTS.values()))
+    k = _series_key(dates, px)
+    if k not in RECEIPTS:
+        raise DrawdownRaise(
+            f"drawdowns.exclusions(): episodes() has not run on that series in this process "
+            f"(key {k}); the runs on record are {sorted(RECEIPTS)}. An absent receipt is not an "
+            f"empty one (public_px.px_receipt's standard) — run episodes() on this series, or read "
+            f"the receipt of the run you actually published.",
+            code="drawdowns.no_exclusion_receipt")
+    return RECEIPTS[k]
 
 
 def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=None, company_leg_only=False):
@@ -154,7 +203,6 @@ def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=None, compan
     every returned row. `company_leg_only=True` is the caller STATING that no benchmark is being
     tested, which is the only way the market limb may go unmeasured without a raise.
     """
-    global LAST_EXCLUSIONS
     # v66 / P9.18. bench_bar defaulted to 0.05 with no knowledge of WHICH benchmark was passed.
     # research.md:17 makes the market bar a function of index membership — QQQ >= 8% only where
     # the issuer is IN that index, 5% against SPY otherwise — and this function takes the
@@ -283,7 +331,10 @@ def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=None, compan
                  bench_bar=(bench_bar if market_leg is not None else None),
                  recovery_days=(e['end'] - e['trough_date']).days if e['end'] else None)
         out.append(e)
-    LAST_EXCLUSIONS = blind
+    # v67 / P10.18: `LAST_EXCLUSIONS = blind` — one slot for every subject in the process, so the
+    # second call's receipt WAS the first call's receipt. It is filed under this series' own key now
+    # and read back with exclusions(dates, px), the way px_receipt(symbol, years, field) is.
+    RECEIPTS[_series_key(dates, px)] = blind
     # v66 / P9.10, third limb. An episode dropped on an UNMEASURED market leg is only a bookkeeping
     # note until it is the DEEPEST one: rule 210's analogue is the worst COMPLETED episode's depth
     # and rule 40c's trough reads the same pool, so an undecidable episode at least as deep as the
@@ -308,8 +359,10 @@ def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=None, compan
             f"that pool: rule 210's analogue and rule 40c's trough both read it. Either pass a "
             f"benchmark that SPANS these dates with the bench_bar research.md:17 sets for it, or "
             f"pass company_leg_only=True and say in the memo that the episode pool was built on the "
-            f"company trigger alone. Do NOT let the deletion stand unstated — drawdowns.exclusions() "
-            f"lists all {len(blind)} undecided episode(s).",
+            f"company trigger alone. Do NOT let the deletion stand unstated — "
+            f"drawdowns.exclusions(dates, px) lists all {len(blind)} undecided episode(s) for THIS "
+            f"series (v67 / P10.18: the receipt used to be one module-wide slot, so a second "
+            f"subject's run overwrote the first's).",
             code="drawdowns.market_leg_unmeasurable")
     return out
 

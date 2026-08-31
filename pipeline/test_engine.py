@@ -213,7 +213,11 @@ print("\n-- P4.9 · the beta band brackets the valuation the run actually locked
 _locked_ps = VM.dcf(INP, SBASE)["ps"]
 def _p4_9():
     band = VM.beta_band(INP, SBASE, RF, ERP, BETA, size=SIZE, illiq=ILLIQ)
-    return (abs(band[round(BETA, 2)] - _locked_ps) < 1e-9
+    # v68 / P10.4 moved the ACCESSOR, not the assertion: the band used to be keyed by
+    # round(b, 2) and this line read band[round(BETA, 2)]. It is keyed by POSITION now, so the
+    # centre is named rather than re-derived. The quantity asserted -- the centre reproduces
+    # dcf(inp, scen_base)["ps"] at inp.r -- is P4.9's, unchanged, to the same 1e-9.
+    return (abs(band["centre"]["ps"] - _locked_ps) < 1e-9
             and raised(lambda: VM.beta_band(INP, SBASE, RF, ERP, BETA), ValueError))
 ok(holds(_p4_9),
    "P4.9  beta_band takes the size/illiquidity premia and asserts its centre reproduces "
@@ -930,6 +934,201 @@ ok(holds(_p9_7),
    "mandatory mismatch_line then measures the DCF median against locked_base out of a "
    "distribution built on a rate that was never varied",
    str(attempt(lambda: VM.mc(_MC9, SCEN, r_band=(None, 0.115), n=200, **_MCKW9))[1])[:150])
+
+# ---------------------------------------------------------------------------
+# ================================================================ v68 · audit pass 7, lens L3
+# Register rows P10.1 - P10.4: determinism — quantities decided by DICT ORDER rather than by
+# the rulebook, and a published object keyed by a rounded float. Same discipline as the three
+# blocks above: EVERY check here was run against the STASHED pre-fix scripts/f1_engine.py and
+# scripts/valuation_model.py first and FAILS there, and every number in a failure clause is
+# what the original code actually returned on these exact inputs.
+#
+# The rule these four are written FROM, not the behaviour they are written against:
+# SKILL.md:1023-1027 requires the replacement to NAME WHICH ONE BOUND; SKILL.md:794 requires
+# each stated dependency to carry its own evidence and gives no rule for composing two of
+# them, and none for two values of one cell; rule 128 states a band as three points. Where the
+# corpus states no resolution, the admissible answer is a REFUSAL, never an invented order.
+
+print("\n-- P10.1 · the rule-209 reference tie has no name, so adequacy refuses to invent one")
+# analogue == mib == 74.00, bear_iv 78.00 above both: the SHALLOWEST is two references and
+# SKILL.md:1023-1027 asks which one bound. run() turns that name into `value_object =
+# replaced_with in ('floor','mib')`, which decides the ADDITIONAL drawdown-analogue cap on the
+# bear HORIZON rail — 60% of E. The 1e-7 nudge is the whole measurement: it changes nothing a
+# reader could see and it moves half a point of F1.
+_TIE101 = lambda mib, **kw: INPUTS(references=dict(floor=60.0, analogue=74.0, mib=mib),
+                                   bear_horizon_override=95.0, **kw)
+def _p10_1():
+    nudged = E.run(_TIE101(74.0000001))
+    return (# the nudged run is untouched by the fix and pins the OTHER side of the tie:
+            # mib strictly shallowest -> a VALUE object -> the horizon rail capped at 74.00
+            nudged["adequacy"]["replaced_with"] == "mib"
+            and abs(nudged["horizon_prices"]["bear"] - 74.0) < 1e-9
+            and abs(nudged["core"]["pw6"] - 0.134583) < 1e-6 and nudged["core"]["f1"] == 6.5
+            # the TIE itself: the original returned 'analogue', hp_bear 95.0000, F1 7.0
+            and raised(lambda: E.run(_TIE101(74.0)), ValueError, "SHALLOWEST reference is a TIE")
+            # the raise is CLASSIFIED — interventions.Handler cannot route an unclassified one,
+            # and a per-name measurement must never be promoted into a standing tie-break
+            and getattr(attempt(lambda: E.run(_TIE101(74.0)))[1], "code", None)
+                == "F1-209-REFERENCE-TIE"
+            and getattr(attempt(lambda: E.run(_TIE101(74.0)))[1], "klass", None) == "JUDGMENT"
+            # the SAME tie at the DEEPEST end carries the same swing and was never guarded:
+            # floor/analogue tied gave 'floor' (capped, F1 6.5), analogue/mib tied gave
+            # 'analogue' (uncapped, F1 7.0) — same tie value, opposite cap
+            and raised(lambda: E.run(INPUTS(references=dict(floor=74.0, analogue=74.0, mib=88.0),
+                                            bear_iv_override=60.0, bear_horizon_override=95.0)),
+                       ValueError, "DEEPEST reference is a TIE")
+            # and at the 209a(ii) backstop, which names its reference the same way
+            and raised(lambda: E.adequacy(150.0, 74.0, 74.0, 120.0, 100.0), ValueError,
+                       "209a(ii) backstop")
+            # three DISTINCT references still decide, at the function and through run()
+            and E.adequacy(78.0, 60.0, 90.0, 65.0, 100.0)["outcome"] == "stands"
+            and E.adequacy(96.0, 40.0, 50.0, 95.0, 60.0)["replaced_with"] == "analogue"
+            and E.run(INPUTS())["core"]["f1"] == 6.0)
+ok(holds(_p10_1),
+   "P10.1  a TIE between two rule-209 references RAISES with code F1-209-REFERENCE-TIE and "
+   "klass JUDGMENT, at all three replacement branches — which reference bound was resolved by "
+   "max(refs, key=refs.get) over the floor/analogue/mib dict literal, and Python returns the "
+   "FIRST extremum in insertion order, so on a tie the winner was floor then analogue then "
+   "mib, a precedence stated NOWHERE. The name is load-bearing: run() reads replaced_with to "
+   "set value_object = replaced_with in ('floor','mib'), which decides whether the bear "
+   "HORIZON rail is additionally capped at the drawdown analogue — 60% of E. With "
+   "bear_horizon_override 95.0 and analogue == mib == 74.00 the tie gave replaced_with "
+   "'analogue', hp_bear 95.0000, pw6 0.187083, F1 7.0, uncapped; nudging mib by 1e-7 gives "
+   "'mib', hp_bear 74.0000, pw6 0.134583, F1 6.5, capped — 0.5 of F1, 0.35 of the Investment "
+   "Opportunity Score and 22% of the bear rail, decided by dict order. References print to "
+   "2dp in inputs.json, so the tie is reachable; no fixture had ever executed it",
+   str(attempt(lambda: E.run(_TIE101(74.0)))[1])[:150])
+
+print("\n-- P10.2 · two stated conditionals on one leg are two statements, not the last one")
+# Legs c/g/m, ALL FOUR branches of BOTH dependencies stated — every one of them admissible
+# under P8.42, every one evidenced. The two fixtures differ ONLY in the order the analyst
+# typed the cond dict.
+_LP102 = dict(c=0.5, g=0.4, m=0.5)
+_LV102 = {"c": 110.0, "g": 105.0, "m": 115.0, "cg": 95.0, "cm": 100.0, "gm": 98.0, "cgm": 80.0}
+_MC102 = {("m", "c"): 0.9, ("m", "!c"): 0.2, ("m", "g"): 0.8, ("m", "!g"): 0.3}
+_MG102 = {("m", "g"): 0.8, ("m", "!g"): 0.3, ("m", "c"): 0.9, ("m", "!c"): 0.2}
+def _p10_2():
+    return (raised(lambda: VM.lattice(dict(_LV102), dict(_LP102), 100.0, cond=_MC102),
+                   ValueError, "two dependencies on the same leg 'm'")
+            and raised(lambda: VM.lattice(dict(_LV102), dict(_LP102), 100.0, cond=_MG102),
+                       ValueError, "two dependencies on the same leg 'm'")
+            # a conditioner that names no leg: `b in cell` was always False, so the not-b
+            # branch was applied to EVERY cell and p(m) was pinned at 0.30 with no error
+            and raised(lambda: VM.lattice(dict(_LV102), dict(_LP102), 100.0,
+                                          cond={("m", "x"): 0.9, ("m", "!x"): 0.3}),
+                       ValueError, "conditioning leg")
+            and raised(lambda: VM.lattice(dict(_LV102), dict(_LP102), 100.0,
+                                          cond={("x", "m"): 0.9, ("x", "!m"): 0.3}),
+                       ValueError, "conditioned leg")
+            # ONE conditioner on a leg is the shape P8.42 fixed and it is untouched: the
+            # composite is still 120.75 and the half-supplied pair still raises
+            and abs(VM.lattice(dict(_LV42), dict(_LP42), 100.0,
+                               cond={("m", "g"): 0.9, ("m", "!g"): 0.30})["composite"]
+                    - 120.75) < 5e-4
+            and raised(lambda: VM.lattice(dict(_LV42), dict(_LP42), 100.0,
+                                          cond={("m", "g"): 0.9}), ValueError)
+            # and a lattice with two conditionals on DIFFERENT legs still runs
+            and abs(VM.lattice(dict(_LV102), dict(_LP102), 100.0,
+                               cond={("m", "c"): 0.9, ("m", "!c"): 0.2,
+                                     ("g", "c"): 0.7, ("g", "!c"): 0.2})["composite"]
+                    - 95.235) < 5e-4)
+ok(holds(_p10_2),
+   "P10.2  a cond dict stating TWO dependencies on the same leg RAISES, naming both "
+   "conditioners — the loop applied them with `if leg == a` and no break, so LAST MATCH WON "
+   "over dict insertion order and the earlier statement was silently overwritten, leaving the "
+   "rule-211 composite decided by the order the analyst typed the dict. On legs c/g/m with "
+   "all four branches of p(m|c) and p(m|g) stated and ONLY the order differing: (m|c) first "
+   "gave composite 99.930000 with w[cg] = 0.04 and w[cgm] = 0.16, (m|g) first gave 98.220000 "
+   "with w[cg] = 0.02 and w[cgm] = 0.18 — 1.71% on the composite and a 2x swing in individual "
+   "cell weights, no raise, nothing in the table showing which conditional was applied. Both "
+   "are admissible under P8.42 and NO combination rule exists in the corpus: p(m | c and g) "
+   "is a third object needing its own evidence (SKILL.md:794). P8.42 tests only a HALF-"
+   "supplied pair on a SINGLE conditioned leg, so this shape had never been executed",
+   str(attempt(lambda: VM.lattice(dict(_LV102), dict(_LP102), 100.0, cond=_MC102))[1])[:150])
+
+print("\n-- P10.3 · a lattice cell value names one cell, and one cell is named once")
+_DUP103 = {"g": 100.0, "m": 200.0, "gm": 300.0, "mg": 900.0}
+_REV103 = {"g": 100.0, "m": 200.0, "mg": 900.0, "gm": 300.0}
+_LP103 = {"g": 0.5, "m": 0.5}
+def _p10_3():
+    return (raised(lambda: VM.lattice(dict(_DUP103), dict(_LP103), 100.0), ValueError,
+                   "both name the cell 'gm'")
+            and raised(lambda: VM.lattice(dict(_REV103), dict(_LP103), 100.0), ValueError,
+                       "both name the cell 'gm'")
+            # a key naming NO cell — `overrides` has raised on exactly this since P4.16
+            and raised(lambda: VM.lattice({"g": 100.0, "m": 200.0, "gm": 300.0, "x": 500.0},
+                                          dict(_LP103), 100.0), ValueError,
+                       "is not one of the 4 cells")
+            and raised(lambda: VM.lattice({"g": 20.0, "m": 20.0, "gm": 20.0}, dict(_LP103),
+                                          20.0, overrides={"x": 0.25}), ValueError)
+            # the EMPTY cell stated twice — values[''] used to be overwritten by base_value
+            and raised(lambda: VM.lattice({"g": 100.0, "m": 200.0, "gm": 300.0, "": 5.0},
+                                          dict(_LP103), 100.0), ValueError, "EMPTY cell")
+            # one key per cell still computes, written either way, and 'mg' still normalises
+            and abs(VM.lattice({"g": 100.0, "m": 200.0, "gm": 300.0}, dict(_LP103),
+                               100.0)["composite"] - 175.0) < 1e-9
+            and abs(VM.lattice({"g": 100.0, "m": 200.0, "mg": 300.0}, dict(_LP103),
+                               100.0)["composite"] - 175.0) < 1e-9
+            # P8.4's fixture and composite are untouched
+            and abs(VM.lattice(dict(_LV), dict(_LP), 200.0)["composite"] - 183.4316) < 5e-4)
+ok(holds(_p10_3),
+   "P10.3  two values keys naming ONE cell RAISE, and a key naming NO cell RAISES — `values` "
+   "was rebuilt as {norm(k): v for k, v in values.items()}, which collapsed 'gm' and 'mg' onto "
+   "one entry and kept whichever the caller wrote LAST, silently discarding a stated cell "
+   "value: lattice({'g':100,'m':200,'gm':300,'mg':900}, {'g':.5,'m':.5}, 100.0) returned "
+   "composite 325.000000 written one way and 175.000000 written the other, 85.7% on nothing "
+   "but the order of two lines. The same comprehension dropped a key naming no cell at all — "
+   "'x' returned 175.000000 with no raise, where the SAME key in `overrides` has raised since "
+   "v61/P4.16 — and a stated values[''] was overwritten by base_value. This is the THIRD "
+   "sibling calling this norm(): v67 closed it for mc()'s corr dict (P9.63) and v61 for "
+   "overrides (P4.16), and values got neither guard",
+   str(attempt(lambda: VM.lattice(dict(_DUP103), dict(_LP103), 100.0))[1])[:150])
+
+print("\n-- P10.4 · the rule-128 band is keyed by POSITION, not by a rounded float")
+def _p10_4():
+    b = VM.beta_band(INP, SBASE, RF, ERP, BETA, size=SIZE, illiq=ILLIQ)
+    narrow = VM.beta_band(INP, SBASE, RF, ERP, BETA, band=0.004, size=SIZE, illiq=ILLIQ)
+    return (# three points, each carrying the EXACT beta and rate it was priced at — no
+            # rounding to re-derive, so nothing has to be guessed to read the band
+            sorted(k for k in b if isinstance(b[k], dict)) == ["centre", "hi", "lo"]
+            and b["lo"]["beta"] == BETA - 0.15 and b["hi"]["beta"] == BETA + 0.15
+            and abs(b["lo"]["r"] - 0.1295) < 1e-12 and abs(b["hi"]["r"] - 0.1445) < 1e-12
+            and abs(b["lo"]["ps"] - 1.781928) < 1e-6
+            and abs(b["centre"]["ps"] - 1.676745) < 1e-6
+            and abs(b["hi"]["ps"] - 1.582711) < 1e-6
+            and b["band"] == 0.15 and b["beta"] == BETA
+            # the ORIGINAL keying: out[round(b, 2)] made this index a KeyError, because
+            # 1.10 - 0.15 is 0.9500000000000001 and the key was 0.95
+            and 0.95 not in b and (BETA - 0.15) not in b
+            # the NARROW band no longer collapses: at band = 0.004 all three betas rounded
+            # onto 1.1, the dict held ONE entry (the high end) and the P4.9 centre assertion
+            # fired at 1.6741 against the locked 1.6767, blaming the build-up for a rounding
+            # collision. The three points are now distinct and the centre is the centre.
+            and abs(narrow["centre"]["ps"] - 1.676745) < 1e-6
+            and abs(narrow["lo"]["ps"] - 1.679397) < 1e-6
+            and abs(narrow["hi"]["ps"] - 1.674101) < 1e-6
+            and narrow["lo"]["ps"] > narrow["centre"]["ps"] > narrow["hi"]["ps"]
+            # a band that is not a positive half-width is three copies of the centre, not a
+            # band; it is refused rather than returned
+            and raised(lambda: VM.beta_band(INP, SBASE, RF, ERP, BETA, band=0.0,
+                                            size=SIZE, illiq=ILLIQ),
+                       ValueError, "positive half-width")
+            # P4.9's guard is untouched: the centre still has to reproduce the locked base
+            and raised(lambda: VM.beta_band(INP, SBASE, RF, ERP, BETA), ValueError, "CENTRE"))
+ok(holds(_p10_4),
+   "P10.4  beta_band returns lo/centre/hi, each with its exact beta, rate and per-share value "
+   "— the mandatory rule-128 sensitivity came back keyed by round(b, 2), so the natural caller "
+   "index out[beta - band] missed OUTRIGHT (keys [0.95, 1.1, 1.25], KeyError "
+   "0.9500000000000001, because 1.10 - 0.15 is not 0.95 in binary), and at a narrow band the "
+   "rounding COLLAPSED the three points onto one key: at band = 0.004 the dict held a single "
+   "entry — the last written, the HIGH end — and centre_ps = out[round(beta, 2)] read it as "
+   "the centre, after which the P4.9 assertion fired with 'the band CENTRE prices at 1.6741 "
+   "but the locked base at inp.r = 0.137000 prices at 1.6767', blaming the build-up for a "
+   "rounding collision. The centre now prices at 1.676745 at both band widths. Narrow while "
+   "rule 128 pins +/-0.15; live the moment anyone acts on OPEN row P8.44's note that a caller "
+   "CAN get both ends with two calls at different band values",
+   str(attempt(lambda: VM.beta_band(INP, SBASE, RF, ERP, BETA, band=0.004,
+                                    size=SIZE, illiq=ILLIQ))[1])[:150])
 
 print(f"\n  test_engine: {P}/{P+F}")
 sys.exit(1 if F else 0)

@@ -26,6 +26,26 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 import primitives as P, xbrl
 from primitives import SourcingRaise
 
+# ---- THE TWO AS-OF DATES THIS SUITE READS BEHIND (v68 / P10.9, P10.11, P10.21) ----------
+# Every data function in `primitives` now takes a REQUIRED as-of date and cuts its facts on
+# `filed`, so this file has to state which wall each block is standing behind. It used to
+# state none at all: it ran the whole chain over all seven filers on the FULL payload and
+# asserted break/scale/applied counts that were only ever true there. The register's own words
+# on that -- it "carries 'P5.4 next_fy_end on a backtest date' at :237-243, so the file knows
+# how to write an as-of check; it was written for the one function that has the parameter and
+# never asked why its neighbours do not".
+#
+#   FIX_AS_OF  the date the seven fixtures were RECORDED at (`_provenance.fetched_utc`, and
+#              every fact in all seven is filed on or before it). Reading the live filers
+#              behind this wall is what keeps the six verdicts above unchanged: the point is
+#              that the as-of date is now STATED, not that the answers move.
+#   SYN_AS_OF  past the end of every synthetic fixture below, whose facts are stamped
+#              filed=2026-02-01 and whose periods run to 2026-12-31. Same reason.
+#
+# The blocks that pin the DEFECT pass an earlier date on purpose; they say so where they do.
+FIX_AS_OF = "2026-08-31"
+SYN_AS_OF = "2027-06-30"
+
 CASES = [("FAST", "0000815556", "RAISE", 1, 0), ("AOS",  "0000091142", "PASS", 0, 2),
          ("POOL", "0000945841", "PASS",  0, 2), ("ODFL", "0000878927", "PASS", 0, 0),
          ("ORLY", "0000898173", "PASS",  0, 0), ("CAT",  "0000018230", "PASS", 0, 0),
@@ -114,10 +134,10 @@ def live_filer_checks():
     for tk, cik, want, n_in, n_out in CASES:
         f = _filer_facts(cik)
         try:
-            P.per_share_or_raise(f); got = "PASS"
+            P.per_share_or_raise(f, as_of=FIX_AS_OF); got = "PASS"
         except SourcingRaise:
             got = "RAISE"
-        r = P.per_share_identity(f)
+        r = P.per_share_identity(f, as_of=FIX_AS_OF)
         blocking = len(r["breaks"]) + len(r["scale"])
         check(f"{tk} verdict {want}", got == want, f"got {got}")
         check(f"{tk} in-window failures == {n_in}", blocking == n_in, f"got {blocking}")
@@ -125,13 +145,15 @@ def live_filer_checks():
               f"got {len(r['out_of_window'])}")
 
     print("\ninstrument soundness")
-    aos = P.per_share_identity(_filer_facts("0000091142"), window_years=None)
+    aos = P.per_share_identity(_filer_facts("0000091142"), window_years=None,
+                               as_of=FIX_AS_OF)
     yrs = {b["period"][:4] for b in aos["breaks"]}
     check("AOS flags 2015 (the real 2:1)", "2015" in yrs, str(sorted(yrs)))
     check("AOS does NOT flag 2009 (the ratio instrument's false positive)", "2009" not in yrs)
     check("AOS breaks corroborated by a tagged factor",
           all(b["kind"] == "CONVENTION (tagged)" for b in aos["breaks"]))
-    pool = P.per_share_identity(_filer_facts("0000945841"), window_years=None)
+    pool = P.per_share_identity(_filer_facts("0000945841"), window_years=None,
+                                as_of=FIX_AS_OF)
     check("POOL's units defect classified SCALE, not CONVENTION",
           all(b["kind"] == "SCALE" for b in pool["breaks"] + pool["scale"]) or
           all(b["kind"] == "SCALE" for b in pool["scale"]))
@@ -145,11 +167,18 @@ def live_filer_checks():
 # the shape is what stops it coming back under a ticker nobody has fetched yet.
 # =============================================================================
 
-def _facts(tags):
-    """A minimal companyfacts shell. tags: {tag: {unit: [(start, end, val), ...]}}."""
+def _facts(tags, filed="2026-02-01"):
+    """A minimal companyfacts shell. tags: {tag: {unit: [(start, end, val[, filed]), ...]}}.
+
+    A point may carry a FOURTH element, its own filing date. Every point used to be stamped
+    with one date, which made the whole shell unusable for an as-of check: a fixture in which
+    ten fiscal years were all filed on the same day cannot distinguish a filing the analyst
+    could read from one that did not exist yet, and that distinction is the whole of P10.11
+    and P10.21."""
+    def _pt(p):
+        return dict(start=p[0], end=p[1], val=p[2], filed=(p[3] if len(p) > 3 else filed))
     return {"facts": {"us-gaap": {
-        tag: {"units": {u: [dict(start=s, end=e, val=v, filed="2026-02-01")
-                            for s, e, v in pts] for u, pts in units.items()}}
+        tag: {"units": {u: [_pt(p) for p in pts] for u, pts in units.items()}}
         for tag, units in tags.items()}}}
 
 
@@ -181,7 +210,7 @@ _QTRS = [("2025-01-01", "2025-03-31", 100.0), ("2025-04-01", "2025-06-30", 110.0
 # starts 2026-09-30 where the TAGGED Q4 starts 2026-10-01: the same quarter, two keys.
 _YTD = [("2026-01-01", "2026-09-29", 450.0), ("2026-01-01", "2026-12-31", 620.0)]
 p51 = _facts({_REV: {"USD": _QTRS + _YTD}})
-kind, r = _verdict(P.quarterly, p51, "revenue", None, 8)
+kind, r = _verdict(P.quarterly, p51, "revenue", None, 8, as_of=SYN_AS_OF)
 if kind == "value":
     ends = [e for _, e in r["tail"]]
     got = len(set(ends)) == 8 and abs(sum(r["quarters"][k] for k in r["tail"][-4:]) - 620.0) < 1e-9
@@ -197,7 +226,7 @@ check("P5.1 and the collapse is recorded, not silent",
 # Two TAGGED generations ending the same day: nothing here may choose between them.
 p51b = _facts({_REV: {"USD": _QTRS + _YTD},
                _OLD: {"USD": [("2026-10-02", "2026-12-31", 171.0)]}})
-kind, r = _verdict(P.quarterly, p51b, "revenue", None, 8)
+kind, r = _verdict(P.quarterly, p51b, "revenue", None, 8, as_of=SYN_AS_OF)
 check("P5.1 two TAGGED quarters ending the same day RAISE quarters.duplicate_end",
       kind == "raise" and r.code == "quarters.duplicate_end",
       r.code if kind == "raise" else f"{kind}: no raise")
@@ -211,7 +240,7 @@ _NI = "InterestIncomeExpenseNonoperatingNet"
 _YRS = [(f"{y}-01-01", f"{y}-12-31") for y in range(2018, 2027)]
 p53 = _facts({_PT: {"USD": [(s, e, 6000.0) for s, e in _YRS]},
               _NI: {"USD": [(s, e, 300.0) for s, e in _YRS]}})
-kind, r = _verdict(P.ebit_series, p53)
+kind, r = _verdict(P.ebit_series, p53, as_of=SYN_AS_OF)
 check("P5.3 an uncertifiable NET sign RAISES instead of publishing pretax + net interest",
       kind == "raise" and r.code == "ebit.net_interest_sign_unverified",
       (r.code if kind == "raise" else
@@ -223,19 +252,24 @@ check("P5.3 an uncertifiable NET sign RAISES instead of publishing pretax + net 
 p53b = _facts({_PT: {"USD": [(s, e, 6000.0) for s, e in _YRS]},
                _NI: {"USD": [(s, e, 300.0) for s, e in _YRS]},
                "OperatingIncomeLoss": {"USD": [(s, e, 5700.0) for s, e in _YRS[:5]]}})
-kind, r = _verdict(P.ebit_series, p53b, "2026-12-31")
+kind, r = _verdict(P.ebit_series, p53b, "2026-12-31", as_of=SYN_AS_OF)
 got = (kind == "value" and r.get("sign") == -1
        and abs(r["series"][("2026-01-01", "2026-12-31")] - 5700.0) < 1e-9)
 check("P5.3 with a tagged overlap the sign is CERTIFIED and FY2026 EBIT is 5700, not 6300",
       got, (f"{r.get('basis')}" if kind == "value" else f"{kind}: {r}"))
-kind, r = _verdict(P.ebit_series, p53, None, 1)
+kind, r = _verdict(P.ebit_series, p53, None, 1, as_of=SYN_AS_OF)
 check("P5.3 and a caller-supplied sign is honoured and stamped UNCERTIFIED",
       kind == "value" and r.get("sign") == 1 and "SUPPLIED" in r["basis"],
       (r["basis"] if kind == "value" else f"{kind}: {r}"))
 
 # ---- P5.4: next_fy_end reads the RECORDED ends first --------------------------
 print("\nP5.4  next_fy_end on a backtest date")
-p54 = _facts({"Revenues": {"USD": [(f"{y}-01-01", f"{y}-12-31", 1000.0 + y)
+# THE FOURTH ELEMENT IS THE FILING DATE, AND IT IS NEW (P10.11). Every year here used to be
+# stamped filed=2026-02-01, i.e. a filer who filed ten fiscal years on one day in 2026 — under
+# which no as-of check on this fixture means anything, because a 2021 backtest sees either all
+# ten years or none. Each year is filed six weeks after it ends, which is what a 10-K deadline
+# actually looks like, and it is what makes the two P4.3/P5.4 dates below distinguishable.
+p54 = _facts({"Revenues": {"USD": [(f"{y}-01-01", f"{y}-12-31", 1000.0 + y, f"{y + 1}-02-14")
                                    for y in range(2016, 2026)]}})
 kind, r = _verdict(P.next_fy_end, p54, "2021-03-01")
 check("P5.4 as of 2021-03-01 the next FY end is 2021-12-31, not the latest filed 2025-12-31",
@@ -250,7 +284,7 @@ check("P5.4 and past the last recorded end it still projects forward",
 print("\nP5.5  per_share_or_raise when the identity has no inputs")
 p55 = _facts({"EarningsPerShareDiluted": {"USD/shares": [
     (f"{y}-01-01", f"{y}-12-31", 2.0 + 0.1 * (y - 2020)) for y in range(2020, 2026)]}})
-kind, r = _verdict(P.per_share_or_raise, p55)
+kind, r = _verdict(P.per_share_or_raise, p55, as_of=SYN_AS_OF)
 check("P5.5 a filer with no share count and no net income raises "
       "per_share.identity_no_inputs, not TypeError",
       kind == "raise" and r.code == "per_share.identity_no_inputs",
@@ -314,15 +348,15 @@ def _identity_facts(eps, shares, net, factor, per=("2026-01-01", "2026-12-31")):
 
 # EPS 0.20, ratio exactly 0.500, tagged 2.0 — the residual IS the tagged factor.
 p810 = _identity_facts(0.20, 1_000_000.0, 400_000.0, 2.0)
-kind, r = _verdict(P.per_share_or_raise, p810)
+kind, r = _verdict(P.per_share_or_raise, p810, as_of=SYN_AS_OF)
 check("P8.62 a tagged 2:1 convention break at EPS $0.20 BLOCKS (it was released clean)",
       kind == "raise" and r.code == "per_share.convention_break",
       (r.code if kind == "raise" else f"{kind}: released with breaks="
-       f"{len(P.per_share_identity(p810)['breaks'])}"))
+       f"{len(P.per_share_identity(p810, as_of=SYN_AS_OF)['breaks'])}"))
 # The same break one cent up already blocked, which is the whole complaint: one series,
 # one instrument, two thresholds an order of magnitude apart.
 p810b = _identity_facts(0.21, 1_000_000.0, 420_000.0, 2.0)
-kind, rb = _verdict(P.per_share_or_raise, p810b)
+kind, rb = _verdict(P.per_share_or_raise, p810b, as_of=SYN_AS_OF)
 check("P8.62 and $0.21 blocks on the same ratio — the threshold no longer moves with the digit",
       kind == "raise" and rb.code == "per_share.convention_break",
       (rb.code if kind == "raise" else f"{kind}: {rb}"))
@@ -331,7 +365,8 @@ check("P8.62 and $0.21 blocks on the same ratio — the threshold no longer move
 # for it unguarded aborted the file here and took the four checks below it with it.
 _dec = getattr(P, "_print_decimals", None)
 check("P8.62 both periods are read at the same granularity",
-      P.per_share_identity(p810)["checked"] == P.per_share_identity(p810b)["checked"] == 1
+      P.per_share_identity(p810, as_of=SYN_AS_OF)["checked"]
+      == P.per_share_identity(p810b, as_of=SYN_AS_OF)["checked"] == 1
       and _dec is not None and _dec([0.20]) == _dec([0.21]) == 2,
       f"dec(0.20)={_dec([0.20]) if _dec else 'no _print_decimals — read per value'} "
       f"dec(0.21)={_dec([0.21]) if _dec else 'no _print_decimals — read per value'}")
@@ -339,8 +374,8 @@ check("P8.62 both periods are read at the same granularity",
 # THE ORLY CASE, which is why this module exists: EPS 0.10, ratio 1/15, tagged 15.0.
 # Old floor: dec 1 -> res 50% -> floor 1.00, and |0.0667 - 1| = 0.933 < 1.00. Released.
 p810c = _identity_facts(0.10, 1_000_000.0, 1_500_000.0, 15.0)
-kind, rc = _verdict(P.per_share_or_raise, p810c)
-_ic = P.per_share_identity(p810c)
+kind, rc = _verdict(P.per_share_or_raise, p810c, as_of=SYN_AS_OF)
+_ic = P.per_share_identity(p810c, as_of=SYN_AS_OF)
 check("P8.62 a TAGGED 15:1 break at EPS $0.10 BLOCKS — the ORLY 15x error, released clean",
       kind == "raise" and rc.code == "per_share.convention_break"
       and abs(_ic["worst"] - 15.0) < 1e-6,
@@ -352,7 +387,7 @@ check("P8.62 a TAGGED 15:1 break at EPS $0.10 BLOCKS — the ORLY 15x error, rel
 # resolution, the floor is 1.00, and the period is UNRESOLVABLE under both readings — the
 # guard is not being tightened into a false positive on the control that motivated it.
 p810d = _identity_facts(-0.01, 48_700_000.0, -638_000.0, 2.0, ("2011-01-01", "2011-03-31"))
-_id = P.per_share_identity(p810d, window_years=None)
+_id = P.per_share_identity(p810d, window_years=None, as_of=SYN_AS_OF)
 check("P8.62 POOL 2011Q1 (EPS -0.01, +/-50% resolution) is still UNRESOLVABLE, not a break",
       _id["breaks"] == [] and _id["scale"] == [] and _id["unresolvable"] == 1,
       f"breaks={len(_id['breaks'])} scale={len(_id['scale'])} "
@@ -391,26 +426,27 @@ def _shift_starts(facts, tag, days=1):
 
 _orly = _filer_facts("0000898173")
 _orly_shift = _shift_starts(_orly, _EPS)
-kind, r = _verdict(P.per_share_identity, _orly_shift)
+kind, r = _verdict(P.per_share_identity, _orly_shift, as_of=FIX_AS_OF)
 check("P9.28 an EMPTY period intersection RAISES per_share.identity_no_coverage",
       kind == "raise" and r.code == "per_share.identity_no_coverage",
       (r.code if kind == "raise" else
        f"{kind}: released with checked={r['checked']} breaks={len(r['breaks'])} "
        f"worst={r['worst']} — indistinguishable from an identity that held"))
-kind, r = _verdict(P.per_share_or_raise, _orly_shift)
+kind, r = _verdict(P.per_share_or_raise, _orly_shift, as_of=FIX_AS_OF)
 check("P9.28 and per_share_or_raise REFUSES the series rather than releasing it",
       kind == "raise" and r.code == "per_share.identity_no_coverage",
       (r.code if kind == "raise" else f"{kind}: RELEASED an unverified per-share series"))
 # The intersection is non-empty but every period is zeroed, so the loop runs and tests
 # nothing: same receipt, same refusal.
-kind, r = _verdict(P.per_share_identity, _identity_facts(0.0, 0.0, 0.0, 2.0))
+kind, r = _verdict(P.per_share_identity, _identity_facts(0.0, 0.0, 0.0, 2.0),
+                   as_of=SYN_AS_OF)
 check("P9.28 a period set the loop skips entirely is also no coverage, not a pass",
       kind == "raise" and r.code == "per_share.identity_no_coverage",
       (r.code if kind == "raise" else f"{kind}: checked={r['checked']} breaks={r['breaks']}"))
 # ...and the gate is not simply always firing: the shipped ORLY runs and is released.
 check("P9.28 the shipped ORLY fixture still runs the identity over real periods",
-      P.per_share_identity(_orly)["checked"] > 0,
-      f"checked={P.per_share_identity(_orly)['checked']}")
+      P.per_share_identity(_orly, as_of=FIX_AS_OF)["checked"] > 0,
+      f"checked={P.per_share_identity(_orly, as_of=FIX_AS_OF)['checked']}")
 
 # ---- P9.30: two disagreeing derivations of one quarter --------------------------
 # `elif k not in derived: derived[k] = val` — the first derivation serialised won, the
@@ -447,13 +483,13 @@ p931 = _facts({"Revenues": {"USD": [(f"{y}-01-01", f"{y}-12-31", 1000.0)
                                     for y in range(2010, 2017)]},
                _NIT: {"USD": [(f"{y}-01-01", f"{y}-12-31", 90.0)
                               for y in range(2010, 2027)]}})
-kind, r = _verdict(P.annual, p931, "revenue")
+kind, r = _verdict(P.annual, p931, "revenue", as_of=SYN_AS_OF)
 check("P9.31 a revenue series stopping 2016-12-31 on a filer reporting through 2026-12-31 "
       "raises tag.series_stale with NO latest_period supplied",
       kind == "raise" and r.code == "tag.series_stale",
       (r.code if kind == "raise" else
        f"{kind}: returned {len(r['fy'])} fiscal years ending {max(k[1] for k in r['fy'])}"))
-kind, r = _verdict(P.quarterly, p931, "revenue")
+kind, r = _verdict(P.quarterly, p931, "revenue", as_of=SYN_AS_OF)
 check("P9.31 and quarterly() gates on the same derived date",
       kind == "raise" and r.code == "tag.series_stale",
       (r.code if kind == "raise" else f"{kind}: {r}"))
@@ -462,7 +498,7 @@ check("P9.31 and next_fy_end no longer projects 207b's straddle off a dead calen
       kind == "raise" and r.code == "tag.series_stale",
       (r.code if kind == "raise" else f"{kind}: projected {r} from a series ending 2016"))
 # The gate is derived, not assumed: a current series passes and says which date it used.
-kind, r = _verdict(P.stitched_or_raise, p54, "revenue")
+kind, r = _verdict(P.stitched_or_raise, p54, "revenue", as_of=SYN_AS_OF)
 check("P9.31 a current series still passes, and the receipt says where the date came from",
       # `.get`, not `[...]`: the ORIGINAL receipt has neither key — that ABSENCE is half of
       # what this check is about — and a KeyError here would abort the file and take every
@@ -484,13 +520,13 @@ check("P9.32 the shipped ORLY fixture really does carry two units on one tag",
 # because no concept in xbrl.CONCEPTS resolves EarningsPerShareDiluted. The defect is the
 # SHAPE — one tag, two units, no caller preference — not the tag name.
 p932 = {"facts": {"us-gaap": {P._SHARES_D[0]: {"units": _orly_eps_units}}}}
-kind, r = _verdict(P.stitch, p932, "shares")
+kind, r = _verdict(P.stitch, p932, "shares", as_of=FIX_AS_OF)
 check("P9.32 one tag carrying two units RAISES tag.unit_ambiguous instead of taking the "
       "first key the SEC serialised",
       kind == "raise" and r.code == "tag.unit_ambiguous",
       (r.code if kind == "raise" else
        f"{kind}: unit={r['unit']} kept {len(r['series'])} of 123 facts, rejected={r['rejected']}"))
-kind, r = _verdict(P.stitch, p932, "shares", "USD/shares")
+kind, r = _verdict(P.stitch, p932, "shares", "USD/shares", as_of=FIX_AS_OF)
 check("P9.32 and a caller that NAMES the unit still gets its 121 facts",
       kind == "value" and r["unit"] == "USD/shares" and len(r["series"]) == 121,
       f"{kind}: {len(r['series']) if kind == 'value' else r} facts")
@@ -498,7 +534,7 @@ check("P9.32 and a caller that NAMES the unit still gets its 121 facts",
 # variant test cannot see the unit change and the merge came back under one label.
 p932b = _facts({_REV: {"USD": [(f"{y}-01-01", f"{y}-12-31", 1150.0) for y in range(2020, 2027)]},
                 _OLD: {"EUR": [(f"{y}-01-01", f"{y}-12-31", 1000.0) for y in range(2013, 2020)]}})
-kind, r = _verdict(P.stitch, p932b, "revenue")
+kind, r = _verdict(P.stitch, p932b, "revenue", as_of=SYN_AS_OF)
 check("P9.32 two generations in DIFFERENT units are refused, not merged under one label",
       kind == "raise" and r.code == "tag.unit_conflict",
       (r.code if kind == "raise" else
@@ -562,7 +598,7 @@ print("\nP9.37  the stitch receipt's conflicts field is counted, not hard-wired 
 _share = [(f"{y}-01-01", f"{y}-12-31", 1000.0) for y in range(2016, 2026)]
 _share_b = [(s, e, (v if e != "2020-12-31" else 1500.0)) for s, e, v in _share]
 p937 = _facts({_REV: {"USD": _share}, _OLD: {"USD": _share_b}})
-kind, r = _verdict(P.stitch, p937, "revenue")
+kind, r = _verdict(P.stitch, p937, "revenue", as_of=SYN_AS_OF)
 check("P9.37 a generation disagreeing on 1 of 10 shared periods is reported as 1 conflict",
       kind == "value" and r["overlaps"] == 10 and r["agreed"] == 9 and r["conflicts"] == 1,
       (f"overlaps {r['overlaps']} agreed {r['agreed']} conflicts {r['conflicts']} "
@@ -574,7 +610,8 @@ check("P9.37 and the conflicting period is NAMED, not just counted",
                               for _t, k, _a, _b in (r.get("conflict_periods") or [])),
       str(r.get("conflict_periods", "no conflict_periods in the receipt"))
       if kind == "value" else f"{kind}: {r}")
-kind, r = _verdict(P.stitch, _facts({_REV: {"USD": _share}, _OLD: {"USD": _share}}), "revenue")
+kind, r = _verdict(P.stitch, _facts({_REV: {"USD": _share}, _OLD: {"USD": _share}}),
+                   "revenue", as_of=SYN_AS_OF)
 check("P9.37 and two generations that agree everywhere still report 0 conflicts",
       kind == "value" and r["overlaps"] == 10 and r["conflicts"] == 0,
       f"{kind}: {r['conflicts'] if kind == 'value' else r}")
@@ -585,7 +622,7 @@ check("P9.37 and two generations that agree everywhere still report 0 conflicts"
 # record reported normalized: False — the same answer as a filer that never split.
 print("\nP9.38  split normalisation may not be silently disabled by a missing filed date")
 _fast = _filer_facts("0000815556")
-_shipped = P.per_share_normalized(_fast)
+_shipped = P.per_share_normalized(_fast, as_of=FIX_AS_OF)
 check("P9.38 the shipped FAST fixture normalizes: three tagged 2:1 splits, periods rescaled",
       _shipped["normalized"] is True and len(_shipped["applied"]) > 0
       and _shipped["factors"] == [2.0],
@@ -605,14 +642,14 @@ def _strip_filed(facts, tags):
 
 
 _fast_undated = _strip_filed(_fast, P.SPLIT_TAGS)
-kind, r = _verdict(P.per_share_normalized, _fast_undated)
+kind, r = _verdict(P.per_share_normalized, _fast_undated, as_of=FIX_AS_OF)
 check("P9.38 an undated split fact RAISES per_share.fact_undated instead of turning the "
       "whole normalisation into a no-op stamped normalized: False",
       kind == "raise" and r.code == "per_share.fact_undated",
       (r.code if kind == "raise" else
        f"{kind}: normalized={r['normalized']} applied={len(r['applied'])} — "
        f"{len(_shipped['applied'])} periods were rescaled with the dates present"))
-kind, r = _verdict(P.per_share_or_raise, _strip_filed(_fast, [_EPS]))
+kind, r = _verdict(P.per_share_or_raise, _strip_filed(_fast, [_EPS]), as_of=FIX_AS_OF)
 check("P9.38 and an undated per-share fact names ITS OWN defect (per_share.fact_undated), "
       "not the convention_break the silent no-op is misdiagnosed as",
       kind == "raise" and r.code == "per_share.fact_undated",
@@ -663,7 +700,7 @@ live_filer_checks()
 # two the classification pass missed.
 def _p9_70():
     try:
-        P.per_share_normalized({"facts": {"us-gaap": {}}})
+        P.per_share_normalized({"facts": {"us-gaap": {}}}, as_of=SYN_AS_OF)
     except SourcingRaise as e:
         return getattr(e, "code", None) == "per_share.no_facts"
     return False

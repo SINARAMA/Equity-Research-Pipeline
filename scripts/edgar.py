@@ -18,7 +18,9 @@ Functions
     exhibit_text(cik, acc, pattern)     -> plain text of the first matching exhibit (ex99 / earnings)
     grep_lines(text, pattern, n)        -> matching lines (operating bullets, guidance)
     form4s(cik, since, as_of)           -> classified Section 16 transactions (cause, 10b5-1 flag/adoption)
-    sched13(cik, since)                 -> latest 13D/13G per filer with names / % / shares / purpose
+    sched13(cik, since, as_of)          -> latest 13D/13G per filer with names / % / shares / purpose
+                                           (v67 / P10.15: `as_of` is REQUIRED — this line read
+                                           sched13(cik, since) and the function had NO upper bound at all)
     latest_results_8k(cik, start, end)  -> (acc, exhibit_name) of the results 8-K (item 2.02) in a window
 All fetches sleep 0.35 s (SEC fair-use). Nothing here is ticker-specific.
 """
@@ -281,7 +283,19 @@ def filing_files(cik, acc):
     refusal = shape = None
     try:
         p = _get(_accdir(cik, acc) + "/index.json", f"idx_{acc}.json")
-        names = [i['name'] for i in json.load(open(p))['directory']['item']]
+        # v67 / P10.17, FIRST LIMB. This route preserved EDGAR's ARRAY ORDER while the -index.htm
+        # fallback thirty lines below returns sorted({...}), so ONE accession came back in two
+        # different orders depending on which route answered — and exhibit_text's sort key ties for
+        # the near-universal ex99-1.htm / ex99-2.htm pair (both contain '99', both length 10) and
+        # fell through to exactly that insertion order. Measured on one 8-K whose ex99-1.htm carries
+        # "FY2026 guidance: EPS $4.10-$4.20" and whose ex99-2.htm carries "Supplemental slides. No
+        # guidance in this exhibit": the two index routes really do produce the two orders, and the
+        # year-1 guidance anchor was the press release or the slides according to whether index.json
+        # had lagged — the v32 condition this function is documented as fixing, "confirmed twice" on
+        # BSX. The two routes return the same order for the same accession now. This is determinism
+        # only: WHICH exhibit is the anchor is a content decision and _pick_exhibit refuses to make
+        # it positionally.
+        names = sorted(i['name'] for i in json.load(open(p))['directory']['item'])
     except RuntimeError as e:
         refusal = e            # the fetch itself was refused/failed — NOT an empty filing
         names = []
@@ -354,6 +368,49 @@ def rfile_rows(cik, acc, rfile):
         rows.append([re.sub(r'\s+', ' ', c) for c in cells])
     return rows
 
+def _EXHIBIT_RANK(f):
+    """The ranking exhibit_text has always applied: an `ex99` name first, then the shortest."""
+    return ('99' not in f), len(f)
+
+
+def _pick_exhibit(files, acc, fn, pattern):
+    """The ONE exhibit `pattern` names, or a RAISE saying the choice would have been positional.
+
+    v67 / P10.17, SECOND LIMB. WHICH EXHIBIT BECAME THE YEAR-1 GUIDANCE ANCHOR WAS DECIDED BY LIST
+    POSITION. latest_results_8k took files[0] from an UNSORTED filter, and exhibit_text sorted by
+    (('99' not in f), len(f)) — a key that TIES for the near-universal ex99-1.htm / ex99-2.htm pair,
+    both carrying '99', both of length 10 — and then took the first of the tied group, i.e. whatever
+    the index route had put there. Measured on one 8-K where ex99-1.htm carries "FY2026 guidance:
+    EPS $4.10-$4.20" and ex99-2.htm carries "Supplemental slides. No guidance in this exhibit": the
+    order ['ex99-1.htm','ex99-2.htm'] read the guidance and ['ex99-2.htm','ex99-1.htm'] read "No
+    guidance in this exhibit", off the same filing.
+
+    The order limb is fixed in filing_files. This limb is NOT an ordering problem: the press release
+    and the supplemental slide deck are a REAL CONTENT DECISION and no rule in this corpus pins one
+    filename over the other — the exhibit NUMBER is not reliably in the name (JNJ files its EX-99.1
+    as `a2026q2exhibit991.htm`; POOL files `pool-qNyyyyxer.htm`), which is why pipeline/primitives.py
+    ranks on the DECLARED type from the filing index instead. Inventing a precedence here and
+    calling it a fix would swap one unverified assumption for another, so where the stated key does
+    not separate the candidates this REFUSES and names them, per rule 221: the search SELECTS (the
+    caller's pattern), the document VERIFIES.
+    """
+    ranked = sorted(files, key=lambda f: (_EXHIBIT_RANK(f), f))
+    tied = [f for f in ranked if _EXHIBIT_RANK(f) == _EXHIBIT_RANK(ranked[0])]
+    if len(tied) > 1:
+        raise RuntimeError(
+            f"{fn}: /{pattern}/ matched {len(files)} .htm file(s) in {acc} and {len(tied)} of them "
+            f"are TIED at the top of the ranking, so the choice between them would be decided by "
+            f"list position, not by a rule: {tied}. That choice is "
+            f"the year-1 guidance anchor (P4.20) — on one measured 8-K ex99-1.htm carried the FY "
+            f"guidance and ex99-2.htm carried supplemental slides saying there was no guidance in "
+            f"it, and the two index routes served the two orders for the same accession. Name the "
+            f"exhibit you mean with a narrower `pattern` (e.g. r'ex[-_]?99[-_]?1') and say in the "
+            f"memo which exhibit the guidance was read from, or use pipeline.primitives' results "
+            f"exhibit selection, which ranks on the DECLARED exhibit type in the filing index rather "
+            f"than on the filename. Never take the first of a tie.")
+    return ranked[0]
+
+
 def _html_to_text(x):
     t = re.sub(r'<style.*?</style>', '', x, flags=re.S); t = re.sub(r'<br\s*/?>', '\n', t)
     t = re.sub(r'</(p|div|tr|li|h\d)>', '\n', t); t = re.sub(r'</t[dh]>', ' | ', t)
@@ -378,8 +435,12 @@ def exhibit_text(cik, acc, pattern=r'ex[-_]?99|earnings|release|xer'):
             f"exhibit_text: no .htm matched /{pattern}/ in {acc}. Files present: "
             f"{[f for f in every if f.endswith('.htm')][:12]}. Widen the pattern DELIBERATELY "
             f"-- never to a bare r'\\.htm', which matches R1.htm cover XBRL.")
-    files.sort(key=lambda f: (('99' not in f), len(f)))
-    p = _get(_accdir(cik, acc) + f"/{files[0]}", f"{acc}_{files[0]}")
+    # v67 / P10.17: `files.sort(key=lambda f: (('99' not in f), len(f)))` followed by files[0] took
+    # the first of a TIE — ex99-1.htm and ex99-2.htm score identically on that key — so the exhibit
+    # was chosen by insertion order. The ranking is unchanged; what changed is that a tie is refused
+    # rather than resolved by position. See _pick_exhibit.
+    pick = _pick_exhibit(files, acc, 'exhibit_text', pattern)
+    p = _get(_accdir(cik, acc) + f"/{pick}", f"{acc}_{pick}")
     return _html_to_text(_text(p))
 
 def grep_lines(text, pattern, n=20, width=400):
@@ -442,7 +503,11 @@ def latest_results_8k(cik, start, end):
                 f".htm matching /ex99|earnings|release/. Files present: "
                 f"{[f for f in every if f.endswith('.htm')][:12]}. Returning (acc, None) here "
                 f"used to look like a successful location of the year-1 guidance anchor.")
-        return s['acc'], files[0]
+        # v67 / P10.17: this returned files[0] of an UNSORTED filter, so THE FUNCTION THAT LOCATES
+        # THE YEAR-1 GUIDANCE ANCHOR picked its exhibit by list position — not even by the ranking
+        # its sibling exhibit_text applies. It goes through the one ranking now, and a tie at the top
+        # (the ex99-1 / ex99-2 pair) is refused and named instead of resolved by position.
+        return s['acc'], _pick_exhibit(files, s['acc'], 'latest_results_8k', r'ex[-_]?99|earnings|release')
     raise RuntimeError(f"latest_results_8k: NO item-2.02 8-K between {start} and {end} for CIK {cik}. "
                        f"8-Ks seen in that window (date, form, items): {seen[:12]}. Widen the window, or "
                        f"state that the guidance anchor could not be located and why — never proceed "
@@ -659,14 +724,41 @@ def form4_summary(txs):
                 plan_unstated=sum(1 for t in txs if t['code'] == 'S' and t['plan'] is None))
 
 # ------------------------------------------------------------------ 13D / 13G
-def sched13(cik, since):
-    """Latest Schedule 13D/13G per filer CIK since `since`: names, percent, amount, event date, purpose snippet."""
-    since = _date_str(since, 'sched13', 'since')     # v61 / P4.13: `since` now steers the shard walk too
+def sched13(cik, since, as_of):
+    """Latest Schedule 13D/13G per filer CIK in [since, as_of]: names, percent, amount, event date,
+    purpose snippet. `as_of` is REQUIRED (v67 / P10.15)."""
+    # v67 / P10.15. THIS WAS THE FOURTH WINDOWED FUNCTION IN THIS MODULE AND THE ONLY ONE WITH NO
+    # as_of. form4s, mar_article19 and mar_governance all run their window through _window(), whose
+    # docstring says a wall-clock upper bound "puts filings dated AFTER the as-of date into the
+    # insider record and the governance record of a run that is supposed to know nothing after T0";
+    # sched13(cik, since) filtered on `s['date'] >= since` and NOTHING ELSE — no upper bound at all,
+    # so it was not even CAPABLE of being fenced at T0 while data-sources.md:317 pins it as the sole
+    # source for 13D/13G holders, campaigns and exits and sources.py:479 pins it for activism.
+    # Measured on one filer with two SC 13D/A filings — 4.9% passive on 2026-03-02 and 11.4%
+    # activist on 2026-06-20 — at T0=2026-04-01: it returned the 2026-06-20 filing, 11.4%,
+    # 21,000,000 shares and "intends to seek BOARD REPRESENTATION", i.e. a backtest at 2026-04-01
+    # was handed an activist stake that did not exist until eleven weeks after its own as-of date,
+    # with no argument available to exclude it. The window is _window()'s now, like its three
+    # siblings', and there is no wall-clock default: a live run passes today, in writing.
+    since, as_of = _window(since, as_of, 'sched13')
     seen = {}
     for s in submissions(cik, since=since):
-        if re.match(r'(SC 13|SCHEDULE 13)', s['form']) and s['date'] >= since:
+        if re.match(r'(SC 13|SCHEDULE 13)', s['form']) and since <= s['date'] <= as_of:
             k = s['acc'].split('-')[0]
-            if k not in seen: seen[k] = s
+            # v67 / P10.16. `if k not in seen: seen[k] = s` is "latest" ONLY IF submissions()
+            # returns newest-first, and P9.24 established at the sibling site (latest_results_8k,
+            # above) that only ONE of that function's two return paths guarantees it: the shard path
+            # sorts reverse=True, the early return — taken whenever `recent` already reaches past
+            # `since`, the ordinary case — hands back the payload's own order. P9.24 made
+            # latest_results_8k take a max and left this site trusting the same undocumented vendor
+            # guarantee. Measured on ONE payload with the early return taken and only the row order
+            # differing: ascending gave SC 13D/A 2026-03-02, 4.9%, 9,000,000 shares, "Held for
+            # investment. PASSIVE", and the same payload reversed gave SC 13D/A 2026-06-20, 11.4%,
+            # 21,000,000 shares, "intends to seek BOARD REPRESENTATION and a sale of the company" —
+            # the activism record reading passive or activist according to EDGAR's array order. It
+            # TAKES A MAX over the filer's own candidates now, the same reduction P9.24 applied.
+            if k not in seen or (s['date'], s['acc']) > (seen[k]['date'], seen[k]['acc']):
+                seen[k] = s
     out = []
     for k, s in seen.items():
         every = filing_files(cik, s['acc'])

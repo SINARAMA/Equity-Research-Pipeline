@@ -108,9 +108,14 @@ def c_calendar(ctx):
     """RC5: derive the fiscal calendar from reported period ends. A non-calendar year
     is no longer a blocker — only ONE object needed it (207b's NTM straddle) and it is
     now computed, including for 52/53-week filers whose year-end drifts."""
+    # `P.next_fy_end(ctx["facts"], "2026-08-30")` STOOD HERE, WITH THE DATE TYPED IN
+    # (P10.9's tell). This module already carries AS_OF -- stated, overridable by
+    # HARVEST_AS_OF, and used by c_coverage two screens down -- so a replay of a past
+    # harvest moved every other check's wall and left this one on a fixed day in 2026.
+    # fiscal_calendar took no as-of at all and read the calendar off the whole payload.
     try:
-        cal = P.fiscal_calendar(ctx["facts"])
-        nxt = P.next_fy_end(ctx["facts"], "2026-08-30")
+        cal = P.fiscal_calendar(ctx["facts"], as_of=AS_OF)
+        nxt = P.next_fy_end(ctx["facts"], AS_OF)
     except P.SourcingRaise as e:
         raise Raise(e.reason, e.klass)
     ctx["cal"], ctx["next_fy_end"] = cal, nxt
@@ -265,11 +270,11 @@ def c_dividends(ctx):
 def _flow(ctx, concept, need=8):
     lp = ctx.get("latest")
     if concept == "ebit":
-        r = P.ebit_series(ctx["facts"], lp)
+        r = P.ebit_series(ctx["facts"], lp, as_of=AS_OF)
         ctx["ebit_basis"] = r["basis"]
         q = P.derive_quarters(r["series"])
         return r["series"], q
-    r = P.stitched_or_raise(ctx["facts"], concept, lp)
+    r = P.stitched_or_raise(ctx["facts"], concept, lp, as_of=AS_OF)
     return r["series"], P.derive_quarters(r["series"])
 
 
@@ -280,11 +285,11 @@ def c_coverage(ctx):
     bad = []
     for c in xbrl.CONCEPTS:
         try:
-            P.stitched_or_raise(ctx["facts"], c, lat)
+            P.stitched_or_raise(ctx["facts"], c, lat, as_of=AS_OF)
         except P.SourcingRaise as e:
             if c == "ebit":
                 try:
-                    P.ebit_series(ctx["facts"], lat); continue
+                    P.ebit_series(ctx["facts"], lat, as_of=AS_OF); continue
                 except P.SourcingRaise as e2:
                     e = e2
             bad.append((c, e.reason[:60], e.klass))
@@ -322,11 +327,11 @@ def c_quarterly_rev(ctx):
 def c_fy_margins(ctx):
     """RC3: 10-yr mean margin off the STITCHED annual series."""
     lp = ctx.get("latest")
-    rev = P.annual(ctx["facts"], "revenue", lp)["fy"]
+    rev = P.annual(ctx["facts"], "revenue", lp, as_of=AS_OF)["fy"]
     try:
-        eb = P.annual(ctx["facts"], "ebit", lp)["fy"]
+        eb = P.annual(ctx["facts"], "ebit", lp, as_of=AS_OF)["fy"]
     except P.SourcingRaise:
-        r = P.ebit_series(ctx["facts"], lp)
+        r = P.ebit_series(ctx["facts"], lp, as_of=AS_OF)
         eb = {k: v for k, v in r["series"].items()
               if k[0] and P.FY_MIN <= (date.fromisoformat(k[1]) - date.fromisoformat(k[0])).days <= P.FY_MAX}
     yrs = sorted(set(rev) & set(eb), key=lambda k: k[1])
@@ -353,9 +358,13 @@ def c_ttm_margin(ctx):
 def c_per_share_convention(ctx):
     """RC4-real: companyfacts carries BOTH split conventions for the same period, and
     rule 40c divides a split-ADJUSTED price by this series to set the bear exit floor."""
-    chk = P.per_share_convention_check(ctx["facts"])
+    # AND THESE TWO TOOK NO AS-OF AT ALL WHILE c_calendar ABOVE PASSED ONE (P10.9). The
+    # whole per-share path resolved every period to the payload's newest filing and then
+    # rescaled the series through splits first filed after the harvest's own as-of date --
+    # FAST FY2022 came back 0.945 against the 1.89 on file. Both walk AS_OF now.
+    chk = P.per_share_convention_check(ctx["facts"], as_of=AS_OF)
     try:
-        r = P.per_share_or_raise(ctx["facts"])
+        r = P.per_share_or_raise(ctx["facts"], as_of=AS_OF)
     except P.SourcingRaise as e:
         raise Raise(e.reason, e.klass)
     return (f"one convention · {len(chk['mixed'])} mixed periods found, "

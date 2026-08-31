@@ -22,6 +22,13 @@ def raises(fn, exc, name):
         ok(True, name, str(e)[:60])
 
 
+# v67 · P10.7. THE ANALYSIS DATE IS AN INPUT TO THE LOG. `ts` and `promoted_at` were
+# `datetime.now(utc)` — the last two wall-clock reads in pipeline/ outside consensus.py — so
+# every row a 2024 backtest wrote was stamped 2026, in two files that SHIP and are byte-compared
+# by C8. Every call below therefore carries one, and a date nobody supplied is refused by name.
+ASOF = "2024-06-15"
+
+
 # THE LOG AND THE PROMOTED RULES ARE FILES. They are written to a scratch directory here, never
 # to `pipeline/state`: a test that promotes a rule into the real config is not a test.
 TMP = tempfile.mkdtemp(prefix="test_interventions.")
@@ -71,7 +78,7 @@ lg = _log("p57.json")
 for t in ("AAA", "BBB", "CCC"):                    # three names, one code, one resolution
     lg.add(ticker=t, code="sources.no_tag", klass="STRUCTURAL", concept="capex",
            reason="no capex tag", resolution="use us-gaap:PaymentsToAcquirePP&E",
-           resolver="llm")
+           resolver="llm", as_of=ASOF)
 dirty = I.promotion_report(lg, fixtures=(BEFORE, AFTER))[0]
 ok(dirty["eligible"] is False,
    "P5.7: a code that clears (a),(b),(c) is BLOCKED by a replay reporting "
@@ -97,7 +104,7 @@ ok(clean["eligible"] is True and clean["resolution"] == "use us-gaap:PaymentsToA
 print("\n-- P5.8: a resolver that failed did not resolve anything")
 lg2 = _log("p58.json")
 h = I.Handler(log=lg2, promoted=_rules("p58.rules.json"), resolver=TimedOut())
-res, row = h.handle(Boom(), ticker="AAA", check="capex")
+res, row = h.handle(Boom(), ticker="AAA", check="capex", as_of=ASOF)
 ok(res is None, "handle still returns None to the caller — that half was always right")
 ok(row["resolution"] is None,
    "P5.8: the LOG records resolution=None where the resolver failed — `resolution or note` "
@@ -106,7 +113,7 @@ ok("note" in row and row["note"] == "LLM call timed out",
    "P5.8: and the note is kept, in its own field, where it describes the ATTEMPT",
    repr(row.get("note")))
 for t in ("BBB", "CCC"):
-    h.handle(Boom(), ticker=t)
+    h.handle(Boom(), ticker=t, as_of=ASOF)
 outage = I.promotion_report(lg2, fixtures=(BEFORE, BEFORE))[0]
 ok(outage["eligible"] is False and outage["resolution"] is None,
    "P5.8: THREE NAMES OF ONE OUTAGE PROMOTE NOTHING — an outage says the same thing every "
@@ -118,7 +125,7 @@ ok(any("no resolution recorded" in b for b in outage["blocked_by"]),
 lg3 = _log("p58b.json")
 h3 = I.Handler(log=lg3, promoted=_rules("p58b.rules.json"), resolver=Answers())
 for t in ("AAA", "BBB", "CCC"):
-    got, row3 = h3.handle(Boom(), ticker=t)
+    got, row3 = h3.handle(Boom(), ticker=t, as_of=ASOF)
 ok(row3["resolution"] == "read the FY tag from dei:DocumentFiscalYearFocus"
    and "note" in row3 and row3["note"] == "resolved from the filing",
    "a resolver that ANSWERED still logs its answer, and its note beside it")
@@ -128,7 +135,8 @@ ok(good["eligible"] is True,
    "distinguishes silence from an answer, it does not refuse every answer",
    str(good["blocked_by"]))
 
-raises(lambda: lg3.add("AAA", "sources.no_tag", "STRUCTURAL", "capex", "r", "res", "llm"),
+raises(lambda: lg3.add("AAA", "sources.no_tag", "STRUCTURAL", "capex", "r", "res", "llm",
+                       as_of=ASOF),
        TypeError,
        "the log's columns are KEYWORD-ONLY: `resolution` and `note` are adjacent strings, and "
        "P5.8 is exactly what one landing in the other's column costs")
@@ -137,23 +145,23 @@ raises(lambda: lg3.add("AAA", "sources.no_tag", "STRUCTURAL", "capex", "r", "res
 print("\n-- the other three limbs are untouched")
 lg4 = _log("limbs.json")
 lg4.add(ticker="AAA", code="j.1", klass="JUDGMENT", concept="one-time charge", reason="r",
-        resolution="exclude it", resolver="llm")
+        resolution="exclude it", resolver="llm", as_of=ASOF)
 for t in ("BBB", "CCC"):
     lg4.add(ticker=t, code="j.1", klass="STRUCTURAL", concept="one-time charge", reason="r",
-            resolution="exclude it", resolver="llm")
+            resolution="exclude it", resolver="llm", as_of=ASOF)
 j = I.promotion_report(lg4, fixtures=(BEFORE, BEFORE))[0]
 ok(j["eligible"] is False and any("JUDGMENT" in b for b in j["blocked_by"]),
    "(a) one JUDGMENT occurrence poisons the code — judgment never promotes")
 lg5 = _log("thin.json")
 lg5.add(ticker="AAA", code="t.1", klass="STRUCTURAL", concept="c", reason="r",
-        resolution="x", resolver="llm")
+        resolution="x", resolver="llm", as_of=ASOF)
 ok(any("threshold" in b for b in
        I.promotion_report(lg5, fixtures=(BEFORE, BEFORE))[0]["blocked_by"]),
    "(b) one name is an anecdote")
 lg6 = _log("split.json")
 for t, res in (("AAA", "x"), ("BBB", "y"), ("CCC", "z")):
     lg6.add(ticker=t, code="s.1", klass="STRUCTURAL", concept="c", reason="r",
-            resolution=res, resolver="llm")
+            resolution=res, resolver="llm", as_of=ASOF)
 ok(any("DIFFERENT resolutions" in b for b in
        I.promotion_report(lg6, fixtures=(BEFORE, BEFORE))[0]["blocked_by"]),
    "(c) three different answers to one code means the code is too coarse")
@@ -167,7 +175,7 @@ _lg42 = _log("p942.json")
 for t in ("AAA", "BBB", "CCC"):
     _lg42.add(ticker=t, code="sources.no_tag", klass="STRUCTURAL", concept="capex",
               reason="no capex tag", resolution="use us-gaap:PaymentsToAcquirePP&E",
-              resolver="llm")
+              resolver="llm", as_of=ASOF)
 _empty = I.promotion_report(_lg42, fixtures=({}, {}))[0]
 ok(_empty["eligible"] is False,
    "P9.42 an empty fixture replay is not a clean replay — `fixtures=({}, {})` cleared limb (d) "
@@ -225,7 +233,7 @@ _UNCODED = [_raised(lambda: "a" + 1),
 _lg46 = _log("p946.json")
 _h46 = I.Handler(log=_lg46, promoted=_rules("p946.rules.json"), resolver=Answers())
 for _t, _e in zip(("AAA", "BBB", "CCC"), _UNCODED):
-    _h46.handle(_e, ticker=_t, check="capex")
+    _h46.handle(_e, ticker=_t, check="capex", as_of=ASOF)
 _rows46 = _lg46.rows
 ok(all(r["klass"] != "STRUCTURAL" for r in _rows46),
    "P9.46 an exception that named no klass is not STRUCTURAL by default — the handler used to "
@@ -249,7 +257,7 @@ ok(any(any("UNCLASSIFIED" in b for b in r["blocked_by"]) for r in _rep46),
 _lg46b = _log("p946b.json")
 _h46b = I.Handler(log=_lg46b, promoted=_rules("p946b.rules.json"), resolver=Answers())
 for _t in ("AAA", "BBB", "CCC"):
-    _h46b.handle(Boom(), ticker=_t)
+    _h46b.handle(Boom(), ticker=_t, as_of=ASOF)
 _good46 = I.promotion_report(_lg46b, fixtures=(BEFORE, BEFORE))[0]
 ok(_good46["code"] == "sources.no_tag" and _good46["klass"] == "STRUCTURAL"
    and _good46["eligible"] is True,

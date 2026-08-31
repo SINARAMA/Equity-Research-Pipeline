@@ -410,7 +410,7 @@ print("\n-- v61 · P5.12 / P4.3: the two short-interest readers, checked AGAINST
 import receptivity as R
 _si_rows = [{"settlement_date": "2026-07-31", "short_interest": 1_200_000}]   # no days_to_cover
 try:
-    _got = R.read_short_interest({"data": {"results": _si_rows}})
+    _got = R.read_short_interest({"data": {"results": _si_rows}}, as_of="2026-08-30")
     ok(False, "P5.12: a Polygon row with no days_to_cover and no adv_shares RAISES instead of "
               "returning days_to_cover=None inside an otherwise complete dict", str(_got))
 except R.Raise as _e:
@@ -418,7 +418,7 @@ except R.Raise as _e:
        "P5.12: a Polygon row with no days_to_cover and no adv_shares RAISES instead of "
        "returning days_to_cover=None inside an otherwise complete dict", _e.code)
 ok(R.read_short_interest({"data": {"results": _si_rows}},
-                         adv_shares=400_000)["days_to_cover"] == 3.0,
+                         adv_shares=400_000, as_of="2026-08-30")["days_to_cover"] == 3.0,
    "P5.12: and it still derives days-to-cover when adv_shares IS supplied — the raise is "
    "about absence, not about the arithmetic")
 # v66 · P9.45. THIS LINE USED TO ASSERT THAT THE SENTENCE "never returns a partial silently"
@@ -689,10 +689,75 @@ ok(codeof(lambda: S.truncate_series(["2026-08-01"], [1, 2])) == "sources.series_
    "length so the guard can name what it caught",
    codeof(lambda: S.truncate_series(["2026-08-01"], [1, 2])))
 _t50 = S.truncate_series(_d50, _v50, at="2026-08-15")
-ok(_t50[0][-1] == "2026-07-31" and len(_t50[2]) == 2,
+# EXPECTATION MOVED, v67 · P10.5, and the move IS the defect. This asserted `len(_t50[2]) == 2`,
+# counting the 2026-08-28 bar into a tail held aside AT 2026-08-15 — a bar thirteen days after
+# the anchor, inside the value `REGISTRY['envelope_close']` is pinned to. P9.50's own claim is
+# unchanged and still asserted: a well-formed anchor cuts at the prior month-end and the
+# validation did not change the arithmetic. What changed is the arithmetic P10.5 fixed.
+ok(_t50[0][-1] == "2026-07-31" and len(_t50[2]) == 1 and _t50[2][-1][0] == "2026-08-03",
    "P9.50  and a WELL-FORMED anchor still cuts at the prior month-end and holds the tail aside "
-   "— the validation refuses malformed input, it does not change the arithmetic",
-   f"{_t50[0][-1]} / {len(_t50[2])} held")
+   "— the validation refuses malformed input, it does not change the arithmetic (P10.5: the "
+   "tail is the ONE bar at or before 2026-08-15, not the two that run past it)",
+   f"{_t50[0][-1]} / {len(_t50[2])} held / {_t50[2]}")
+
+print("\n-- v67 · P10.5: the held tail was bounded BELOW by the cut and ABOVE by nothing")
+# THE SHAPE NO FIXTURE IN THIS SUITE HAD: a series that RUNS PAST `at`, which is the only shape
+# a backtest ever has. Every earlier fixture stopped within one month of its anchor, so "the
+# trailing partial month" and "everything after the cut" were the same object and the missing
+# upper bound could not show. A 10-year DAILY series, 100.00 rising 0.05 a day to 282.55.
+import datetime as _dt105
+_D105, _V105 = [], []
+_d0 = _dt105.date(2016, 9, 1)
+while _d0 <= _dt105.date(2026, 8, 31):
+    _D105.append(_d0.isoformat())
+    _V105.append(round(100.0 + 0.05 * len(_V105), 2))
+    _d0 += _dt105.timedelta(days=1)
+ok(len(_D105) == 3652 and _V105[-1] == 282.55,
+   "P10.5  the fixture is a 10-year daily series ending 2026-08-31 at 282.55",
+   f"{len(_D105)} bars / {_V105[-1]}")
+_h105, _hv105, _held105 = S.truncate_series(_D105, _V105, at="2024-06-15")
+ok(_h105[-1] == "2024-05-31",
+   "P10.5  the KEPT head still ends at the prior month-end — that half was always right and "
+   "must not move", _h105[-1])
+ok(len(_held105) == 15 and _held105[0][0] == "2024-06-01" and _held105[-1][0] == "2024-06-15",
+   "P10.5  and the held tail is the 15 bars from the cut TO THE AS-OF DATE. It was 822 bars "
+   "running 2024-06-01 to 2026-08-31 — everything after the cut, to the end of the FETCHED "
+   "series, with no upper bound at `at` at all",
+   f"{len(_held105)} held / {_held105[0][0]}..{_held105[-1][0]}")
+_asofbar = (_D105[_D105.index("2024-06-15")], _V105[_D105.index("2024-06-15")])
+ok(_held105[-1] == _asofbar and _held105[-1][1] == 242.2,
+   "P10.5  so `REGISTRY['envelope_close']` — THE HELD-ASIDE TRAILING BAR, released only into "
+   "envelope.envelope_test — is the AS-OF CLOSE. It read ('2026-08-31', 282.55): today's "
+   "close, handed to a verdict envelope_test then stamped with the as-of date the caller "
+   "supplied", str(_held105[-1]))
+ok(all(d <= "2024-06-15" for d, _ in _held105) and all(d < "2024-06-01" for d in _h105),
+   "P10.5  and NOTHING on either side of the split is dated after the as-of date — the pre-lock "
+   "half and the held tail are one window between them")
+# THE SECOND LIMB: `k = keep[-1] + 1` was a POSITIONAL slice off a DATE predicate — the class
+# P9.24 recorded for `edgar.latest_results_8k`. One out-of-order bar dragged post-as-of data
+# into the PRE-LOCK half, which is the half the wall exists to protect.
+_Doo = ["2024-05-29", "2024-05-30", "2026-08-31", "2024-05-31", "2024-06-14"]
+_Voo = [10.0, 11.0, 999.0, 12.0, 13.0]
+_hoo, _hvoo, _heldoo = S.truncate_series(_Doo, _Voo, at="2024-06-15")
+ok(999.0 not in _hvoo and _hoo == ["2024-05-29", "2024-05-30", "2024-05-31"],
+   "P10.5  ONE OUT-OF-ORDER BAR no longer drags 2026 data into the PRE-LOCK half: the split is "
+   "taken off the DATE predicate, not off the position of its last match",
+   f"{_hoo} / {_hvoo}")
+ok(_heldoo == [("2024-06-14", 13.0)],
+   "P10.5  and the held tail is ordered by DATE, so its last element is the trailing bar it is "
+   "pinned to be and not the last row the vendor happened to send", str(_heldoo))
+_liv = S.truncate_series(_D105, _V105)
+ok(_liv[0][-1] == "2026-07-31" and _liv[2][0][0] == "2026-08-01"
+   and _liv[2][-1] == ("2026-08-31", 282.55),
+   "P10.5  and a LIVE run (at=None) is UNCHANGED — the anchor is the series' own last bar, "
+   "every observation sorts at or before it, and there is no upper bound to impose",
+   f"{_liv[0][-1]} / {len(_liv[2])} held / {_liv[2][-1]}")
+raises(lambda: S.truncate_series(["2026-06-28", "2026-06-29", "2026-07-31"], [1, 2, 3],
+                                 at="2026-09-15"),
+       "sources.series_tail_absent",
+       "P10.5  a fetch that stopped before the as-of month RAISES rather than returning an "
+       "empty tail — the tail IS `envelope_close`, so `held[-1]` would be an IndexError with no "
+       "code on it and `close=None` would be the alternative")
 
 print(f"\n  test_sources: {P}/{P+F}")
 sys.exit(1 if F else 0)

@@ -6,7 +6,11 @@ stock-analysis v16 — macro inputs without an API connector (certified 2026-08-
     treasury_series(as_of)  -> [(date, 10y)] for as_of's month, truncated at as_of
     damodaran_erp()         -> dict(date, erp_trailing_adj_payout, rf_used, raw_line) from the Stern home page (monthly)
     damodaran_betas(regex)  -> rows [industry, n, levered beta, D/E, tax, unlevered, cash/firm, unlevered cash-corrected]
-    ff_industry_beta(ind)   -> v27: Fama-French 49-industry portfolio beta, VALUE- and EQUAL-weighted, with R2
+    ff_industry_beta(ind, years, as_of)
+                            -> v27: Fama-French 49-industry portfolio beta, VALUE- and EQUAL-weighted, with R2.
+                               v67 / P10.14: `as_of` is REQUIRED and is the window's only upper bound — this
+                               line used to read ff_industry_beta(ind), and the window ended at the last date
+                               in whatever French zip the box held, i.e. after the caller's own as-of date.
     peer_betas(overviews)   -> RAISES. NOT A DISCOUNT-RATE SOURCE (P6.6, v61): the peer-set beta leg is DELETED,
                                the industry beta has exactly two legs, and v64 / P8.75 makes the code say so.
                                This line used to advertise it as the third source; see the function.
@@ -403,8 +407,20 @@ if __name__ == '__main__':
 # ---------------------------------------------------------------- v27: industry betas
 _FF_BASE = "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/"
 
-def ff_industry_beta(industry, years=5, weighting='both', end=None):
+# v67 / P10.14. French publishes the daily 49-industry file and the daily factor file ONCE A
+# MONTH, one to two months behind the last observation in them, so a panel whose last row sits a
+# few weeks before as_of is the normal, complete state of the source and must not raise. The
+# allowance is stated here rather than buried in a tolerance: 75 days covers a two-month
+# publication lag plus the fortnight a box can sit between updates, and nothing more. The defect
+# this gate exists for is a zip cached in Jun-2024 answering a 2026 as_of — years short — not one
+# six weeks short.
+_FF_LAG_DAYS = 75
+
+
+def ff_industry_beta(industry, years=5, as_of=None, weighting='both'):
     """SECOND industry-beta source: regression beta of a Fama-French 49-industry portfolio.
+
+    `as_of` is REQUIRED and is the ONLY upper bound on the regression window (v67 / P10.14).
 
     Free, primary, reproducible, and methodologically INDEPENDENT of Damodaran: French
     builds one value-weighted (and one equal-weighted) portfolio per industry from CRSP and
@@ -423,10 +439,45 @@ def ff_industry_beta(industry, years=5, weighting='both', end=None):
     construction. For a mega-cap the value-weighted number is the apposite one.
     """
     import statistics as st, zipfile, io
+    # v67 / P10.14. THE SECOND DISCOUNT-RATE LEG TOOK NO AS-OF AT ALL. P4.3 made as_of REQUIRED on
+    # treasury_10y because "every backtest's discount rate is built from today's 10-year" and
+    # stopped there; this function — which sources.COMPOSITES composes beta_industry from, beside
+    # damodaran_betas, and which every prose site cites as the second leg — bounded its window at
+    # `stop = end or max(vw_d)`: THE LAST DATE IN WHATEVER FRENCH ZIP WAS ON THE BOX. A backtest at
+    # T0 therefore regressed the industry beta over data running PAST ITS OWN AS-OF DATE, in the
+    # input that reprices every scenario. Measured on synthetic French zips carrying a regime
+    # change 0.80 -> 1.60 at 2024-07-01: the old documented call ff_industry_beta('Softw', 5) ended
+    # at 20260828 and returned VW beta 1.146 on n=1305, where the as-of-correct call at
+    # T0=2024-06-30 ends at 20240628 and returns 0.802 on n=1306 — 0.344 of beta, in a rulebook
+    # whose materiality threshold at valuation.md:345 is 0.03. The `end=` parameter that used to sit
+    # in this signature is GONE with it: no prose site, no test and no pipeline caller ever passed
+    # it, and a second upper bound that is not the analysis date is the leak wearing a keyword.
+    # There is exactly one upper bound now and it is T0, stated in writing by the caller.
+    if as_of is None:
+        raise MacroValueRaise(
+            f"ff_industry_beta({industry!r}): as_of is REQUIRED and was not passed. This is the "
+            f"SECOND leg of the industry beta (sources.COMPOSITES composes beta_industry from this "
+            f"and damodaran_betas), and with no as_of the window ended at the last date in whatever "
+            f"Kenneth French zip this box happens to hold — data PAST the as-of date, priced into "
+            f"every scenario. Pass T0 (the analysis date): on a live run that is today, written "
+            f"down; on a backtest it is the as-of date, and the two must never be confused. Call it "
+            f"as macro.ff_industry_beta(name, years, as_of).",
+            code="macro.ff_as_of_missing", klass="CALLER")
+    a = _as_of_date(as_of, 'ff_industry_beta')
+    cut = a.strftime('%Y%m%d')
+    # v67 / P10.14, SECOND LIMB. The two zips were cached as ff49.zip / ff_factors.zip, KEYED BY
+    # NOTHING and validated on the PK magic alone, where the sibling treasury_series keys its cache
+    # ust_{month}.xml. max(vw_d) was therefore a function of when this box last fetched, so the same
+    # call at the same as_of returned two different betas on two boxes. The cache is keyed by the
+    # as-of MONTH, exactly as the treasury month file is, so a box asking for a new as_of fetches
+    # rather than serving a zip that predates it — and the coverage receipt below refuses a keyed
+    # file that still cannot reach the as-of date, because a window truncated by the CACHE reads
+    # exactly like one truncated by the market.
     # v61 / P4.22: the zip MAGIC is the cache marker — a 403 HTML body cached under ff49.zip
     # used to reach zipfile.ZipFile as a BadZipFile on every later run of this box.
-    ind_zip = _get_path(_FF_BASE + "49_Industry_Portfolios_daily_CSV.zip", "ff49.zip", b'PK\x03\x04')
-    fac_zip = _get_path(_FF_BASE + "F-F_Research_Data_Factors_daily_CSV.zip", "ff_factors.zip", b'PK\x03\x04')
+    _stamp = a.strftime('%Y%m')
+    ind_zip = _get_path(_FF_BASE + "49_Industry_Portfolios_daily_CSV.zip", f"ff49_{_stamp}.zip", b'PK\x03\x04')
+    fac_zip = _get_path(_FF_BASE + "F-F_Research_Data_Factors_daily_CSV.zip", f"ff_factors_{_stamp}.zip", b'PK\x03\x04')
     def _csv(path):
         with zipfile.ZipFile(path) as z:
             return z.read(z.namelist()[0]).decode('latin-1').split('\n')
@@ -457,9 +508,42 @@ def ff_industry_beta(industry, years=5, weighting='both', end=None):
         vx, vy = st.variance(X), st.variance(Y)
         return dict(beta=cov / vx, r2=(cov ** 2) / (vx * vy), n=len(X))
     vw_h, vw_d = _panel(panels[0]); ew_h, ew_d = _panel(panels[1])
-    stop = end or max(vw_d)
+    # v67 / P10.14: the window's upper bound is the last observation AT OR BEFORE as_of, never the
+    # last observation in the file. `start` is unchanged — `years` back from that bound — so the
+    # arithmetic of the window is the arithmetic v27 certified; what changed is which day ends it.
+    at_or_before = [d for d in vw_d if d <= cut]
+    fac_at_or_before = [d for d in fac if d <= cut]
+    if not at_or_before or not fac_at_or_before:
+        raise MacroRaise(
+            f"ff_industry_beta({industry!r}, as_of={a}): the French "
+            f"{'49-industry' if not at_or_before else 'factor'} file on this box carries NO daily "
+            f"observation at or before {a} (its panel runs "
+            f"{min(vw_d, default='-')}..{max(vw_d, default='-')}). A beta cannot be regressed on a "
+            f"window with no data in it, and it must never be regressed on the data AFTER as_of that "
+            f"this file does hold. Fetch the zip for this as_of, or state that the industry leg could "
+            f"not be built at this date and why.",
+            code="macro.ff_no_data_at_as_of")
+    stop = max(at_or_before)
+    fac_stop = max(fac_at_or_before)
+    # v67 / P10.14: the two zips are joined date-by-date in _beta, so a factor file that stops
+    # earlier than the industry file silently DROPS the top of the window — the same short-window-
+    # wearing-a-full-window's-label failure P8.72 fixed for the treasury month file. Both files are
+    # held to the same stated publication lag against as_of, and a file short of it RAISES rather
+    # than being regressed on.
+    for _what, _last in (('49-industry portfolio', stop), ('research factor', fac_stop)):
+        _d = dt.date(int(_last[:4]), int(_last[4:6]), int(_last[6:8]))
+        if (a - _d).days > _FF_LAG_DAYS:
+            raise MacroRaise(
+                f"ff_industry_beta({industry!r}, as_of={a}): the cached French {_what} file stops at "
+                f"{_last}, {(a - _d).days} days before as_of, against a stated publication lag of "
+                f"{_FF_LAG_DAYS} days. It was NOT regressed on: the window would end {_last} while "
+                f"reading as a window ending at as_of, and on a box holding a current zip the same "
+                f"call returns a different beta — which is the whole reason this cache is keyed by "
+                f"the as-of month. Re-fetch ff49_{_stamp}.zip / ff_factors_{_stamp}.zip, or state in "
+                f"the memo which window the industry beta was actually measured over.",
+                code="macro.ff_zip_stale_for_as_of")
     start = f"{int(stop[:4]) - years}{stop[4:]}"
-    return dict(end=stop, window_years=years, industry=industry,
+    return dict(end=stop, as_of=a.isoformat(), window_years=years, industry=industry,
                 value_weighted=_beta(vw_h, vw_d, start, stop),
                 equal_weighted=_beta(ew_h, ew_d, start, stop))
 

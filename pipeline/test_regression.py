@@ -153,7 +153,11 @@ def _before(a, b):
     return ia != -1 and ib != -1 and ia < ib
 
 _MV = 'mv -f "$STAGED" "$PKG"'
-ok(_before('zip -qr "$STAGED"', _MV),
+# THIS EXPECTATION MOVED IN v68, and it is worth saying why. It read `zip -qr "$STAGED"`, the
+# literal zip line, which v68 / P10.20 folded into build_package so a suite could execute the
+# build path twice and compare. The CLAIM is unchanged and is the one P8.35 made: whatever
+# builds the package writes to $STAGED, and $PKG is not touched until every check has passed.
+ok(_before('build_package "$TREE" "$VER" "$STAGE" "$STAGED"', _MV),
    "P8.35 the build writes to $STAGED and only MOVES it onto $PKG at the end — the destination "
    "may not change until every check has passed")
 ok(all(_before(g, _MV)
@@ -1469,6 +1473,241 @@ try:
        "did not, and one blanket C6 entry would have hidden which", f"C6 entries: {_c6}")
 finally:
     shutil.rmtree(_t951, ignore_errors=True)
+
+print("\n-- v68 / P10.19: the manifest's sort must not depend on the ambient collation")
+# THE MANIFEST IS THE FINGERPRINT THE LOOP'S STOP CONDITION IS COMPUTED FROM. It is consumed by
+# DIFFING two runs (.claude/skills/audit-loop/SKILL.md:117-118), and its `sort` carried no
+# LC_ALL=C, so it ordered the file list under the AMBIENT COLLATION: the same package
+# fingerprinted in two different LINE ORDERS. Measured under two locales — both manifests hashed
+# their sorted content identically (21fbf5e04d2fee39ff539bad01a7e7cb), both had 80 lines, and
+# diff reported 14 CHANGED LINES. An unchanged package read as fourteen changed files: a false
+# "not clean" on the one verdict the whole loop exists to reach.
+_SORT_SCRIPTS = ["manifest.sh", "release.sh", "negative_control.sh"]
+
+
+def _unpinned_sorts(name):
+    """Every `sort` in a script that is NOT pinned to byte order. COMMENTS ARE STRIPPED FIRST:
+    the comments at these three sites quote the old unpinned form, and a checker that cannot
+    tell an instruction from a description of a defect is the mistake this file has made once
+    already (the C12 two-decimal class, v64)."""
+    out = []
+    for i, ln in enumerate(open(os.path.join(HERE, "scripts", name),
+                                encoding="utf-8").read().split("\n"), 1):
+        if ln.lstrip().startswith("#"):
+            continue
+        for seg in ln.split("|"):
+            s = seg.strip()
+            if _re.match(r"^(?:[A-Z_]+=\S+\s+)*sort\b", s) and not s.startswith("LC_ALL=C "):
+                out.append(f"{name}:{i}: {s}")
+    return out
+
+
+_unpinned = [s for _n in _SORT_SCRIPTS for s in _unpinned_sorts(_n)]
+ok(_unpinned == [],
+   "P10.19 every sort in manifest.sh, release.sh and negative_control.sh is pinned to LC_ALL=C "
+   "— the register asked for all three at once: the manifest sort is the one measured changing "
+   "its answer, and the two `sort -g` predecessor selections are the same construction",
+   f"unpinned: {_unpinned}")
+
+# AND EXECUTED, because "LC_ALL=C is present" is a spelling check. `sort` IS the locale-sensitive
+# component, so the two collations are supplied by a `sort` on PATH that reads the locale the way
+# POSIX says to (LC_ALL, then LC_COLLATE, then LANG — that precedence is the standard's own rule,
+# not a fallback for a missing input) and orders by codepoint under C and by an
+# en_US.UTF-8-style key — punctuation and case not primary — under anything else. Only en_US and
+# C are installed on the machines this was measured on, and neither is guaranteed here, so the
+# collation is carried by the shim rather than by a locale that may not exist.
+_SORT_SHIM = (
+    "#!/usr/bin/env python3\n"
+    "import os, sys\n"
+    "loc = None\n"
+    "for _v in ('LC_ALL', 'LC_COLLATE', 'LANG'):\n"
+    "    if os.environ.get(_v):\n"
+    "        loc = os.environ[_v]; break\n"
+    "lines = sys.stdin.read().split('\\n')\n"
+    "if lines and lines[-1] == '':\n"
+    "    lines.pop()\n"
+    "if loc is None or loc.split('.')[0].upper() in ('C', 'POSIX'):\n"
+    "    lines.sort(key=lambda s: s.encode())\n"
+    "else:\n"
+    "    lines.sort(key=lambda s: (''.join(c for c in s.lower() if c.isalnum()), s))\n"
+    "sys.stdout.write(''.join(l + '\\n' for l in lines))\n")
+_NAMES1019 = {"SKILL.md": "> **Version v90**\n\nanchor\n",
+              "pipeline/a-c.py": "def c(): return 1\n",
+              "pipeline/aB.py": "def b(): return 2\n",
+              "pipeline/a_b.py": "def ab(): return 3\n",
+              "pipeline/ab.py": "def a(): return 4\n"}
+_t1019 = tempfile.mkdtemp()
+try:
+    _shimdir = os.path.join(_t1019, "shim")
+    os.makedirs(_shimdir)
+    _shim = os.path.join(_shimdir, "sort")
+    open(_shim, "w").write(_SORT_SHIM)
+    os.chmod(_shim, 0o755)
+
+    def _run1019(script_args, lang, stdin=None):
+        env = dict(os.environ)
+        for _v in ("LC_ALL", "LC_COLLATE"):
+            env.pop(_v, None)
+        env["LANG"] = lang
+        env["PATH"] = _shimdir + os.pathsep + env["PATH"]
+        return _sp.run(script_args, capture_output=True, text=True, env=env, input=stdin,
+                       timeout=120)
+
+    # THE CONTROL FIRST. If the shim does not actually reorder, everything below passes for the
+    # reason nothing was ever tested — the denominator-goes-to-zero failure this pass is about.
+    _feed = "\n".join("./" + k for k in _NAMES1019) + "\n"
+    _oc = _run1019([_shim], "C", stdin=_feed).stdout
+    _ou = _run1019([_shim], "en_US.UTF-8", stdin=_feed).stdout
+    ok(_oc != _ou and sorted(_oc.split()) == sorted(_ou.split()),
+       "P10.19 the two collations really do order one file list differently — the control, "
+       "without which the manifest comparison below would pass vacuously",
+       f"C={_oc.split()} en_US={_ou.split()}")
+
+    _pkg1019 = _mkpkg(_t1019, "stock-analysis-v90", _NAMES1019)
+    _m1 = _run1019(["bash", os.path.join(HERE, "scripts", "manifest.sh"), _pkg1019], "C")
+    _m2 = _run1019(["bash", os.path.join(HERE, "scripts", "manifest.sh"), _pkg1019],
+                   "en_US.UTF-8")
+    _changed = [a for a, b in zip(_m1.stdout.split("\n"), _m2.stdout.split("\n")) if a != b]
+    ok(_m1.returncode == 0 and _m2.returncode == 0 and _m1.stdout.strip() != ""
+       and _m1.stdout == _m2.stdout,
+       "P10.19 ONE package fingerprinted under two collations produces ONE manifest, byte for "
+       "byte — it used to produce two orderings of the same lines, and the loop consumes this "
+       "by `diff`, so an UNCHANGED package reported as changed and the pass read 'not clean'",
+       f"{len(_changed)} lines differ; rc={_m1.returncode}/{_m2.returncode}")
+    ok(sorted(_m1.stdout.split("\n")) == sorted(_m2.stdout.split("\n"))
+       and len(_m1.stdout.strip().split("\n")) == len(_NAMES1019),
+       "P10.19 and both runs carry the SAME LINES and one line per file — which is why the "
+       "defect was invisible to anything that hashed the sorted content: same 80 lines, same "
+       "21fbf5e04d2fee39ff539bad01a7e7cb, 14 lines 'changed'",
+       f"{len(_m1.stdout.strip().split(chr(10)))} lines vs {len(_NAMES1019)} files")
+finally:
+    shutil.rmtree(_t1019, ignore_errors=True)
+
+
+print("\n-- v68 / P10.20: the build must be REPRODUCIBLE, and the printed sha256 an identity")
+# THE SUITE'S OWN FINDING WAS THAT NOTHING IN THE ELEVEN SUITES BUILDS TWICE AND COMPARES. This
+# does. `cp -rL` reset every mtime to the build instant and `zip -qr` stored it, so two builds of
+# a byte-identical tree produced two different packages — measured at e1288d912d00cd02 against
+# 8a6e79f397d9819c, identical sizes of 991822, identical entry set and order, ALL FILE CONTENTS
+# IDENTICAL, and 90 of 90 entries differing only in stored mtime. Rule 219 gates the ARTIFACT;
+# an artifact whose name cannot be re-derived from the tree it came from cannot be verified by
+# rebuilding it.
+_BP1020 = _re.search(r"# --- BEGIN build_package.*?# --- END build_package ---", _rs, _re.S)
+ok(_BP1020 is not None,
+   "P10.20 release.sh carries an EXTRACTABLE build_package — the build path stood open inside "
+   "step 3 and no suite had ever executed it, which is precisely why it went eleven releases "
+   "storing the wall clock")
+
+
+def _build_harness():
+    """release.sh's build path as a runnable fragment. The marked function when there is one;
+    otherwise the step-3 region lifted verbatim, which is how the P10.20 measurement was taken —
+    a test that could only run against the fixed script would prove nothing about the defect."""
+    pro = ('set -uo pipefail\n'
+           'fail() { echo "  BUILD ABORTED — $1" >&2; exit 1; }\n'
+           'TREE="$1"; VER="$2"; STAGE="$3"; STAGED="$4"; PKG="$4"; STAGEDIR=""\n')
+    if _BP1020 is not None:
+        return pro + _BP1020.group(0) + '\nbuild_package "$TREE" "$VER" "$STAGE" "$STAGED"\n'
+    i = _rs.find("3. build")
+    j = _rs.find('echo "   built', i)
+    if i == -1 or j == -1:
+        return ""
+    return pro + _rs[i:j]
+
+
+def _build_once(dest, tz, ver, stage):
+    """One build, in one time zone. POSIX TZ strings, not zone names: tzdata need not be
+    installed for this to be two different local times."""
+    h = tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False)
+    h.write(_build_harness())
+    h.close()
+    env = dict(os.environ)
+    env["TZ"] = tz
+    try:
+        r = _sp.run(["bash", h.name, HERE, ver, stage, dest], capture_output=True, text=True,
+                    env=env, timeout=600)
+    finally:
+        os.unlink(h.name)
+    import hashlib
+    d = hashlib.sha256(open(dest, "rb").read()).hexdigest() if os.path.exists(dest) else ""
+    return r, d
+
+
+_VER1020 = "v67"
+_t1020 = tempfile.mkdtemp()
+try:
+    _d1, _d2 = os.path.join(_t1020, "one.skill"), os.path.join(_t1020, "two.skill")
+    _s1, _s2 = os.path.join(_t1020, "s1"), os.path.join(_t1020, "s2")
+    os.makedirs(_s1); os.makedirs(_s2)
+    # Two time zones, 7 hours apart. zip converts the mtime to LOCAL time for the DOS stamp it
+    # stores, so under the old build these two differ EVERY TIME rather than only when the two
+    # builds straddle a two-second DOS tick — the defect, made deterministic instead of flaky.
+    _r1, _h1 = _build_once(_d1, "UTC0", _VER1020, _s1)
+    _r2, _h2 = _build_once(_d2, "XXX-07", _VER1020, _s2)
+    ok(_r1.returncode == 0 and _r2.returncode == 0 and os.path.exists(_d1),
+       "P10.20 release.sh's build path runs standalone over THIS tree, twice",
+       f"rc={_r1.returncode}/{_r2.returncode} {_r1.stderr.strip()[-200:]}")
+    _n1 = zipfile.ZipFile(_d1).infolist() if os.path.exists(_d1) else []
+    _n2 = zipfile.ZipFile(_d2).infolist() if os.path.exists(_d2) else []
+    ok(len(_n1) > 50 and any(i.filename == "stock-analysis/SKILL.md" for i in _n1),
+       "P10.20 and it built a REAL package — an identity bought by shipping nothing would "
+       "match itself perfectly", f"{len(_n1)} entries")
+    ok(_h1 != "" and _h1 == _h2,
+       "P10.20 TWO BUILDS OF ONE TREE ARE ONE PACKAGE, byte for byte. They were two: the sha256 "
+       "release.sh prints was a BUILD-TIME STAMP that could not be re-derived from the tree it "
+       "was built from, so a shipped .skill could not be verified by rebuilding it",
+       f"{_h1[:16]} vs {_h2[:16]}")
+    # The stored mtime is DERIVED FROM THE VERSION: 1980-01-01T00:00:00Z plus one day per tenth
+    # of a version. v67 -> 670 days -> 1981-11-01. Nothing here reads the clock.
+    import time as _time1020
+    _epoch1020 = 315532800 + 86400 * (67 * 10)
+    _want1020 = _time1020.gmtime(_epoch1020)[:6]
+    _wrong = sorted({i.date_time for i in _n1} - {_want1020})
+    ok(_n1 and _wrong == [],
+       f"P10.20 every entry stores {_want1020}, the epoch DERIVED from {_VER1020} — every entry "
+       f"used to store the build instant, which is what made 90 of 90 entries differ between "
+       f"two builds of one tree", f"other stamps: {_wrong[:3]}")
+    ok(_n1 and all(i.extra == b"" for i in _n1),
+       "P10.20 and no entry carries an extra field — `zip -X` drops the extended timestamp AND "
+       "the uid/gid, so the package does not carry a second clock reading or the identity of "
+       "the account that built it",
+       str([i.filename for i in _n1 if i.extra != b""][:3]))
+    _order = [i.filename for i in _n1]
+    ok(_order == sorted(_order, key=lambda s: s.rstrip("/").encode()),
+       "P10.20 entries are in LC_ALL=C byte order, not readdir order — the same ambient-"
+       "collation hazard as P10.19, one layer down inside the archive",
+       str(_order[:5]))
+    ok(_n1 and [(i.filename, i.CRC, i.file_size) for i in _n1]
+       == [(i.filename, i.CRC, i.file_size) for i in _n2],
+       "P10.20 and the two packages agree entry for entry on name, CRC and size — the identity "
+       "is of the CONTENTS, not of an empty container")
+finally:
+    shutil.rmtree(_t1020, ignore_errors=True)
+
+# A VERSION THE EPOCH CANNOT BE DERIVED FROM IS REFUSED. Falling back to the clock here would
+# restore the defect silently, on exactly the build that had something odd about its name.
+if _BP1020 is not None:
+    _h1020 = tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False)
+    _h1020.write("set -uo pipefail\n" + _BP1020.group(0) + '\nzip_epoch "$1"\n')
+    _h1020.close()
+    try:
+        _good = _sp.run(["bash", _h1020.name, "v67"], capture_output=True, text=True)
+        _minor = _sp.run(["bash", _h1020.name, "v67.1"], capture_output=True, text=True)
+        _bad = _sp.run(["bash", _h1020.name, "v6a"], capture_output=True, text=True)
+    finally:
+        os.unlink(_h1020.name)
+    ok(_good.returncode == 0 and _good.stdout == str(315532800 + 86400 * 670)
+       and _minor.returncode == 0 and _minor.stdout == str(315532800 + 86400 * 671),
+       "P10.20 the epoch is a pure function of the version — v67 and v67.1 land one day apart "
+       "and both re-derive from the package FILENAME C7 already parses",
+       f"v67={_good.stdout!r} v67.1={_minor.stdout!r}")
+    ok(_bad.returncode != 0 and "v6a" in _bad.stderr,
+       "P10.20 and a version it cannot parse ABORTS, naming the version — a fallback to the "
+       "wall clock would put the unreproducible build back with nobody told",
+       f"rc={_bad.returncode} {_bad.stderr.strip()[-120:]}")
+else:
+    ok(False, "P10.20 no build_package block to check the epoch derivation against")
+    ok(False, "P10.20 no build_package block to check the unparsable-version refusal against")
 
 print(f"\n  test_regression: {P}/{P+F}")
 sys.exit(1 if F else 0)

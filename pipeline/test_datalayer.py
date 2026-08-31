@@ -1017,7 +1017,11 @@ ok(isinstance(_wn[1], RuntimeError)
    "COMPLETED episode's depth and rule 40c's trough reads the same pool, so it REFUSES instead",
    f"{_wn[0]!r} {type(_wn[1]).__name__ if _wn[1] else None}: {str(_wn[1])[:160]}")
 _wc, err = call(lambda: DD.episodes(WD, WP, company_leg_only=True))
-_wx, err2 = call(lambda: DD.exclusions())
+# v67 / P10.18: this read `DD.exclusions()` — the bare, unkeyed read. By this point in the suite a
+# dozen other subjects have run episodes(), and the receipt of the last of them is exactly what the
+# unkeyed read used to hand back; the series is named now, which is what makes this assertion about
+# THIS run. The assertion itself is P9.10's, unchanged.
+_wx, err2 = call(lambda: DD.exclusions(WD, WP))
 ok(err is None and err2 is None and _wx is not None
    and any(b["depth"] < -0.25 and b["market_leg"] is None for b in _wx),
    "P9.10  and the caller who STATES the pool is company-leg-only gets it, with the undecided "
@@ -1471,6 +1475,292 @@ raises(lambda: _REAL_FILING_FILES(FIXCIK, "0000-26-0009"), RuntimeError,
        "that still raises in the words it was given in v32",
        "BOTH index.json and -index.htm returned nothing")
 E._get = _real_eget
+
+
+# ---------------------------------------------------------------- P10.14 · the SECOND discount-rate leg
+print("\n-- P10.14 · ff_industry_beta had no as_of at all, and its zips were cached under no date")
+# NO SUITE IN THE CORPUS EXECUTED ff_industry_beta — test_regression.py:32,726 assert only that its
+# NAME appears as a token in the prose — so this block executes it, offline, on two synthetic
+# Kenneth French zips carrying a real regime change 0.80 -> 1.60 at 2024-07-01.
+import zipfile as _zf                                     # noqa: E402 — fixture construction only
+_FFDIR = tempfile.mkdtemp(prefix="test_ff_")
+
+
+def _ff_days(a, b):
+    out, cur = [], a
+    while cur <= b:
+        if cur.weekday() < 5: out.append(cur)
+        cur += dt.timedelta(days=1)
+    return out
+
+
+def _ff_rows(a, b, switch=dt.date(2024, 7, 1), b0=0.80, b1=1.60):
+    """[(YYYYMMDD, Mkt-RF, VW industry total return, EW industry total return)], RF = 0.010."""
+    rows, x = [], 987654321
+    for d in _ff_days(a, b):
+        x = (1103515245 * x + 12345) % 2147483648
+        mkt = ((x >> 7) % 2001 - 1000) / 1000.0            # -1.00 .. +1.00 (percent per day)
+        x = (1103515245 * x + 12345) % 2147483648
+        eps = ((x >> 7) % 401 - 200) / 1000.0              # idiosyncratic, so R2 < 1
+        bt = b0 if d < switch else b1
+        rows.append((d.strftime("%Y%m%d"), mkt, bt * mkt + eps + 0.010, 1.25 * mkt + eps + 0.010))
+    return rows
+
+
+def _ff_zips(rows, tag):
+    """(industry zip path, factor zip path) in French's own layout."""
+    ind = [" This file was created by CMPT_IND_RETS using the 202608 CRSP database.", "",
+           "  Average Value Weighted Returns -- Daily"]
+    ind.append(",Agric,Softw,Util")
+    for d, mkt, vw, ew in rows: ind.append(f"{d}, {vw:8.4f}, {vw:8.4f}, {vw:8.4f}")
+    ind += ["", "  Average Equal Weighted Returns -- Daily", ",Agric,Softw,Util"]
+    for d, mkt, vw, ew in rows: ind.append(f"{d}, {ew:8.4f}, {ew:8.4f}, {ew:8.4f}")
+    fac = ["This file was created by CMPT_ME_BEME_RETS.", "", ",Mkt-RF,SMB,HML,RF"]
+    for d, mkt, vw, ew in rows: fac.append(f"{d}, {mkt:8.4f}, 0.01, 0.02, 0.010")
+    pi = os.path.join(_FFDIR, f"ind_{tag}.zip"); pf = os.path.join(_FFDIR, f"fac_{tag}.zip")
+    with _zf.ZipFile(pi, "w") as z: z.writestr("49_Industry_Portfolios_Daily.CSV", "\n".join(ind))
+    with _zf.ZipFile(pf, "w") as z: z.writestr("F-F_Research_Data_Factors_daily.CSV", "\n".join(fac))
+    return pi, pf
+
+
+_FF_CURRENT = _ff_zips(_ff_rows(dt.date(2019, 1, 1), dt.date(2026, 8, 28)), "cur")
+_FF_JUN2024 = _ff_zips(_ff_rows(dt.date(2019, 1, 1), dt.date(2024, 6, 28)), "jun24")   # the box that
+_FF_BOX = list(_FF_CURRENT)                                          # last fetched in June 2024
+_FF_ASKED = []
+
+
+def _ff_get_path(url, name, expect=None):
+    _FF_ASKED.append(name)
+    return _FF_BOX[0] if "49_Industry" in url else _FF_BOX[1]
+
+
+M._get_path = _ff_get_path
+_FF_ASKED.clear()
+bT0, err = call(lambda: M.ff_industry_beta("Softw", 5, "2024-06-30"))
+ok(err is None and bT0 is not None and bT0["end"] == "20240628"
+   and abs(bT0["value_weighted"]["beta"] - 0.802) < 0.02 and bT0["value_weighted"]["n"] == 1306,
+   "P10.14 ff_industry_beta(name, years, as_of) ends its window AT T0 — 20240628, VW beta ~0.802 on "
+   "n=1306. It took NO as_of at all: `stop = end or max(vw_d)` bounded the regression at the last "
+   "date in whatever Kenneth French zip was on the box, so a backtest at T0 regressed the industry "
+   "beta over data running PAST ITS OWN AS-OF DATE, in the second leg sources.COMPOSITES composes "
+   "beta_industry from", f"{err!r} {bT0 and (bT0['end'], round(bT0['value_weighted']['beta'], 4), bT0['value_weighted']['n'])}")
+bNOW, err = call(lambda: M.ff_industry_beta("Softw", 5, "2026-08-28"))
+ok(err is None and bNOW is not None and bNOW["end"] == "20260828"
+   and abs(bNOW["value_weighted"]["beta"] - 1.146) < 0.03 and bNOW["value_weighted"]["n"] == 1305,
+   "P10.14 and the SAME zip at as_of 2026-08-28 gives 20260828 / ~1.146 on n=1305 — which is what "
+   "the old documented call ff_industry_beta('Softw', 5) returned FOR A 2024 BACKTEST: 0.344 of "
+   "beta, in a rulebook whose own materiality threshold at valuation.md:345 is 0.03",
+   f"{err!r} {bNOW and (bNOW['end'], round(bNOW['value_weighted']['beta'], 4), bNOW['value_weighted']['n'])}")
+ok(err is None and bT0 is not None and bNOW is not None
+   and abs(bNOW["value_weighted"]["beta"] - bT0["value_weighted"]["beta"]) > 0.30,
+   "P10.14 the two as-ofs are 0.30+ of beta apart — the regime change at 2024-07-01 is exactly the "
+   "future the unanchored window was reading",
+   f"{bT0 and round(bT0['value_weighted']['beta'], 4)} {bNOW and round(bNOW['value_weighted']['beta'], 4)}")
+_ffmiss = call(lambda: M.ff_industry_beta("Softw", 5))[1]
+ok(isinstance(_ffmiss, ValueError) and getattr(_ffmiss, "code", None) == "macro.ff_as_of_missing",
+   "P10.14 the old documented call ff_industry_beta('Softw', 5) RAISES a CODED refusal naming as_of "
+   "— it used to return a beta measured past the caller's own as-of date, and an unclassified raise "
+   "cannot be routed by interventions.Handler",
+   f"{type(_ffmiss).__name__ if _ffmiss else None}: {getattr(_ffmiss, 'code', None)!r}")
+ok(_FF_ASKED[:2] == ["ff49_202406.zip", "ff_factors_202406.zip"],
+   "P10.14 SECOND LIMB: the two zips are cached KEYED BY THE AS-OF MONTH, as the sibling "
+   "treasury_series keys ust_{month}.xml — they were cached as ff49.zip / ff_factors.zip, keyed by "
+   "NOTHING and validated on the PK magic alone, so max(vw_d) was a function of when this box last "
+   "fetched and the same call at the same as_of returned two betas on two boxes", f"{_FF_ASKED[:4]}")
+_FF_BOX[0], _FF_BOX[1] = _FF_JUN2024                    # a box whose French zips date from Jun-2024
+bBOX, err = call(lambda: M.ff_industry_beta("Softw", 5, "2024-06-30"))
+ok(err is None and bBOX is not None and bT0 is not None
+   and bBOX["end"] == bT0["end"] and bBOX["value_weighted"] == bT0["value_weighted"],
+   "P10.14 and a box holding the Jun-2024 zip returns the IDENTICAL beta at the same as_of as a box "
+   "holding the current one — that is the whole determinism claim, and it is what the date-less "
+   "cache could not make", f"{err!r} {bBOX and (bBOX['end'], round(bBOX['value_weighted']['beta'], 4))}")
+_ffstale = call(lambda: M.ff_industry_beta("Softw", 5, "2026-08-28"))[1]
+ok(isinstance(_ffstale, RuntimeError)
+   and getattr(_ffstale, "code", None) == "macro.ff_zip_stale_for_as_of",
+   "P10.14 and that same stale zip asked for a 2026 as_of RAISES rather than regressing a window "
+   "that ends two years early while reading as one that ends at as_of — a window truncated by the "
+   "CACHE reads exactly like one truncated by the market (P8.72's standard, at the second leg)",
+   f"{type(_ffstale).__name__ if _ffstale else None}: {getattr(_ffstale, 'code', None)!r}")
+_FF_BOX[0], _FF_BOX[1] = _FF_CURRENT
+
+
+# ---------------------------------------------------------------- P10.15 / P10.16 · sched13
+print("\n-- P10.15 · sched13 was the fourth windowed EDGAR function and the only one with no as_of")
+def _sc13(name, pct, shares, event, purpose):
+    return ('<?xml version="1.0"?><edgarSubmission><formData><coverPageHeader>'
+            f"<reportingPersonName>{name}</reportingPersonName>"
+            f"<percentOfClass>{pct}</percentOfClass><aggregateAmountOwned>{shares}</aggregateAmountOwned>"
+            f"<eventDateRequiringFilingOfThisStatement>{event}</eventDateRequiringFilingOfThisStatement>"
+            f"<purposeOfTransaction>{purpose}</purposeOfTransaction>"
+            "</coverPageHeader></formData></edgarSubmission>")
+
+
+FIX["9001-26-0001_sc13.xml"] = _sc13("BLUEBIRD PARTNERS LP", "4.9", "9000000", "2026-02-28",
+                                     "Held for investment. PASSIVE; the Reporting Person has no plans or proposals.")
+FIX["9001-26-0002_sc13.xml"] = _sc13("BLUEBIRD PARTNERS LP", "11.4", "21000000", "2026-06-15",
+                                     "The Reporting Person intends to seek BOARD REPRESENTATION and a sale of the company.")
+FILES["9001-26-0001"] = ["9001-26-0001-index.htm", "sc13.xml"]
+FILES["9001-26-0002"] = ["9001-26-0002-index.htm", "sc13.xml"]
+# ASCENDING, which is what the EARLY RETURN in submissions() hands back untouched: `recent` already
+# reaches past `since`, so no shard walk and no reverse sort. This is the payload P9.24 installed to
+# break the same assumption at the sibling site.
+_SC_ASC = dict(
+    form=["SC 13D/A", "SC 13D/A"],
+    filingDate=["2026-03-02", "2026-06-20"],
+    accessionNumber=["9001-26-0001", "9001-26-0002"],
+    primaryDocument=["sc13.xml", "sc13.xml"],
+    reportDate=["2026-03-02", "2026-06-20"],
+    items=["", ""])
+_SC_DESC = {k: list(reversed(v)) for k, v in _SC_ASC.items()}
+_use_sub(_SC_ASC)
+raises(lambda: E.sched13(FIXCIK, "2026-03-02"), TypeError,
+       "P10.15 sched13(cik, since) RAISES with no as_of — form4s, mar_article19 and mar_governance "
+       "all run their window through _window(), and sched13 filtered on `s['date'] >= since` and "
+       "NOTHING ELSE: no upper bound at all, so the one source data-sources.md:317 pins for 13D/13G "
+       "holders and sources.py:479 pins for activism was not even CAPABLE of being fenced at T0")
+s13, err = call(lambda: E.sched13(FIXCIK, "2026-03-02", "2026-04-01"))
+ok(err is None and len(s13 or []) == 1 and s13[0]["filed"] == "2026-03-02"
+   and s13[0]["pct"] == ["4.9"] and s13[0]["shares"] == ["9000000"] and "PASSIVE" in s13[0]["purpose"],
+   "P10.15 at T0=2026-04-01 the record is the 4.9% PASSIVE stake — it returned the 2026-06-20 "
+   "filing, 11.4%, 21,000,000 shares and 'intends to seek BOARD REPRESENTATION': an activist stake "
+   "that did not exist until eleven weeks AFTER the run's own as-of date, with no argument "
+   "available to exclude it",
+   f"{err!r} {[(r['filed'], r['pct'], r['purpose'][:40]) for r in (s13 or [])]}")
+ok(err is None and [r["filed"] for r in (s13 or []) if r["filed"] > "2026-04-01"] == [],
+   "P10.15 and the post-T0 leak list is EMPTY where it used to be ['2026-06-20']",
+   f"{[r['filed'] for r in (s13 or [])]}")
+_asc, err = call(lambda: E.sched13(FIXCIK, "2026-03-02", "2026-06-30"))
+_use_sub(_SC_DESC)
+_desc, err2 = call(lambda: E.sched13(FIXCIK, "2026-03-02", "2026-06-30"))
+ok(err is None and err2 is None and len(_asc or []) == 1 and _asc == _desc
+   and _asc[0]["filed"] == "2026-06-20" and _asc[0]["pct"] == ["11.4"]
+   and "BOARD REPRESENTATION" in _asc[0]["purpose"],
+   "P10.16 the latest-per-filer reduction TAKES A MAX — `if k not in seen: seen[k] = s` is 'latest' "
+   "only if submissions() returns newest-first, which only the shard path guarantees. On one "
+   "payload with the early return taken and ONLY the row order differing, ascending gave SC 13D/A "
+   "2026-03-02, 4.9%, 9,000,000 shares, 'Held for investment. PASSIVE' and the same payload "
+   "reversed gave 2026-06-20, 11.4%, 21,000,000 shares, 'BOARD REPRESENTATION': the activism record "
+   "read passive or activist according to EDGAR's array order. P9.24 fixed this at the sibling site "
+   "and left this one",
+   f"{err!r} {err2!r} ASC={[(r['filed'], r['pct']) for r in (_asc or [])]} "
+   f"DESC={[(r['filed'], r['pct']) for r in (_desc or [])]}")
+FIX["sub_320193.json"] = _SUB_SAVE
+
+
+# ---------------------------------------------------------------- P10.17 · which exhibit is the anchor
+print("\n-- P10.17 · the year-1 guidance anchor was chosen by list position, twice over")
+_GUID = "<html><body><p>FY2026 guidance: EPS $4.10-$4.20</p></body></html>"
+_SLID = "<html><body><p>Supplemental slides. No guidance in this exhibit</p></body></html>"
+FIX["9002-26-0001_ex99-1.htm"] = _GUID
+FIX["9002-26-0001_ex99-2.htm"] = _SLID
+FILES["9002-26-0001"] = ["ex99-1.htm", "ex99-2.htm"]
+_x1 = call(lambda: E.exhibit_text(FIXCIK, "9002-26-0001"))
+FILES["9002-26-0001"] = ["ex99-2.htm", "ex99-1.htm"]
+_x2 = call(lambda: E.exhibit_text(FIXCIK, "9002-26-0001"))
+ok(isinstance(_x1[1], RuntimeError) and isinstance(_x2[1], RuntimeError)
+   and "TIED" in str(_x1[1]) and str(_x1[1]) == str(_x2[1]),
+   "P10.17 the ex99-1.htm / ex99-2.htm pair TIES on exhibit_text's sort key (both carry '99', both "
+   "length 10) and the tie is REFUSED in the same words whichever order the index route served — "
+   "the sort fell through to insertion order, so ['ex99-1.htm','ex99-2.htm'] read 'FY2026 guidance: "
+   "EPS $4.10-$4.20' and ['ex99-2.htm','ex99-1.htm'] read 'Supplemental slides. No guidance in this "
+   "exhibit' off the same accession",
+   f"{str(_x1[0])[:60]!r}/{type(_x1[1]).__name__ if _x1[1] else None} "
+   f"{str(_x2[0])[:60]!r}/{type(_x2[1]).__name__ if _x2[1] else None}")
+_x3, err = call(lambda: E.exhibit_text(FIXCIK, "9002-26-0001", r"ex[-_]?99[-_]?1"))
+ok(err is None and "FY2026 guidance: EPS $4.10-$4.20" in (_x3 or ""),
+   "P10.17 (control) a caller who NAMES the exhibit in the pattern still gets it, from the same "
+   "list, in the same order — rule 221: the search SELECTS, the document VERIFIES",
+   f"{err!r} {str(_x3)[:80]!r}")
+_use_sub(dict(form=["8-K"], filingDate=["2026-07-15"], accessionNumber=["9002-26-0001"],
+              primaryDocument=["a8k.htm"], reportDate=["2026-07-15"], items=["2.02,9.01"]))
+_l17 = call(lambda: E.latest_results_8k(FIXCIK, "2026-07-01", "2026-07-31"))
+ok(isinstance(_l17[1], RuntimeError) and "TIED" in str(_l17[1]) and "year-1 guidance anchor" in str(_l17[1]),
+   "P10.17 and THE FUNCTION THAT LOCATES THE YEAR-1 GUIDANCE ANCHOR refuses the same tie — it "
+   "returned files[0] of an UNSORTED filter, so it did not even apply the ranking its sibling "
+   "applies, and P4.20's whole point is that this is the anchor",
+   f"{_l17[0]!r} {type(_l17[1]).__name__ if _l17[1] else None}: {str(_l17[1])[:120]}")
+FIX["sub_320193.json"] = _SUB_SAVE
+# The ORDER limb, driven through the REAL filing_files: one accession, the two index routes.
+_IDXJSON = json.dumps(dict(directory=dict(item=[dict(name="9002-26-0001-index.htm"),
+                                                dict(name="ex99-2.htm"), dict(name="ex99-1.htm")])))
+_ONLYWRAP = json.dumps(dict(directory=dict(item=[dict(name="9002-26-0001-index.htm")])))
+_ACCDIR17 = "/Archives/edgar/data/320193/" + "9002-26-0001".replace("-", "")
+_IDXHTM = (f'<html><a href="{_ACCDIR17}/ex99-2.htm">EX-99.2</a>'
+           f'<a href="{_ACCDIR17}/ex99-1.htm">EX-99.1</a></html>')
+_json_body = [_IDXJSON]
+
+
+def _idx_get(url, name=None, expect=None):
+    p = os.path.join(TMP, "p1017.json" if url.endswith(".json") else "p1017.htm")
+    open(p, "w", encoding="utf-8").write(_json_body[0] if url.endswith(".json") else _IDXHTM)
+    return p
+
+
+_save_eget, E._get = E._get, _idx_get
+_route_json = call(lambda: _REAL_FILING_FILES(FIXCIK, "9002-26-0001"))
+_json_body[0] = _ONLYWRAP                       # index.json LAGS (the v32 case, BSX, confirmed twice)
+_route_htm = call(lambda: _REAL_FILING_FILES(FIXCIK, "9002-26-0001"))
+E._get = _save_eget
+_ex_json = [n for n in (_route_json[0] or []) if n.startswith("ex99")]
+_ex_htm = [n for n in (_route_htm[0] or []) if n.startswith("ex99")]
+ok(_route_json[1] is None and _route_htm[1] is None and _ex_json == _ex_htm
+   and _ex_json == ["ex99-1.htm", "ex99-2.htm"],
+   "P10.17 ORDER LIMB: one accession, the two index routes, ONE order — the index.json route "
+   "preserved EDGAR's array order ['ex99-2.htm','ex99-1.htm'] while the -index.htm fallback "
+   "returned sorted({...}), so the same filing came back in two orders according to whether "
+   "index.json had lagged, and the tied exhibit choice fell straight through to it",
+   f"json={_route_json!r} htm={_route_htm!r}")
+
+
+# ---------------------------------------------------------------- P10.18 · the receipt keyed by nothing
+print("\n-- P10.18 · the blind-exclusion receipt was ONE module global for every subject")
+def _sawtooth(n_dips, deepest, start):
+    """`n_dips` completed episodes, each shallower than the 20% floor, the first `deepest`."""
+    px = [100.0] * 80                                   # enough history for a measurable sigma3
+    for i in range(n_dips):
+        d = deepest if i == 0 else 0.06 + 0.002 * i
+        px += [100.0 * (1 - d)] * 3 + [100.0] * 5
+    return _weekdays(start, len(px)), px
+
+
+AD, AP = _sawtooth(18, 0.1284, dt.date(2019, 1, 2))
+CD, CP = _sawtooth(30, 0.0900, dt.date(2019, 2, 4))
+_ea, erra = call(lambda: DD.episodes(AD, AP))
+_xa, errxa = call(lambda: DD.exclusions(AD, AP))
+ok(erra is None and errxa is None and len(_xa or []) == 18
+   and abs(min(b["depth"] for b in _xa) + 0.1284) < 1e-9,
+   "P10.18 subject A's blind-exclusion receipt is 18 episodes, deepest -0.1284",
+   f"{erra!r} {errxa!r} {None if _xa is None else (len(_xa), round(min(b['depth'] for b in _xa), 4))}")
+_ec, errc = call(lambda: DD.episodes(CD, CP))
+_xc, errxc = call(lambda: DD.exclusions(CD, CP))
+_xa2, errxa2 = call(lambda: DD.exclusions(AD, AP))
+ok(errc is None and errxc is None and errxa2 is None and len(_xc or []) == 30 and len(_xa2 or []) == 18,
+   "P10.18 subject C records 30 and A STILL reads 18 — LAST_EXCLUSIONS was a bare module global "
+   "overwritten by every episodes() call, so re-reading A's receipt as a caller writing A's memo "
+   "would returned C's 30. SKILL.md's description explicitly covers 'any request ranking two or "
+   "more stocks', so two subjects in one process is a designed-for case",
+   f"{errc!r} {errxc!r} {errxa2!r} C={len(_xc or [])} A={len(_xa2 or [])}")
+CBD, CBP = list(CD), [100.0 - 0.02 * i for i in range(len(CD))]      # a benchmark that SPANS C
+_ecb, errcb = call(lambda: DD.episodes(CD, CP, CBD, CBP, bench_bar=0.05))
+_xcb, errxcb = call(lambda: DD.exclusions(CD, CP))
+_xa3, errxa3 = call(lambda: DD.exclusions(AD, AP))
+ok(errcb is None and errxcb is None and errxa3 is None and _xcb == [] and len(_xa3 or []) == 18,
+   "P10.18 THE DANGEROUS DIRECTION: C analysed WITH a benchmark has nothing blind, and A's memo "
+   "then read drawdowns.exclusions() -> [] — a CLEAN RECEIPT FOR AN UNCLEAN RUN, asserting 'no "
+   "episode was undecided' for a run that had 18. That is exactly what P9.10's third limb was built "
+   "to make impossible, and px_receipt (which this docstring cites) is keyed (symbol, years, field) "
+   "for the same reason",
+   f"{errcb!r} {errxcb!r} {errxa3!r} C={_xcb!r} A={len(_xa3 or [])}")
+_amb = call(lambda: DD.exclusions())[1]
+ok(isinstance(_amb, RuntimeError) and getattr(_amb, "code", None) == "drawdowns.exclusion_receipt_ambiguous",
+   "P10.18 an UNKEYED read with more than one run on record is a coded refusal, not the last run's "
+   "receipt — naming the series is how the caller says whose memo this is",
+   f"{type(_amb).__name__ if _amb else None}: {getattr(_amb, 'code', None)!r}")
+_unrun = call(lambda: DD.exclusions(AD, list(AP[:-1]) + [AP[-1] + 1.0]))[1]
+ok(isinstance(_unrun, RuntimeError) and getattr(_unrun, "code", None) == "drawdowns.no_exclusion_receipt",
+   "P10.18 and a series episodes() never ran on is an ABSENT receipt, distinguishable from an empty "
+   "one — public_px.px_receipt's standard, which this function's own docstring already cited",
+   f"{type(_unrun).__name__ if _unrun else None}: {getattr(_unrun, 'code', None)!r}")
 
 
 print(f"\n  test_datalayer: {P}/{P+F}")
