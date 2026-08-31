@@ -1,6 +1,122 @@
 # v17 — 2026-08-25 — The owner-delivery build (ADBE session; owner-set preferences)
 
 
+## v67 — 2026-08-31 · A check that could not run is not a check that passed
+
+**Pass 6, lens L2 — failure modes and silent defaults.** Five auditors over disjoint file groups,
+one question: where does a MISSING input produce a NUMBER, or a check produce a PASS, instead of a
+RAISE? **62 confirmed defects, every one reproduced by execution before it was written down, 10
+BLOCKING. 60 are closed with a test that fails against the stashed original and passes against the
+fix; 2 are reserved to the owner and were not decided.**
+
+The haul divides three ways, and the middle one is what this lens is for.
+
+**1. Absent-key defaults.** `run()` read BOTH `probs` and `moves` with `.get`, so an inputs dict
+stating no probabilities at all reached `probabilities([])` and got back a full 25/50/25 prior.
+P4.7's `assert_distribution` guard was satisfied, because a fabricated prior IS a distribution.
+Measured on the shipped fixture: F1 4.8 with the run's own ledger, 6.0 without it, and pw6 crossing
+zero from -1.88% to +7.83%. Nothing in the output said the ledger had never been supplied.
+
+**2. Checks whose denominator can go to zero unnoticed.** This is the family, and it reaches
+everywhere:
+
+* `store()` cached an Alpha Vantage rate-limit note as a company's verified earnings record, because
+  V5 iterates `quarterlyEarnings` and an absent array yields an empty failure list — and an empty
+  failure list IS the clean verdict. SKILL.md:622 says `store()` refuses any record that fails that
+  identity; it was refusing nothing at all for ESTIMATES.
+* V7 then certified "constructions agree to 0.00%" on exactly those payloads: an unusable surprise
+  record became "no quarter has reported", so the hybrid equalled the est-only sum BY CONSTRUCTION.
+  `earnings=None` correctly records "not run"; a GARBAGE payload got a positive certification.
+* `per_share_identity` returned CLEAN after checking ZERO periods — an empty period intersection
+  leaves the loop unentered — so on real ORLY facts with the EPS starts shifted one day, the 15:1
+  convention break the check exists to catch was RELEASED.
+* V1's annual cross-check simply did not run on an absent or `"None"`-printed annual row, while the
+  sibling function raised on the identical input: P5.2's fix was applied to one and never carried to
+  the one `year1_anchor` calls.
+* `f1_engine.selftest()`'s C20 control set its predicate from a bare `except ValueError` over
+  fourteen nested `run()` calls, so it printed PASS on any inputs that raised for any other reason.
+* `constants.conformance_report()` had no floor on the selftest denominator, so `0 == 0` printed
+  PASS while naming all six controls; and a bad `SEC_CACHE` took a SKIP route that never sets
+  `ok = False`, silently removing the two rows that verify the v32 silent-`[]` guarantee.
+* An empty fixture replay reported CLEAN, because `not regressions and not value_moves` over a
+  zero-length loop is True. P5.7 blocked `fixtures=None`; it did not block `({}, {})`.
+* A raise naming no `klass` defaulted to STRUCTURAL — the value that PERMITS promotion — against
+  this module's own doctrine that STRUCTURAL vs JUDGMENT is decided at the raise site.
+
+**3. Three tests that defended the defect they watched.** This is the pass's real finding, and it is
+a failure mode nothing in the register's first eight parts describes.
+
+* `test_datalayer.py:496` asserted `all(company_leg or market_leg)` on `episodes()` called with no
+  benchmark. It passed only BECAUSE an unmeasurable benchmark scored `market_leg=False` — "could not
+  measure" recorded as "did not fire" — which is the defect.
+* The P4.2 split-guard fixture declared a 2:1 split against a -15% price gap, a move a 2:1 cannot
+  produce. It passed only because the declared factor was never checked against the observed
+  magnitude, which is the defect.
+* `test_receptivity.py` bound the percentile reading, then rebound that name to a revisions row, and
+  passed it as the percentile leg. The assertion that rule 200 awards full weight passed because the
+  combiner tested truthiness and never shape, which is the defect.
+
+A test written from the code's behaviour rather than from the rule cannot fail on that behaviour.
+
+**The gate.** Deleting the whole `REGISTRY['beta_industry']` pin from the shipped package passed C11
+clean — the Kenneth-French and Capital-IQ loss class C10 and C11 exist for. The deletion-marker
+excuse asked whether a marker sat within 200-300 characters of A MENTION of a token, not whether it
+NAMED it, and the registry limb searched the bare key. P8.82 fixed that shape on the function limb
+alone and asserted the others were safe. Residual on the real shipped corpus, before to after:
+numbered rules 19/56 to 7/56, C-clauses 5/22 to 0/22, registry keys 13/88 to 0/88, functions 18/213
+to 12/213. `compare()` also went from about four minutes to 1.3 seconds.
+
+C1 and C3 excused a whole LINE, and a line in this corpus is a paragraph — 2,900 characters at
+SKILL.md:588. 89 lines, 73,419 characters, **12.9% of the rulebook by character**, inside which
+neither check could fire; and this project's authoring style puts a correction note inside every
+corrected paragraph, so the un-gated passages were exactly the ones most likely to be edited next.
+Re-inserting the banned P8.66 phrasing there left C1 PASSING. Now a 200-character range, and 5.7% —
+200 measured against the five supersession excuses the corpus actually relies on, all of which
+survive it.
+
+C2 could not see EITHER TTM stamp leave its enumeration: four members where P6.5's canonical list is
+five, and a bare substring test, so `TTM` was satisfied by `TTM·BRIDGED`. P6.5 is marked FIXED with a
+SKILL.md probe, so C14 attested the prose half and the code half never shipped — P8.75's standard,
+a FIXED row with a live counter-example.
+
+**The specification, and doctrine 220.** `CONTRADICTIONS` had **no entry for rule 220 at all**, four
+releases after the doctrine shipped, so nothing in the gate could see the prose contradict it — C9
+audits the registry and reads no prose; C13 checks a pinned field's phase and provider and never asks
+whether prose names another. `references/data-sources.md` named a SECOND PROVIDER for six pinned
+fields, in the file a run reads first and in full at Phase 0, and forbade itself 87 lines later.
+`research.md` licensed web-searched betas at :43 and named them as its first prohibited example at
+:59. And `memo.md` was worse than either, because it is an INSTRUMENT: the pre-delivery checklist
+CERTIFIED a degraded source and the mandatory scorecard footer mandated printing the second provider
+used, with "Capital IQ substituted" as its worked example. A memo that NAMES its failover passed the
+checklist; one that STOPPED never reached the checklist at all, so the instrument could only ever
+certify the wrong branch. Rule 197 carried two live opposite dispositions seven lines apart, the
+losing one giving an anchor about twice the guide, and the clause that superseded it in v40 was
+never marked — the only passage of its kind in this corpus corrected without a strike. Four C1
+entries now stand behind these.
+
+**Two unmeasurable-equals-healthy defaults get a third state:** the leading-indicator cap on E could
+not fire on an issuer disclosing no forward demand metric, so the unmeasurable leg scored MAXIMALLY
+FAVOURABLE — the mirror of P4.5 — and survivability's ladder distinguished "inapplicable by
+construction" from "failing" but not from "unmeasurable", silently lifting the cap on Q.
+
+**Reserved to the owner and NOT decided** (section 5): the 218z maintenance-capex pin, where D&A as
+an unconditional proxy and a conditional four-step ladder are both live and the two bases differ by
+71% on one name; rule 40c's absent-episode default together with valuation.md's unanchored terminal
+margin, both deliberate and priced; and what rule 200's two-of-three vote does with fewer than three
+resolved reads, which also blocks one data-sources row. Each is registered with its cost measured,
+so the owner decides against numbers rather than against an argument.
+
+**Also registered, not carried in prose:** fifteen further rows opened during the fix itself,
+including a threshold this pass's own fix introduced (`REPORTED_BY_DAYS = 100`, derived from the
+SEC's filing deadlines, recorded so it cannot become a pinned construction nobody chose), the fourth
+turn of the P7.7/P8.55/P8.84 register-count-versus-rule-number family, and three caller-side halves
+in `harvest/` that no fixer owned.
+
+Suites: **898 checks across eleven files**, up from 691, all green with the network blocked.
+**256 tracked · 218 FIXED each naming a test that carries its probe · 38 OPEN (4 BLOCKING).**
+Weights unchanged: 0.70E + 0.30Q.
+
+
 ## v66 — 2026-08-31 · The gate runs on a machine that is not this one
 
 **P8.83, found by putting the gate in CI.** C5 runs each of its 39 mandated imports in a

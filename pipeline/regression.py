@@ -201,6 +201,23 @@ _RULE_BASE = re.compile(r"\*\*(?:rule\s+)?(\d{2,3}[a-z]?)([\.\s\(,—\*'’][^\n
 _RULE_QTY = re.compile(r"^[\.\s]*(?:\d|of\b|pp\b|%|files\b|chars\b|characters\b|names\b|"
                        r"minutes\b|min\b|calls\b|entries\b|rows\b|checks\b|defects\b|"
                        r"quarters\b|guides\b|hits\b|seconds\b|bp\b|basis\b|per\b|out\b)", re.I)
+# v67 / P9.77. THE FIFTH TURN OF THE P7.7/P8.55/P8.84/P9.76 FAMILY, and the first where the
+# quantity was COMMA-GROUPED. `_RULE_QTY` skips leading dots and spaces before looking for the
+# digit that proves a quantity, so `**22,134,730 bytes` — the v66 header's own measurement of
+# the companyfacts trim — presented `,134,730 bytes` and matched nothing: the comma is neither
+# a dot nor a space, and `,` is not `\d`. Token '22' therefore entered the rule set. It stayed
+# there because `_RULE_HEADING` accepted `**22.0%**` in references/evidence.md as a rule
+# DEFINITION heading — a bolded number followed by a period — so the positive P8.55
+# discriminator confirmed it, and BOTH independent filters passed a percentage and a byte count
+# between them. Rewriting the header for v67 then read as RULE 22 VANISHING and blocked the
+# build, exactly as the register count did at v64 and at v66.
+#
+# Two narrow corrections, and the narrowness is the point: a comma followed by exactly three
+# digits is thousands grouping and nothing else, and a rule heading is never followed by a
+# DIGIT. `,` was NOT simply added to the leading character class — that would read `**213, 217b
+# and 220**`, the corpus's own multi-rule citation form, as a quantity and drop three real
+# rules, which is the failure P8.55's note warns is worse than the one being fixed.
+_RULE_THOUSANDS = re.compile(r"^,\d{3}(?!\d)")
 
 
 # v64 / P8.55. P7.7's discriminator was NEGATIVE — a bolded number counted as a rule unless a
@@ -228,7 +245,9 @@ _RULE_QTY = re.compile(r"^[\.\s]*(?:\d|of\b|pp\b|%|files\b|chars\b|characters\b|
 # Over-inclusiveness in this set is SAFE: it only ever readmits a token that the unit filter has
 # already had its own chance to drop. Under-inclusiveness is not safe at all.
 _RULE_CITED = re.compile(r"(?:\brules?\s+|\bper\s+|§)(\d{2,3}[a-z]?)\b", re.I)
-_RULE_HEADING = re.compile(r"\*\*(\d{2,3}[a-z]?)(?:\*\*|\s*[\.\(])")
+# v67 / P9.77: the `[\.\(]` limb accepted `**22.0%**` as a rule-definition heading, which is how
+# a percentage became a CITED rule. A heading's period ends the number; a decimal point does not.
+_RULE_HEADING = re.compile(r"\*\*(\d{2,3}[a-z]?)(?:\*\*|\s*[\.\(](?!\d))")
 
 
 # v66 / P8.84. THE HEADER'S OWN REGISTER COUNT KEEPS COLLIDING WITH A RULE NUMBER, and this
@@ -290,6 +309,8 @@ def _rule_tokens(text, counts=()):
         tok = m.group(1)
         if _RULE_QTY.match(m.group(2)):
             continue                     # a unit follows it — a quantity (P7.7)
+        if _RULE_THOUSANDS.match(m.group(2)):
+            continue                     # comma-grouped: `**22,134,730 bytes` (P9.77)
         if tok in counts and _REGISTER_WORD.match(m.group(2)):
             continue                     # the register's own count, twice over (P8.84)
         if tok not in cited:

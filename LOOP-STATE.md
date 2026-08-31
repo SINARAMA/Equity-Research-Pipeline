@@ -1,10 +1,10 @@
 # LOOP STATE
 
     STATUS: RUNNING
-    CURRENT VERSION: v66
-    PASSES COMPLETED: 1          <- passes completed IN THIS LOOP; the loop opened at v63
+    CURRENT VERSION: v67
+    PASSES COMPLETED: 2          <- passes completed IN THIS LOOP; the loop opened at v63
     CONSECUTIVE CLEAN PASSES: 0
-    LENSES USED: L1 (arithmetic and units)
+    LENSES USED: L1 (arithmetic and units) · L2 (failure modes and silent defaults)
 
 Two consecutive CLEAN passes under **different** lenses ends the loop. One is not evidence — a
 pass that finds nothing may simply be a pass that did not look. Hard stop at pass 8 regardless.
@@ -171,3 +171,78 @@ under a lens the corpus had never been read with is not supposed to be clean.
 <!-- automerge gate verification: a harmless change that must MERGE. -->
 
 <!-- automerge gate verification (good tree): must MERGE. -->
+
+---
+
+## Pass 6 — L2 · failure modes and silent defaults
+
+| Pass | Lens | Found | Fixed | Carried | CLEAN | Version built | Negative control |
+|---|---|---|---|---|---|---|---|
+| 6 | **L2 · failure modes and silent defaults** | 77 (62 by the audit + 15 by the fix) | 66 | 11 new open + 27 prior = 38 | **NO** | **v67** | **PASS** — both planted losses named, before the pass and again against the shipped v67 |
+
+**The question this lens asks:** where does a MISSING input produce a NUMBER, or a check produce a
+PASS, instead of a RAISE? Five auditors over disjoint file groups, every finding reproduced by
+execution before it was written down; six fixers over disjoint file sets, every fix carrying a test
+run in both directions.
+
+**The haul divides three ways, and the middle one is the reason to run this lens.**
+
+1. **Absent-key defaults** — the smallest group. `run()` read both `probs` and `moves` with `.get`,
+   so a run stating no probabilities at all got a fabricated 25/50/25 prior: F1 4.8 against 6.0, pw6
+   crossing zero. P4.7's `assert_distribution` guard was satisfied, because a fabricated prior IS a
+   distribution.
+
+2. **Checks whose denominator can go to zero unnoticed** — the family, and it reached everywhere.
+   `store()` cached an Alpha Vantage rate-limit note as a company's verified earnings record, because
+   an empty failure list IS the clean verdict; V7 then certified "constructions agree to 0.00%" on
+   exactly those payloads. `per_share_identity` returned clean after checking ZERO periods, releasing
+   the ORLY 15:1 break it exists to catch. V1 did not run at all on an absent annual row. The C20
+   selftest control passed on any ValueError out of fourteen nested calls. An empty fixture replay
+   reported CLEAN. A raise naming no `klass` defaulted to the class that PERMITS promotion.
+
+3. **Three shipped TESTS that asserted the defective behaviour** — the pass's real finding, and a
+   failure mode nothing in the register's first eight parts describes. `test_datalayer:496` asserted
+   `all(company_leg or market_leg)` and passed only BECAUSE an unmeasurable benchmark read False. The
+   P4.2 split fixture declared a 2:1 against a -15% gap and passed only because the factor was never
+   checked. `test_receptivity` passed a revisions dict as its percentile leg and passed only because
+   the combiner tested truthiness. **A test written from the code's behaviour rather than from the
+   rule cannot fail on that behaviour.**
+
+**The gate.** Deleting the whole `REGISTRY['beta_industry']` pin from the shipped package passed C11
+clean — the Kenneth-French and Capital-IQ loss class C10 and C11 exist for — because the
+deletion-marker excuse asked whether a marker sat NEAR a mention of a token, not whether it NAMED it.
+Residual on the real corpus: registry keys 13/88 → 0/88, C-clauses 5/22 → 0/22, rules 19/56 → 7/56.
+C1 and C3 excused a whole LINE, and a line here is a 2,900-character paragraph: **12.9% of the
+rulebook by character was un-gated**, and this project's authoring style puts a correction note
+inside every corrected paragraph, so the un-gated passages were exactly the ones most likely to be
+edited next. Now 5.7%. C2 could not see either TTM stamp leave its enumeration — P6.5 was marked
+FIXED on a prose probe and its code half never shipped.
+
+**Doctrine 220 had no C1 regression entry at all**, four releases after it shipped, so the
+requisition catalogue could name a second provider for six pinned fields and the pre-delivery
+checklist could CERTIFY the failover — with Capital IQ, one of the two losses this register was built
+around, as its worked example. Four C1 entries now stand behind that, and the one asserting they
+fire on v66 is itself a test.
+
+**Two builds were blocked by the same family, one release apart.** P9.76 and P9.77 are the fourth and
+fifth turns of P7.7/P8.55/P8.84: this rulebook cites small integers as rule numbers AND bolds small
+integers as quantities, so every discriminator between them is a heuristic. This time a byte count
+(`**22,134,730`) and a percentage (`**22.0%**`) in two different files vouched for each other. Five
+turns say the family will not be closed by patching the regex; the structural answer is for the
+version header to stop carrying bolded measurements, which is a decision, not a repair.
+
+**Reserved to the owner under section 5, registered with the cost measured and NOT decided:**
+P9.61 (218z row 14, the maintenance-capex pin — D&A unconditionally against a conditional ladder,
+two bases 71% apart on one name), P9.62 (rule 40c's absent-episode default, 60% apart on the bear
+rail, and valuation.md:407's unanchored terminal margin on an attended run), and the vote arithmetic
+in P9.58 — what rule 200's two-of-three vote does with fewer than three resolved reads — which also
+blocks P9.68. P9.69 and P9.71 are left OPEN deliberately: P9.69's code is corrected but no test can
+reach the state, and P9.71 is a threshold this pass's own fix introduced (`REPORTED_BY_DAYS = 100`)
+and wants ratifying rather than assuming.
+
+Pass 6 is **NOT CLEAN**: it added eleven new OPEN rows and the manifest against v66 says CHANGED.
+`scripts/release.sh v67 .` succeeded and the negative control fails the gate on the tampered package,
+which are the other two conditions. Suites: **898 checks across eleven files**, up from 691, all
+green with the network blocked.
+
+**Next pass takes L3 (determinism and the as-of wall). Do not repeat L1 or L2.**

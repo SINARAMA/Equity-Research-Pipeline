@@ -82,6 +82,30 @@ SUPERSEDED = ("~~", "ROW DELETED", "NOT an instruction", "is no longer an instru
               "is DELETED", "DELETED from", "may not be added to it", "row is DELETED")
 
 CONTRADICTIONS = [
+    # v67 / P9.52-P9.54 · RULE 220 HAD NO REGRESSION ENTRY AT ALL. The doctrine has been live
+    # since v45 -- one field, one provider, `sources.failed()` RAISES and never returns an
+    # alternative -- and CONTRADICTIONS carried no 220 entry, no `provider`, no `fallback`, no
+    # `degraded`. So the requisition catalogue could instruct a SECOND PROVIDER for six pinned
+    # fields, in the file a run reads first at Phase 0, and nothing in the gate could see it:
+    # C9 audits sources.REGISTRY for one provider per field and reads no prose; C13 checks a
+    # pinned field's phase and provider and never asks whether prose names another. v45 shipped
+    # 220 without writing the entry SKILL.md:765 mandates in the same pass, which is the same
+    # omission the register records for P8.30 and P8.66. These are the phrasings P9.52, P9.53
+    # and P9.59 struck; each names a real second provider for a field the registry pins to one.
+    ("a second provider for a pinned field", "220 (v45) / P9.52 (v67)",
+     ["Web-search betas; the valuation band widens materially",
+      "FRED DGS10 page (web)", "previous month's line on the same page",
+      "Last 4 quarters from news; weaker"]),
+    ("web search is a rung on the market-data hierarchy", "220 / research.md §1 / P9.53 (v67)",
+     ["**Web search**, only where neither is available"]),
+    ("the memo checklist certifies a degraded source", "220 / P9.55 (v67)",
+     ["Capital IQ substituted", "web search only where neither exists"]),
+    # v67 / P9.54 · rule 197's fewer-than-3 limb, superseded by its own (b) clause in v40 and
+    # left unmarked for four releases. The strike is now in the corpus; this entry is what stops
+    # it being written back UNSTRUCK. The phrase is banned only OUTSIDE its own strike, which is
+    # what the P9.40 range excuse now expresses correctly.
+    ("too few guides discards the guided anchor", "197 / 197(b) (v40) / P9.54 (v67)",
+     ["or fewer than 3 guides exist in the capped window, do NOT use"]),
     ("full-scale cut inherits the floor's provenance", "40c (v39/v42)",
      ["during the same qualifying episode that set the floor"]),
     ("hand YTD subtraction mandated", "217b (v41)",

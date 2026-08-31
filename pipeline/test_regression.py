@@ -1251,18 +1251,57 @@ if os.path.exists(_V66):
             return 0
         _marked = _variant(_t940, "stock-analysis-v66", _reinsert_marked)
         _fm = C.check(package=_marked, tree=None, verbose=False)
-        ok(not [d for lab, _t, det in _fm if lab == "C1" for d in det],
+        # v67: scoped to THIS phrase. C1 gained four rule-220 entries in v67 (P9.52-P9.55) that
+        # the v66 corpus genuinely violates — that is the point of them — so "no C1 detail at
+        # all" would now be asserting v66 was clean when it was not. The claim under test here
+        # is about the EXCUSE PATH and nothing else: this phrase, struck, is excused.
+        _mdet = [d for lab, _t, det in _fm if lab == "C1" for d in det]
+        ok(not [d for d in _mdet if "deepest reference" in str(d)],
            "P9.40 the SAME phrase struck through with its marker beside it still PASSES — the "
            "narrowing is a range, not the removal of the excuse",
-           str([d for lab, _t, det in _fm if lab == "C1" for d in det])[:200])
+           str([d for d in _mdet if "deepest reference" in str(d)])[:200])
         # AND THE SHIPPED CORPUS ITSELF. A stricter C1/C3 that failed the current clean corpus
         # would block the build; all five excuses v66 actually relies on sit inside 200 chars.
+        # AND THE CORPUS ITSELF. A stricter C1/C3 that failed a clean corpus would block the
+        # build; all five excuses the corpus actually relies on sit inside 200 chars.
+        #
+        # v67, AND THIS IS THE MORE USEFUL FORM OF THE CLAIM. This assertion used to read "the
+        # shipped v66 corpus passes C1 and C3 entirely", and v67 falsified it — not by breaking
+        # the narrowing, but by adding the four rule-220 entries P9.52-P9.55, which v66
+        # GENUINELY VIOLATES: `references/data-sources.md` named a second provider for six
+        # pinned fields, and CONTRADICTIONS had carried no 220 entry since the doctrine shipped
+        # in v45. Weakening the assertion to make the build green would have thrown away the
+        # finding. It is split in two instead, and both halves say more than the original:
+        #   (i) NO PRE-v67 ENTRY fires on v66 — the narrowing broke nothing, which is the
+        #       original claim, now stated about the thing it was always about; and
+        #   (ii) the v67 entries DO fire on v66 — the new entries catch a real shipped defect
+        #       rather than sitting inert, which nothing else in this suite asserts.
+        # Matched on the entry NAME, which is what C1 reports in its verdict tuple — the
+        # canonical label ("220 (v45) / P9.52 (v67)") stays in CONTRADICTIONS and never
+        # reaches the caller, so filtering on the row id would silently match nothing and
+        # this assertion would pass by examining an empty set. That is the C0 failure mode
+        # one level down, inside a test written to catch it.
+        _V67_ENTRIES = ("a second provider for a pinned field",
+                        "web search is a rung on the market-data hierarchy",
+                        "the memo checklist certifies a degraded source",
+                        "too few guides discards the guided anchor")
         _fclean = C.check(package=_V66, tree=None, verbose=False)
-        ok(not [1 for lab, _t, _d in _fclean if lab in ("C1", "C3")],
-           "P9.40 and the SHIPPED v66 corpus still passes C1 and C3 under the narrowed excuse — "
-           "measured, not argued: research.md:31, valuation.md:260, data-sources.md:466 and both "
-           "R² hits at SKILL.md:430 all keep their markers within 200 characters",
-           str([(lab, _d) for lab, _t, _d in _fclean if lab in ("C1", "C3")])[:300])
+        _c1c3 = [(lab, _t, _d) for lab, _t, _d in _fclean if lab in ("C1", "C3")]
+        _old = [(lab, _t) for lab, _t, _d in _c1c3
+                if not any(e in str(_t) for e in _V67_ENTRIES)]
+        _new = [(lab, _t) for lab, _t, _d in _c1c3
+                if any(e in str(_t) for e in _V67_ENTRIES)]
+        ok(not _old,
+           "P9.40 and NO PRE-v67 C1/C3 entry fires on the shipped v66 corpus under the narrowed "
+           "excuse — measured, not argued: research.md:31, valuation.md:260, data-sources.md:466 "
+           "and both R² hits at SKILL.md:430 all keep their markers within 200 characters",
+           str(_old)[:300])
+        ok(len(_new) >= 2,
+           "P9.54/P9.52 and the rule-220 entries added in v67 DO fire on v66 — CONTRADICTIONS "
+           "carried no 220 entry at all since the doctrine shipped in v45, so the requisition "
+           "catalogue could name a SECOND PROVIDER for six pinned fields with nothing in the "
+           "gate able to see it. An entry that fires on no corpus is an entry nobody has tested",
+           str(_new)[:300])
     finally:
         shutil.rmtree(_t940, ignore_errors=True)
 else:
@@ -1351,6 +1390,60 @@ try:
         ok(False, "P9.47 no v66 package to re-check C2 against")
 finally:
     shutil.rmtree(_t947, ignore_errors=True)
+
+
+print("\n-- v67 / P9.77: a comma-grouped quantity is not a rule number")
+# THE FIFTH TURN OF THE P7.7 / P8.55 / P8.84 / P9.76 FAMILY, and the second in this pass. It
+# blocked the v67 build: rewriting the version header dropped the v66 header's own measurement
+# "**22,134,730 bytes of raw documents to 329,398", and C11 reported that RULE 22 had vanished.
+# There is no rule 22. Two independent filters passed it between them — `_RULE_QTY` skips only
+# dots and spaces before hunting the digit that proves a quantity, and a comma is neither; and
+# the P8.55 positive discriminator CONFIRMED the token, because `**22.0%**` in evidence.md
+# matched the rule-DEFINITION heading form "a bolded number followed by a period".
+_P977_QTY = "trimmed to **22,134,730 bytes of raw documents to 329,398, 1.49%** every value"
+_P977_PCT = "the scope-matched one **22.0%**, a difference large enough to move the weighting"
+_P977_REAL = ("**213, 217b and 220** all govern here, per 213 and per 220, and rule 217b too. "
+              "**15. Sum-of-the-parts.** **222 (v56). THE FLOOR PATHOLOGY** and rule 222.")
+ok("22" not in R._rule_tokens(_P977_QTY + " " + _P977_PCT),
+   "P9.77 a comma-grouped quantity is not a rule number — `**22,134,730 bytes` presented "
+   "`,134,730` to the quantity filter, which skips leading dots and spaces before looking for "
+   "a digit, so the comma matched nothing and '22' entered the rule set; `**22.0%**` then "
+   "CONFIRMED it as a rule-definition heading, and C11 blocked the v67 build over a rule that "
+   "does not exist",
+   str(sorted(R._rule_tokens(_P977_QTY + " " + _P977_PCT))))
+ok("22" not in R._rule_tokens(_P977_PCT),
+   "P9.77 and a percentage is not a rule-definition heading — a heading's period ENDS the "
+   "number, a decimal point does not, so the `**NNN.` form now refuses a following digit",
+   str(sorted(R._rule_tokens(_P977_PCT))))
+_p977_real = R._rule_tokens(_P977_REAL)
+ok({"213", "15", "222"} <= _p977_real,
+   "P9.77 while the corpus's own MULTI-RULE CITATION form survives — in `**213, 217b and 220**` "
+   "the bolded token is 213 and what follows it is a comma then a SPACE, not thousands "
+   "grouping; simply adding ',' to the quantity filter's leading character class would have "
+   "dropped it, and with it every rule the rulebook cites in a bolded list. That is the "
+   "failure P8.55's note calls worse than the one being fixed. The two heading forms P8.55 "
+   "kept — `**15. Sum-of-the-parts.**` and `**222 (v56)` — are asserted here too, because the "
+   "P9.77 correction narrows the very `[\\.\\(]` limb that admits them",
+   str(sorted(_p977_real)))
+# AND ON THE REAL CORPUS PAIR, which is the only measurement that decides a build.
+if os.path.exists(_V66):
+    _r977, _t977 = C._extract(_V66)
+    try:
+        _a977 = R._rule_tokens("\n".join(C._docs(_r977).values()))
+        # HERE, not "." — release.sh runs the suites from its own working directory, so a
+        # relative root reads an empty corpus and every token reads as LOST. A check whose
+        # denominator can silently go to zero is the whole subject of this pass; it would be
+        # a poor place to write one.
+        _b977 = R._rule_tokens("\n".join(C._docs(HERE).values()))
+        ok(not (_a977 - _b977),
+           "P9.77 and no numbered rule vanishes between the shipped package and this tree — "
+           "measured on the real pair, not on a synthetic: the only token the correction "
+           "removes from v66 is '22', which the corpus cites as a rule exactly zero times",
+           f"lost: {sorted(_a977 - _b977)}")
+    finally:
+        shutil.rmtree(_t977, ignore_errors=True)
+else:
+    ok(False, "P9.77 no v66 package to measure the rule-token pair against")
 
 
 print("\n-- v66 / P9.51: C6's source-module limb must FAIL THE BUILD, not merely print FAIL")
