@@ -1,6 +1,54 @@
 # v17 — 2026-08-25 — The owner-delivery build (ADBE session; owner-set preferences)
 
 
+## v70 — 2026-08-31 · A guard fitted to some of the entry points
+
+**Pass 10, maintenance. Scope fixed by the owner:** make shipcheck structural rather than
+remembered, and settle its coverage. No lens, no new-defect audit, nothing ported.
+
+**P11.75 (BLOCKING) — shipcheck was enforced by procedure, not by a gate.** v69 added
+`scripts/shipcheck.sh` and named it a fourth CLEAN condition in `.claude/skills/audit-loop/`
+`SKILL.md` §7 and `LOOP-STATE.md` — two prose files a reader must follow, executed by nothing.
+Neither `release.sh` nor `.github/workflows/automerge.yml` ran it, so a pass that skipped the
+step re-created the P11.74 divergence and the merge was not blocked. Same class as P8.6, and
+the principle it missed is `release.sh`'s own header: *the discipline is structural rather than
+remembered*. Raised by the pass that built the check, against its own fix.
+
+**The merge is the enforcement point.** The workflow now runs shipcheck against the branch's own
+tree, in a worktree at the pushed SHA, **before the merge decision** — a branch whose committed
+`.skill` is not what its tree builds does not reach `main`, and a branch carrying no shipcheck is
+refused rather than checked with `main`'s copy (running a different tree's checker answers a
+question about that checker). It judges the *branch* tree and not the merged one deliberately: a
+`--no-ff` merge of two legs yields a tree that neither leg's package re-derives from, which is a
+true statement about the merged tree and not a fault of either branch, so blocking there would
+wedge every concurrent merge. **The merged tree is re-checked after the push**, where a stale
+landing turns the run red by name instead of passing in silence. What *triggers* the workflow is
+unchanged: pushes to `claude/**`, gated on the whole-line `Automerge: pass-closed` trailer.
+
+**The `release.sh` limb is the weak one, and says so at the site.** The package was built from
+this tree seconds earlier, so re-deriving it proves almost nothing about drift; what it catches
+is the package not being where the script says it is — the P7.8 family, which is exactly what
+P7.8 was. `$PKG` is passed explicitly rather than letting shipcheck glob for the newest package,
+because with a non-repo outdir the newest `.skill` beside the tree is a different file.
+
+**Coverage settled by arithmetic (P11.74's residue).** The v69 report printed 91 entries from
+the rebuild and 82 from the comparison and reconciled neither. Benign — 82 regular files plus 9
+directory entries is exactly 91 — but nine regular files dropped by a filter would print the
+same two numbers. shipcheck now computes both counts, asserts `files + dirs == entries`,
+cross-checks the archive's own `is_dir()` against the trailing-slash spelling, and aborts on
+either disagreement.
+
+**P11.76 (SERIOUS) stays OPEN, deliberately.** `LOOP-STATE.md`'s `PASSES COMPLETED` reads 3 and
+its `LENSES USED` line omits L4, while its own table runs to pass 5 and `defects.py` carries part
+headers for passes 6, 7 and 8 — three surfaces, three answers, and both fields are operands of
+the loop's terminator. Not BLOCKING: no published number moves and no gate reads the file, which
+is not even packaged. Not RECORDED: a wrong value ends or extends the audit. The values are **not
+reconciled here** — settling the true pass number means deciding whether the twin-blind legs of
+pass 5 count as one pass or two, which is the owner's call and not a repair.
+
+Suites 1,367 across eleven files, up from 1,354. **375 tracked · 247 FIXED · 128 OPEN
+(16 BLOCKING).**
+
 ## v69 — 2026-08-31 · The package that did not contain the pass
 
 **Pass 9. Scope fixed by the owner to one class** — the artifact committed to the repo against

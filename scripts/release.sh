@@ -272,3 +272,26 @@ echo "  RELEASE $VER OK  ->  $PKG"
 # order, the extra fields and TZ all pinned by build_package, it is now a CONTENT IDENTITY:
 # rebuild this tree at this version on any box and the same sixteen characters come back.
 echo "  sha256 $(sha256sum "$PKG" | cut -c1-16)   (reproducible: rebuilding $VER from this tree re-derives it)"
+
+# ---------------------------------------------------------------- 6. shipcheck, on what was written
+# v70 / P11.75, the WEAK limb, and it is worth being exact about how weak. The package one line
+# up was built FROM THIS TREE seconds ago, so re-deriving it from this tree proves almost nothing
+# about drift: it will agree by construction. What it does catch is the package not being where
+# this script says it is — written to a path that was then removed, or to a different outdir than
+# the one $PKG names. That is the P7.8 family, and P7.8 is exactly what happened here: a relative
+# outdir wrote the package into a temp dir the EXIT trap deleted, `zip` returned 0 so no guard
+# fired, and the build printed "built" with an empty size. THE REAL GATE IS THE MERGE — the
+# pre-merge limb in .github/workflows/automerge.yml, which judges a COMMITTED artifact against the
+# tree it was supposed to come from, some time after the build that made it. Passing here is not
+# evidence that the repo ships what its tree builds; it is evidence that this run put its output
+# where it claimed to. $PKG is passed EXPLICITLY rather than letting shipcheck glob for the newest
+# package: with a non-repo outdir the newest .skill beside the tree is a DIFFERENT file, and a
+# check that silently judged the wrong artifact would be worse than no check.
+if [ -x "$TREE/scripts/shipcheck.sh" ] || [ -f "$TREE/scripts/shipcheck.sh" ]; then
+  echo
+  echo "-- 6/6  shipcheck on the package just written (P7.8 family only — the real gate is the merge)"
+  bash "$TREE/scripts/shipcheck.sh" "$PKG" \
+    || fail "shipcheck: $PKG is not what this tree builds, immediately after this run built it from this tree. The package was written somewhere other than where this script says it was, or something changed the tree between the build and now"
+else
+  fail "scripts/shipcheck.sh is missing from $TREE — since v70 the release path asserts that the package it just wrote is the package this tree builds, and a release that cannot make that assertion must not claim to have made it"
+fi

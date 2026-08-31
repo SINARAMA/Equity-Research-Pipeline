@@ -1,7 +1,7 @@
 # LOOP STATE
 
     STATUS: RUNNING
-    CURRENT VERSION: v69
+    CURRENT VERSION: v70
     PASSES COMPLETED: see the table below — THIS COUNTER IS STALE AND IS NOT BEING GUESSED AT.
                  It has read 3 since the loop opened at v63 while the table below runs to pass 5
                  and pipeline/defects.py carries part headers for pass 6 (L2), pass 7 (L3) and
@@ -403,3 +403,47 @@ files**, up from 1,344, all green.
 
 **Next pass takes L5. Do not repeat L1, L2, L3 or L4** — and pass 9 used no lens, so it consumed
 none of them.
+
+---
+
+## Pass 10 · v69 → v70 · NO LENS — maintenance, scope fixed by the owner
+
+**Found 2 · fixed 1 · carried 1.** Negative control run FIRST and it bit, against
+`stock-analysis-v69.skill`.
+
+**P11.75 (BLOCKING, FIXED v70) — the shipcheck was enforced by procedure, not by a gate.** v69
+added `scripts/shipcheck.sh` and named it a fourth CLEAN condition in §7 of the audit-loop skill
+and in this file — two prose surfaces a reader must follow, executed by nothing. P8.6's class,
+raised by the pass that built the check against its own fix. **The merge is the enforcement point
+now:** the workflow runs shipcheck against the branch's own tree, in a worktree at the pushed
+SHA, *before* the merge decision; a branch whose committed `.skill` is not what its tree builds
+does not reach `main`, and a branch carrying no shipcheck is refused rather than checked with
+`main`'s copy. The merged tree is re-checked *after* the push, where a stale landing turns the
+run red by name — blocking there would wedge every concurrent merge, because a `--no-ff` merge of
+two legs yields a tree neither leg's package re-derives from. What triggers the workflow is
+unchanged. The `release.sh` limb is the weak one and is labelled as such at the site: it catches
+only the P7.8 family.
+
+**P11.74's residue, settled.** The v69 report printed 91 entries from the rebuild and 82 from the
+comparison and reconciled neither. Benign — **82 regular files + 9 directory entries = 91** — but
+nine regular files dropped by a filter print the same two numbers. shipcheck now computes both,
+asserts `files + dirs == entries`, cross-checks `is_dir()` against the trailing-slash spelling,
+and aborts on either disagreement.
+
+Fails-before/passes-after, one stash per file: `test_regression` **204/207** with
+`scripts/shipcheck.sh` at its v69 original, **204/207** with `scripts/release.sh` at its v69
+original, **202/207** with `.github/workflows/automerge.yml` at its v69 original, **207/207**
+with all three in place.
+
+**P11.76 (SERIOUS) is OPEN and is about this file.** `PASSES COMPLETED` reads 3 and `LENSES USED`
+omits L4, while the table above runs to pass 5 and `defects.py` carries part headers for passes
+6, 7 and 8. Both fields are operands of the loop's terminator, so a wrong one ends or extends the
+audit — P1.8's class in the loop's own bookkeeping. **Deliberately not reconciled:** settling the
+true pass number means deciding whether the twin-blind legs of pass 5 count as one pass or two,
+which is the owner's call, not a repair.
+
+Pass 10 is **NOT CLEAN**: it added one new OPEN row (P11.76) and the manifest against v69 says
+CHANGED. `release.sh v70 .` succeeded and `shipcheck.sh` passes, which are the other two of the
+four conditions. Suites: **1,367 checks across eleven files**, up from 1,354, all green.
+
+**Next pass still takes L5** — pass 10 consumed no lens either.

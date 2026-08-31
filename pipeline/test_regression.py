@@ -2316,5 +2316,78 @@ else:
                  "fails when moved", "names the file"):
         ok(False, f"P11.74 scripts/shipcheck.sh is absent — {_m74} unverifiable")
 
+print("\n-- v70 / P11.74 residue: a count shipcheck PRINTS is a count it PROVES")
+# The v69 report printed "91 entries" from the rebuild and "82 entries" in the comparison and
+# nothing reconciled them. Benign as it stood — 82 regular files plus 9 directory entries is
+# exactly 91 — but the dangerous reading has the identical shape: nine regular files dropped by
+# the filter would print the same two numbers and would mean P11.74 was closed over a partial
+# comparison. Asserted now, in the check itself, on both packages it opens.
+if os.path.exists(_SHIP):
+    _s70 = open(_SHIP).read()
+    ok("len(files) + len(dirs) != len(entries)" in _s70,
+       "P11.74r shipcheck ASSERTS files + dirs == entries rather than filtering silently — the "
+       "two counts it prints are now reconciled by arithmetic, not by the reader")
+    ok("i.is_dir()" in _s70 and "by_flag != set(dirs)" in _s70,
+       "P11.74r and it cross-checks the archive's own is_dir() against the trailing-slash test, "
+       "so an entry whose KIND is ambiguous aborts rather than being quietly excluded")
+    ok('print(f"   committed: {len(committed)} files + {n_dir_c} dirs = {n_ent_c} entries")' in _s70,
+       "P11.74r and both counts are printed with the arithmetic shown, on every run")
+
+print("\n-- v70 / P11.75: THE SHIPCHECK IS GATED, NOT REMEMBERED")
+# v69 closed P11.74 with a script and then named it a fourth CLEAN condition in two PROSE files
+# that nothing executes. That is P8.6's class — a guard fitted to some of the entry points — and
+# release.sh's own header states the principle it missed: "the discipline is structural rather
+# than remembered". Two limbs land here. The WEAK one is in release.sh and only catches this
+# script writing its output somewhere other than where it says (the P7.8 family). The REAL one
+# is the merge, and it is asserted below when the workflow is readable — it is not packaged, so
+# a suite run from an extracted package cannot see it and says so instead of passing vacuously.
+_rel70 = _rs  # release.sh, already read at the top of this file
+ok(_before('mv -f "$STAGED" "$PKG"', 'shipcheck.sh" "$PKG"'),
+   "P11.75 release.sh runs shipcheck AFTER the package reaches its final location — before the "
+   "move there is nothing at $PKG to check")
+ok('shipcheck.sh" "$PKG"' in _rel70,
+   "P11.75 and it passes $PKG EXPLICITLY — with a non-repo outdir the newest .skill beside the "
+   "tree is a DIFFERENT file, and silently judging the wrong artifact is worse than no check")
+ok('fail "scripts/shipcheck.sh is missing' in _rel70,
+   "P11.75 and a release that cannot make the assertion REFUSES rather than skipping it (220)")
+
+_WF = os.path.join(HERE, ".github", "workflows", "automerge.yml")
+if os.path.exists(_WF):
+    _wf = open(_WF).read()
+    # THE TRIGGER IS UNCHANGED. This pass was scoped to what the workflow VERIFIES, never to
+    # what fires it; the trailer match is whole-line, fixed-string and case-sensitive, and a
+    # regression here would arm the gate on mid-pass checkpoints again.
+    ok("grep -qxF 'Automerge: pass-closed'" in _wf,
+       "P11.75 the pass-closed trailer logic is untouched — whole-line, fixed-string, exact")
+    ok(_wf.count("branches:") == 1 and "'claude/**'" in _wf,
+       "P11.75 and what TRIGGERS the workflow is unchanged: pushes to claude/**")
+    # PRE-MERGE, BLOCKING, AGAINST THE BRANCH'S OWN TREE.
+    _i_ship = _wf.find("bash scripts/shipcheck.sh )")
+    _i_merge = _wf.find('git merge --ff-only "$SRC_SHA"')
+    ok(_i_ship != -1 and _i_merge != -1 and _i_ship < _i_merge,
+       "P11.75 shipcheck runs BEFORE the merge decision — the merge is the enforcement point, "
+       "and a branch whose committed .skill is not what its tree builds must not reach main",
+       f"ship@{_i_ship} merge@{_i_merge}")
+    ok("git worktree add --detach /tmp/branch-tree refs/automerge/source" in _wf,
+       "P11.75 and it judges the BRANCH'S OWN tree, not the merged one — a --no-ff merge of two "
+       "legs yields a tree neither leg's package re-derives from, which is true and is not the "
+       "branch's fault, so blocking on it would wedge every concurrent merge")
+    ok("carries no scripts/shipcheck.sh" in _wf and "exit 1" in _wf,
+       "P11.75 and a branch without the script is REFUSED, never checked with main's copy — "
+       "running a different tree's checker answers a question about that checker (219)")
+    # POST-MERGE, LOUD.
+    _i_push = _wf.find("if git push origin main; then")
+    _i_post = _wf.find("post-merge shipcheck")
+    ok(_i_push != -1 and _i_post != -1 and _i_push < _i_post,
+       "P11.75 and a SECOND limb re-runs it on what actually landed, after the push — the merged "
+       "tree is checked where it is loud rather than obstructive",
+       f"push@{_i_push} post@{_i_post}")
+    ok("main landed on a STALE package" in _wf,
+       "P11.75 and a stale landing turns the run RED by name — silence is how main carried a "
+       "package 27 files behind its tree for a whole release")
+else:
+    ok(True, "P11.75 .github/workflows/automerge.yml is not packaged — not readable from an "
+             "extracted package, and asserting nothing beats asserting vacuously")
+
 print(f"\n  test_regression: {P}/{P+F}")
 sys.exit(1 if F else 0)

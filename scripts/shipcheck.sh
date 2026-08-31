@@ -130,15 +130,43 @@ python3 - "$PKG" "$REBUILT" <<'PY'
 import hashlib, sys, zipfile
 
 def digest(path):
+    """Content hash per REGULAR FILE. The directory entries a zip carries have no content to
+    compare, so they are excluded — and the exclusion is ASSERTED, never assumed."""
     z = zipfile.ZipFile(path)
-    return {n: hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist() if not n.endswith("/")}
+    entries = z.namelist()
+    files = [n for n in entries if not n.endswith("/")]
+    dirs = [n for n in entries if n.endswith("/")]
+    # v70 / P11.74's residue. The v69 report printed "91 entries" from the rebuild and then
+    # "82 entries" in the comparison, and NOTHING IN THE CHECK RECONCILED THE TWO NUMBERS. The
+    # gap was benign — 82 regular files plus 9 directory entries is exactly 91 — but a reader
+    # could not tell that from the output, and the dangerous reading is identical in shape: nine
+    # regular files silently dropped by the filter would look the same and would mean P11.74 was
+    # closed over a partial comparison. A count this check PRINTS is now a count it PROVES.
+    # Cross-checked against the archive's own is_dir(), not the trailing-slash spelling alone, so
+    # a writer that flags a directory without the slash cannot slip an entry past both tests.
+    by_flag = {i.filename for i in z.infolist() if i.is_dir()}
+    if by_flag != set(dirs):
+        raise SystemExit(
+            f"   SHIPCHECK ABORTED — in {path}, the archive's is_dir() flags and the trailing-"
+            f"slash test disagree about which entries are directories: {sorted(by_flag ^ set(dirs))}. "
+            f"An entry whose kind is ambiguous is an entry this check cannot say it compared.")
+    if len(files) + len(dirs) != len(entries):
+        raise SystemExit(
+            f"   SHIPCHECK ABORTED — {path} has {len(entries)} entries but {len(files)} files "
+            f"plus {len(dirs)} directories. Every entry must be one or the other; anything else "
+            f"means the comparison below is running over a subset it cannot name.")
+    return {n: hashlib.sha256(z.read(n)).hexdigest() for n in files}, len(entries), len(dirs)
 
-committed, rebuilt = digest(sys.argv[1]), digest(sys.argv[2])
+committed, n_ent_c, n_dir_c = digest(sys.argv[1])
+rebuilt, n_ent_r, n_dir_r = digest(sys.argv[2])
 only_c = sorted(set(committed) - set(rebuilt))
 only_r = sorted(set(rebuilt) - set(committed))
 changed = sorted(n for n in set(committed) & set(rebuilt) if committed[n] != rebuilt[n])
 
-print(f"   {len(committed)} entries in the committed package, {len(rebuilt)} in the rebuild")
+# Both numbers, every run, with the arithmetic shown — the v69 output printed one of them here
+# and the other four lines up, and left the reader to guess whether they reconciled.
+print(f"   committed: {len(committed)} files + {n_dir_c} dirs = {n_ent_c} entries")
+print(f"   rebuild  : {len(rebuilt)} files + {n_dir_r} dirs = {n_ent_r} entries")
 if not (only_c or only_r or changed):
     print()
     print("   PASS  the committed package re-derives from the tree at HEAD, entry for entry")
