@@ -1026,9 +1026,35 @@ if os.path.exists(_V66):
            "excused by a sentence about a different object that happened to use the words "
            "`beta_industry` 300 characters away on the same paragraph-long line",
            str([x for x in _p939 if "vanished" in x])[:300])
-        ok(_c939["registry key"][0] == 88 and _c939["registry key"][1] == 1,
-           "P9.39 and the receipt still reads 88 pins in the prior release with 1 gone — the "
-           "count was never wrong; the EXCUSE was", str(_c939["registry key"]))
+        # v69 / P11.52 MOVED THIS EXPECTATION, and it is stated as a decomposition rather than
+        # re-baselined to a new literal, because a silently updated count is how a coincidence
+        # hides (P8.82 is this register's own case of an excuse that was a coincidence). The
+        # prior-side denominator went 88 -> 110 on the SAME package: `CONTRADICTIONS` and
+        # `DELETIONS` are in REGISTRY_DICTS now, so C1's 21 entries and C3's 1 in the shipped
+        # v66 are inside the comparison, which is the whole of P11.52's second half — they were
+        # protected by nothing before. Measured on stock-analysis-v66.skill: REGISTRY 28,
+        # ROUTE_A_OVERRIDES 16, PROVIDERS 12, PAGE_MASKED 9, CERTIFIED_SLUGS 7, SLUG_TRAPS 6,
+        # REJECTED 5, ROUTE_A_REQUESTS 3, COMPOSITES 2 = the 88 that were always counted, plus
+        # CONTRADICTIONS 21 + DELETIONS 1. The old denominator is asserted UNCHANGED beside the
+        # new one, so a widening can never be mistaken for the extractor counting something it
+        # should not: this is not Fixer-registry growth, which lives in the working tree and not
+        # in a shipped v66.
+        _r66x, _t66x = R._open(_V66)
+        try:
+            _k66 = R._registry_keys(_r66x)
+        finally:
+            shutil.rmtree(_t66x, ignore_errors=True)
+        _newtab = sorted(x for x in _k66 if x.startswith(("CONTRADICTIONS.", "DELETIONS.")))
+        _prev88 = len(_k66) - len(_newtab)
+        ok(_c939["registry key"][0] == 110 and _c939["registry key"][1] == 1,
+           "P9.39 the receipt reads 110 pins in the prior release with 1 gone — 88 as before "
+           "plus C1's 21 CONTRADICTIONS entries and C3's 1 DELETIONS entry, which P11.52 put "
+           "inside the comparison. The count was never wrong; the EXCUSE was",
+           str(_c939["registry key"]))
+        ok(_prev88 == 88 and len(_newtab) == 22,
+           "P9.39/P11.52 and the pre-existing denominator is UNCHANGED at 88 — the widening is "
+           "exactly the 22 C1/C3 table entries that were added, not the extractor starting to "
+           "count something else", f"old={_prev88} new={len(_newtab)}")
 
         # THE EXCUSE PATH MUST STILL WORK. A marker that names the pin in the form the pin is
         # written — `REGISTRY['beta_industry']` — still ships the deletion. The fix is a

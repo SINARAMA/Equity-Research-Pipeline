@@ -427,9 +427,10 @@ def check(verbose=True, with_decisions=False, root=None):
         vals = sorted({h[0] for h in hits})
         if len(vals) < 2:
             continue
-        where = "; ".join(f"{v} at {h[1]}" for v in vals
-                          for h in hits if h[0] == v and
-                          h is next(x for x in hits if x[0] == v))
+        first = {}
+        for val, loc, _snip in hits:
+            first.setdefault(val, loc)          # the first site stating each value
+        where = "; ".join(f"{v} at {first[v]}" for v in vals)
         # THE EXCUSE IS KEYED TO THE REGISTER, not to a free-text allowlist. This corpus carries
         # known contradictions that are RESERVED TO THE OWNER — a band endpoint, a diagnostic
         # banded two ways — and a limb that blocked the build on them would be bypassed within a
