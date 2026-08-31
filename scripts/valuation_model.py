@@ -87,6 +87,27 @@ def _assert_decimal_rate(name, x, allow_zero=False):
             f"against $2.43 at r = 0.097, and rates(4.25, 1.10, 4.33) returns ke = 9.013.")
 
 
+def _assert_unit_fraction(name, x, allow_one=False):
+    """A TAX RATE and a CAPITAL WEIGHT are FRACTIONS, and until v64 nothing said so.
+
+    v64 / P8.6, the second clause of the same defect. `_assert_decimal_rate` above guarded
+    every RATE that `rates()` takes and neither `tax` nor `w_debt` — so `tax = 21` (the
+    marginal rate as a percent, the way every tax table prints it) made `(1 - tax) = -20`
+    and turned NOPAT NEGATIVE, and `w_debt = 30` weighted the WACC at 30x debt minus 29x
+    equity. Both produced a finite number and neither raised. This is that missing check:
+    a fraction of one, not a percentage of a hundred. `allow_one` is set where the endpoint
+    is real (an all-debt capital structure is a structure; a 100% tax rate is not)."""
+    numeric = isinstance(x, (int, float)) and x == x          # x != x catches NaN
+    hi_ok = numeric and ((x <= 1.0) if allow_one else (x < 1.0))
+    if not (numeric and x >= 0.0 and hi_ok):
+        bound = "0 <= {0} <= 1" if allow_one else "0 <= {0} < 1"
+        raise ValueError(
+            f"{name} = {x!r} is not a FRACTION ({bound.format(name)} is required). A 21% tax "
+            f"rate is 0.21, never 21, and a 30% debt weight is 0.30, never 30 — the same "
+            f"percent/decimal boundary the rates carry (v61/P4.15). Until v64 this was "
+            f"unchecked: tax = 21 gave (1 - tax) = -20 and a NEGATIVE NOPAT with no complaint.")
+
+
 # ---------------------------------------------------------------- core DCF
 
 def dcf(inp: Inputs, s: Scenario, r=None, g=None):
@@ -155,6 +176,12 @@ def residual_income(inp: Inputs, roe_path, payout_path, omega, r=None):
     """RI = NI - r*B; TV = last RI * omega / (1 + r - omega). Book-quality
     trap (rule 133): impaired book overstates RI — audit before weighting."""
     r = inp.r if r is None else r
+    # v64 / P8.6. P4.15 installed the percent/decimal guard on three of this module's seven
+    # rate entry points and this was not one of them: a PERCENT arrived here and the RI
+    # charge `r * B` swallowed the whole book, returning $0.0017/share against $2.2169 at
+    # the same rate written as a decimal. A 100x error, no raise, and a number small enough
+    # to read as "this method says the equity is worthless" rather than as a unit slip.
+    _assert_decimal_rate("residual_income(): r", r)
     B, pv = inp.book0, 0.0
     for i, roe in enumerate(roe_path):
         ni = B * roe
@@ -176,6 +203,10 @@ def epv(inp: Inputs, ebit_norm_lines: dict, r=None):
     rule-211 trailing-8Q construction use epv_floor(), which owns the ÷2
     annualization and is conformance-gated — do not re-derive that bridge."""
     r = inp.r if r is None else r
+    # v64 / P8.6. Same unguarded boundary as residual_income(): the capitalisation `ebit *
+    # (1 - tax) / r` divides by the rate, so a percent shrinks the floor by 100x —
+    # $0.6693/share against $66.9349 — and a floor is exactly the object nobody re-derives.
+    _assert_decimal_rate("epv(): r", r)
     ebit = sum(ebit_norm_lines.values())
     ops = ebit * (1 - inp.tax) / r
     equity = ops + inp.net_cash
@@ -206,6 +237,14 @@ def epv_floor(ebit_8q_sum, tax, wacc, net_cash, shares, addback_lines=None,
     roll_days:     valuation-date compounding — rule 211b default NONE (0).
     Returns the printable bridge, every line visible (rule 211: a floor a reader
     cannot reconstruct is not a floor)."""
+    # v64 / P8.6. THIS is rule 211's certified constructor of the structural floor and one
+    # of rule 209's three bear-adequacy references, and it was the LAST of the seven rate
+    # entry points still taking a percent in silence: at wacc = 10 instead of 0.10 it
+    # returned $0.3000/share against $30.0000 — a floor 100x too low, which passes the
+    # adequacy test as "the bear stands" against anything. The bridge print would have shown
+    # "÷ WACC 1000.00%" to a reader who read it; nothing stopped the run if nobody did.
+    _assert_decimal_rate("epv_floor(): wacc", wacc)
+    _assert_unit_fraction("epv_floor(): tax", tax)
     from constants import EPV_WINDOW_QUARTERS
     q = EPV_WINDOW_QUARTERS if quarters is None else quarters
     lines = dict(addback_lines or {})
@@ -232,6 +271,13 @@ def ddm(inp: Inputs, div_path, g_term, r=None):
     """Dividend discount — Tier 1 only where payout is the actual value driver;
     buyback trap per rule 133 (count net buybacks or don't use DDM)."""
     r = inp.r if r is None else r
+    # v64 / P8.6. The fourth entry point P4.15 did not reach. Both r and g_term feed the
+    # Gordon denominator (r - g_term), so a percent on either one collapses the terminal:
+    # $0.000508/share against $0.059517 at the same rate as a decimal. g_term is guarded with
+    # allow_zero because a zero-growth perpetuity is a real construction; a NEGATIVE terminal
+    # growth is not admissible on this path and is refused rather than assumed.
+    _assert_decimal_rate("ddm(): r", r)
+    _assert_decimal_rate("ddm(): g_term", g_term, allow_zero=True)
     pv = sum(d / (1 + r) ** (i + 1) for i, d in enumerate(div_path))
     tv = div_path[-1] * (1 + g_term) / (r - g_term)
     pv += tv / (1 + r) ** len(div_path)
@@ -239,12 +285,15 @@ def ddm(inp: Inputs, div_path, g_term, r=None):
 
 # ---------------------------------------------------------------- rule 211: lattice
 
-def lattice(values: dict, leg_probs: dict, cond: dict = None, overrides: dict = None):
+def lattice(values: dict, leg_probs: dict, base_value, cond: dict = None, overrides: dict = None):
     """Composite scenario per rule 211.
     values:    {cell: per-share value} for every non-empty combination of legs,
                cell key = sorted leg letters, e.g. {"g":..,"m":..,"gm":..,"gmc":..}
     leg_probs: {leg: p} conditional on the regime (evidenced -> justified;
                unevidenced -> <=0.6 per rule 72)
+    base_value: the value of the EMPTY cell — the outcome in which NO leg fires, which
+               SKILL.md:794 says IS the base construction. REQUIRED, and deliberately not
+               defaulted: see the v64 / P8.4 note below.
     cond:      optional named conditional probabilities {("m","c"): p_m_given_c, ...}
                — a stated dependency, never a silent correlation. Applied as
                p(m | c in cell) where provided.
@@ -255,8 +304,21 @@ def lattice(values: dict, leg_probs: dict, cond: dict = None, overrides: dict = 
     legs = sorted(leg_probs)
     norm = lambda cell: ''.join(sorted(cell))
     values = {norm(k): v for k, v in values.items()}
-    cells = [''.join(c) for r in range(1, len(legs) + 1)
-             for c in itertools.combinations(legs, r)]
+    # v64 / P8.4. THE EMPTY CELL WAS NEVER VALUED. `cells` enumerated only the 2^n - 1
+    # NON-EMPTY combinations, `Z = sum(w.values())` summed only those, and the line's own
+    # comment claimed the behaviour the code did not perform ("# empty cell renormalizes into
+    # base"). What the code actually did was drop the "no leg fires" outcome and renormalise
+    # its probability PRO RATA across the leg cells, where rule 211 (SKILL.md:794) routes
+    # that mass into BASE. Measured on three downside legs at p = 0.30/0.25/0.20 over a $200
+    # base: 42% of the whole distribution — the product of the three non-firings — was
+    # redistributed onto the leg cells, biasing the composite AWAY from base in the direction
+    # of whichever legs were modelled. The empty cell is now enumerated, weighted at the
+    # product of the non-firings, valued at `base_value` and carried into Z and the table.
+    # `base_value` is REQUIRED and not defaulted BECAUSE a default is the defect: a cell
+    # carrying 42% of the mass cannot silently take a value the caller did not state.
+    cells = [''] + [''.join(c) for r in range(1, len(legs) + 1)
+                    for c in itertools.combinations(legs, r)]
+    values[''] = base_value
     w = {}
     for cell in cells:
         p = 1.0
@@ -285,7 +347,11 @@ def lattice(values: dict, leg_probs: dict, cond: dict = None, overrides: dict = 
                 f"matches none of them was silently added to the normaliser until v61, "
                 f"understating every real cell. Fix the key or add the leg to leg_probs.")
         w[cell] = wt
-    Z = sum(w.values())            # empty cell renormalizes into base
+    # Z now spans the FULL distribution, empty cell included, so it is 1.0 up to the
+    # overrides — until v64 it summed the 2^n - 1 non-empty cells only and the division
+    # inflated every one of them (v64 / P8.4). The comment that used to sit on this line
+    # asserted the empty cell renormalised into base; it does now, because it is IN the table.
+    Z = sum(w.values())
     table = [(c, w[c] / Z, values[c]) for c in cells]
     composite = sum(wt * v for _, wt, v in table)
     return dict(composite=composite, table=sorted(table, key=lambda x: -x[1]))
@@ -395,14 +461,32 @@ def mc(inp: Inputs, scen: dict, corr: dict = None, n: int = 10000,
     vals = []
     for _ in range(n):
         zg, zm, zc = draws()
+        # The rate is drawn BEFORE the cell is built, because the cell's terminal ROIC now
+        # depends on it (v64 / P8.7 below). It used to be drawn after; nothing else moved.
+        r = inp.r if r_band[0] is None else rng.uniform(*r_band)
         def mix(attr, z):
             tgt = bull if z > 0 else bear
             return blend(getattr(base, attr), getattr(tgt, attr), abs(z))
+        # v64 / P8.7. `term_roic` WAS INTERPOLATED AS IF THE SENTINEL WERE A RATE.
+        # `Scenario.term_roic` carries the v60 pin `0 = USE THE DISCOUNT RATE` (218z row 18),
+        # and `mix("term_roic", zc)` blended that ZERO against an explicit rail: at a base
+        # cell on the sentinel and a rail at 0.12, |z| = 0.5 produced 0.0600 where 0.1050 was
+        # meant, a reinvestment charge g/ROIC of 0.3333 against 0.1905 and a per-share
+        # 2.8152 against 3.2183 — 12.53% low, silently. Nearer the base cell the same
+        # interpolant drove the ROIC BELOW g and dcf() raised naming the wrong cause
+        # ("terminal ROIC 0.0149 <= terminal growth 0.0200" when g and ROIC are both fine),
+        # so the diagnostic either mis-stated its terminal or refused for a reason that was
+        # not the reason. The pin is untouched — its MEANING is resolved on each cell first
+        # and the interpolation then runs between two real ROICs, which is what blending a
+        # sentinel was always supposed to stand for.
+        def _troic(sc):
+            return sc.term_roic if sc.term_roic else r
+        _tgt_c = bull if zc > 0 else bear
         s = Scenario(rev0=mix("rev0", zg), growth=mix("growth", zg), opm=mix("opm", zm),
                      capex=mix("capex", zc), da=mix("da", zc),
                      capex_pct=base.capex_pct, da_pct=base.da_pct,
-                     term_opm=mix("term_opm", zm), term_roic=mix("term_roic", zc))
-        r = inp.r if r_band[0] is None else rng.uniform(*r_band)
+                     term_opm=mix("term_opm", zm),
+                     term_roic=blend(_troic(base), _troic(_tgt_c), abs(zc)))
         vals.append(dcf(inp, s, r=r)["ps"])
     vals.sort()
     q = lambda p: vals[min(n - 1, int(p * n))]
@@ -564,7 +648,7 @@ T_INT  = [(-0.20, 0), (-0.20 + 1e-9, 2), (-0.05, 4), (0.05, 5), (0.15, 6), (0.25
 # which is the case scoring.md's justification was actually written about.
 T_ASYM = [(0.0, 0), (0.5, 2), (1.0, 4), (1.5, 5.5), (2.0, 7), (3.0, 8.5), (4.0, 10)]
 
-def f1_at_price(price, values, hp_prices, probs, divs=0.0):
+def f1_at_price(price, values, hp_prices, probs, divs, cap_bound):
     """F1 at a given price. In range: 0.60 hold + 0.25 intrinsic + 0.15 asymmetry.
 
     *** v34 FIX — the script contradicted the rulebook and the gap was 1.05 of E. ***
@@ -599,6 +683,12 @@ def f1_at_price(price, values, hp_prices, probs, divs=0.0):
     # With divs = 2.50 on a $100 stock: E 7.3786 here against 7.5929 there — 0.15 of
     # total score, and `exit_targets` returned a buy price at which the run's own
     # chain scores 6.14, not 6.00.
+    # v64 / P8.5: and then v60 DEFAULTED it to 0.0, which is the `i.get("divs_window", 0.0)`
+    # pattern P4.1 had just been fixed by making a hard KeyError — the repair reinstated the
+    # defect one function along. Omitting divs_window = 2.50 moved the published buy price
+    # $1.45 (103.26 -> 101.81) and the engine scored 6.17 at the price this function called
+    # the score-6.0 price. A zero dividend is a FACT and is stated as 0.0; it is not the
+    # absence of the argument. `divs` is REQUIRED now, exactly like `price`.
     pw6 = sum(probs[k] * (hp_prices[k] + divs - price) / price for k in probs)
     pwiv = sum(probs[k] * values[k] for k in probs)
     hold_s = _interp(pw6, T_HOLD)
@@ -606,20 +696,33 @@ def f1_at_price(price, values, hp_prices, probs, divs=0.0):
     if price > values["bear"]:
         asym = _interp((values["bull"] - price) / (price - values["bear"]), T_ASYM)
         from constants import E_HOLD, E_INT, E_ASYM
-        return E_HOLD * hold_s + E_INT * int_s + E_ASYM * asym
-    # price <= bear: asymmetry n/m -> pro-rata redistribution, rule 209a(iii). NEVER 0.0 x 0.15.
-    # Weights come from constants.py, derived, never hand-typed: hand-typing 0.706/0.294
-    # is what put this number in three files at once and is why they drift.
-    from constants import E_HOLD_NM, E_INT_NM
-    return E_HOLD_NM * hold_s + E_INT_NM * int_s
+        e = E_HOLD * hold_s + E_INT * int_s + E_ASYM * asym
+    else:
+        # price <= bear: asymmetry n/m -> pro-rata redistribution, rule 209a(iii). NEVER 0.0 x 0.15.
+        # Weights come from constants.py, derived, never hand-typed: hand-typing 0.706/0.294
+        # is what put this number in three files at once and is why they drift.
+        from constants import E_HOLD_NM, E_INT_NM
+        e = E_HOLD_NM * hold_s + E_INT_NM * int_s
+    # v64 / P8.3. THE CAP WAS NOT HERE AT ALL. `f1_engine.f1_block` applies min(e, E_CAP)
+    # when rule 206's leading-indicator cap binds, and this function — the one the exit plan
+    # solved against — had no cap_bound parameter, so it returned an UNCAPPED E and every
+    # target was solved against a curve the scored chain does not have. On a cap-bound run
+    # with Q = 4.0 the capped total plateaus at 0.70 x 6.0 + 0.30 x 4.0 = 5.40 and no price
+    # reaches 6.0 — the answer is "no BUY" — and the old code printed an entry at $102.51.
+    # REQUIRED, not defaulted to False: a default would make the cap-bound run the silent case.
+    from constants import E_CAP
+    return min(e, E_CAP) if cap_bound else e
 
-def exit_targets(values, hp_prices, probs, q_score, wE=0.70, wQ=0.30,
-                 targets=(6.0, 5.0, 4.0), step=0.01, others_contrib=None,
-                 divs=0.0):
+def exit_targets(run_inputs, q_score, cap_bound, wE=0.70, wQ=0.30,
+                 targets=(6.0, 5.0, 4.0), step=0.01, others_contrib=None):
     """Rule 223 (design A), re-weighted v33. Solve the prices at which the total score
     reaches each target, Factor Q held at the run's value.
     Weights v6 (owner-set 2026-08-29, v33): Score = 0.70E + 0.30Q. TWO factors.
+      run_inputs = the run's own f1_engine INPUTS dict (the schema at the top of
+                   f1_engine.py). REQUIRED, and it replaces the v33-era
+                   (values, hp_prices, probs, divs) quadruple — see v64 / P8.28 below.
       q_score = Factor Q (durability, terminal & structural risk), weighted wQ = 0.30
+      cap_bound = rule 206's leading-indicator cap on E. REQUIRED (v64 / P8.3).
 
     *** v33 BREAK — `others_contrib` IS GONE. ***
     Factors M and S no longer exist (SKILL.md rules 205-206): S's receptivity moved into
@@ -636,22 +739,113 @@ def exit_targets(values, hp_prices, probs, q_score, wE=0.70, wQ=0.30,
     below the bear value. We scan downward from 1.5 x bull and return the HIGHEST price
     at which the score first reaches the target (the crossing the exit plan means);
     None where no price in (0.5 x bear, 1.5 x bull) reaches it — the memo then says so.
-    Buy price = the 6.0 solution; T1 = 5.0 (sell half); T2 = 4.0 (sell the rest)."""
+    Buy price = the 6.0 solution; T1 = 5.0 (sell half); T2 = 4.0 (sell the rest).
+
+    *** v64 / P8.28 — THE TARGETS WERE NOT THE PRICES THE RULE DEFINES THEM AS. ***
+    Rule 40's base exit is (1 - c) x current_fwd + c x warranted with current_fwd =
+    price / ntm_today, so EVERY exit multiple — and with it every horizon price — is a
+    function of the price being tested. This function was handed the run's `hp_prices`,
+    computed once at the run's OWN price, and held them FIXED while it varied the price.
+    On the shipped fixture (test_engine.py INPUTS(), F1 6.0 at $100, Q 6.0) it printed
+    T1 $108.74 and T2 $118.01, at which re-scoring the run gives 5.23 and 4.53; the prices
+    at which the run actually scores 5.0 and 4.0 are $111.82 and $126.67. 2.8% and 7.3%
+    LOW, one-directional for every name and every c < 1 because hp rises with price — the
+    position is sold early, every time.
+    (The register's row P8.28 states $112.01 and $126.58 for those two. That pair solves
+    against the ROUNDED 1-dp `core["f1"]`, which quantises the curve into 0.07-wide
+    plateaus; this solves against `e_uncapped`, because a published target price may not
+    depend on a display rounding. At $112.01 the run scores 4.98572, so $112.01 is not the
+    score-5.0 price. Both readings agree the old numbers were low and by how much.) Rule 40's own consistency clause ("a refresh scoring
+    below 4.0 at the current price is itself the T2 exit") requires the refresh path and the
+    T2 path to coincide, and they did not.
+    The scan now RE-RUNS `f1_engine.run()` at each candidate price with `current_mult`
+    re-derived as price / ntm_today["base"], so current_mult, all three exit multiples, the
+    horizon prices, the adequacy test and the cap are the run's own — one F1 implementation
+    in the solve path, which is the other half of P3.2's lesson. It is slower and it is the
+    only thing that makes the round trip close.
+
+    WHERE THE ENGINE REFUSES A CANDIDATE PRICE. run() legitimately raises on some prices
+    (C18's inverted cap, rule 209's n/m backstop) — on this fixture every price above ~$132
+    inverts, because current_mult scales with price while the 75th-percentile cap does not.
+    Those prices are not scored low, they are UNSCORABLE, and the scan records them instead
+    of scoring them. That is safe ONLY where the crossing is strictly interior to the
+    admissible region, so it is checked: if a target's answer is the highest admissible
+    price scanned, the true crossing may lie inside the refused region (or above `hi`) and
+    the function RAISES with the engine's own refusal rather than returning a number that
+    looks solved. A refusal that provably cannot touch an answer does not stop the plan."""
     if others_contrib is not None:
         raise TypeError(
             "exit_targets(): `others_contrib` was removed in v33 -- Factors M and S no longer "
             "exist (rules 205-206). Passing it inflates every target. Drop the argument.")
+    # v64 / P8.5. `divs` used to be a parameter of this function DEFAULTED TO 0.0. It is now
+    # read out of the run's own inputs, where `divs_window` is required and KeyErrors (P4.1) —
+    # the same guarantee with one fewer place for the two to disagree. Read here, before the
+    # scan, so the KeyError names this function rather than surfacing 14,000 runs deep.
+    if "divs_window" not in run_inputs:
+        raise KeyError(
+            "exit_targets(): run_inputs has no `divs_window`. It is a REQUIRED input of the "
+            "engine's own schema and it feeds the holding-period leg, 60% of E. Until v64 "
+            "this function took a `divs` argument DEFAULTED TO 0.0 — the "
+            "i.get('divs_window', 0.0) pattern P4.1 had just been removed one function along "
+            "— and omitting $2.50 on a $100 stock moved the published buy price $1.45 "
+            "(103.26 -> 101.81), with the engine scoring 6.17 at the price this function "
+            "called the score-6.0 price. A zero dividend is stated as 0.0.")
+    # v64 / P8.3. cap_bound is REQUIRED here and is asserted against the run's own inputs:
+    # solving a capped run's exit plan on the uncapped curve is the defect, and taking the
+    # flag from two places without checking them is how it would come back.
+    if "cap_bound" in run_inputs and bool(run_inputs["cap_bound"]) != bool(cap_bound):
+        raise ValueError(
+            f"exit_targets(): cap_bound={cap_bound!r} contradicts run_inputs['cap_bound']="
+            f"{run_inputs['cap_bound']!r}. Rule 206's cap moves the whole curve (a capped run "
+            f"with Q = 4.0 plateaus at 5.40 and has NO 6.0 price); the exit plan and the "
+            f"scored chain must be solving the same one.")
+    import f1_engine as _engine
+    from constants import E_CAP
+    i0 = dict(run_inputs, cap_bound=cap_bound, with_sensitivities=False)
+    ntm_base = i0["ntm_today"]["base"]
+    locked = _engine.run(i0)["locked"]
+    cache = {}
 
-    def total(price):
-        return wE * f1_at_price(price, values, hp_prices, probs, divs) + wQ * q_score
+    def score_at(p):
+        """(True, score) where the engine scores `p`; (False, message) where it REFUSES."""
+        if p not in cache:
+            try:
+                r = _engine.run(dict(i0, price=p, current_mult=p / ntm_base))
+            except ValueError as refusal:      # the engine's own refusal class, not a catch-all
+                cache[p] = (False, str(refusal))
+            else:
+                e = r["core"]["e_uncapped"]
+                cache[p] = (True, wE * (min(e, E_CAP) if cap_bound else e) + wQ * q_score)
+        return cache[p]
+
     out = {}
-    hi, lo = 1.5 * values["bull"], 0.5 * values["bear"]
+    hi, lo = round(1.5 * locked["bull"], 2), 0.5 * locked["bear"]
     n = int((hi - lo) / step)
     for tgt in targets:
-        found = None
-        for i in range(n + 1):
-            p = hi - i * step
-            if total(p) >= tgt:
-                found = round(p, 2); break
+        found, top_admissible, first_refusal = None, None, None
+        for k in range(n + 1):
+            p = round(hi - k * step, 2)
+            scored, v = score_at(p)
+            if not scored:
+                first_refusal = first_refusal or v
+                continue
+            if top_admissible is None:
+                top_admissible = p
+            if v >= tgt:
+                found = p
+                break
+        if top_admissible is None:
+            raise ValueError(
+                f"exit_targets(): the engine refused EVERY price in the scan range "
+                f"[{lo:,.2f}, {hi:,.2f}], so no target has been explored at all. First "
+                f"refusal: {first_refusal}")
+        if found is not None and found == top_admissible:
+            raise ValueError(
+                f"exit_targets(): target {tgt} is first met at {found:,.2f}, which is the "
+                f"HIGHEST price the scan could score — so the crossing may lie above it, "
+                f"inside the region the engine refused or above the scan ceiling "
+                f"{hi:,.2f}. Returning it would state a target the scan did not bracket. "
+                f"Widen the range or resolve the refusal"
+                + (f": {first_refusal}" if first_refusal else "."))
         out[tgt] = found
     return out

@@ -1,7 +1,8 @@
 """pipeline/test_engine.py — v61. One test per confirmed defect in the two engine files.
 
 Scope: `scripts/f1_engine.py` and `scripts/valuation_model.py`, register rows P4.1, P4.4,
-P4.5, P4.6, P4.7, P4.8, P4.9, P4.10, P4.15, P4.16, P4.18, P4.19, P4.23, P4.24.
+P4.5, P4.6, P4.7, P4.8, P4.9, P4.10, P4.15, P4.16, P4.18, P4.19, P4.23, P4.24, and — added
+in v64, audit pass 5 — P8.3, P8.4, P8.5, P8.6, P8.7, P8.8, P8.28.
 
 EVERY check below was run against the pre-fix files first and FAILS there — the numbers in
 the failure clauses are what the original code actually returned on these exact inputs, not
@@ -230,8 +231,12 @@ ok(raised(lambda: VM._chol3(1.5, 0.0, 0.0), ValueError)
                              locked_base=2.0, single_method_reason="x"))[1])[:90])
 
 print("\n-- P4.16 · a lattice override names an existing cell or it is a mis-specification")
+# v64 / P8.4 added lattice()'s REQUIRED `base_value` (the empty cell). This fixture holds
+# every cell at $20.00, so valuing the empty cell at $20.00 too leaves P4.16's expectation
+# EXACTLY where it was — composite 20.00, weights summing to 1.00. The call moved; the
+# assertion did not.
 _lat = lambda ov: VM.lattice({"g": 20.0, "m": 20.0, "gm": 20.0},
-                             {"g": 0.5, "m": 0.5}, overrides=ov)
+                             {"g": 0.5, "m": 0.5}, 20.0, overrides=ov)
 _mg = _lat({"mg": 0.25})
 ok(abs(_mg["composite"] - 20.0) < 1e-9
    and abs(sum(wt for _, wt, _ in _mg["table"]) - 1.0) < 1e-9
@@ -257,6 +262,175 @@ ok(holds(_p4_23),
    "return basis='DCF (drivers parameterize it directly)' under a docstring claiming v40 "
    "had fixed the line, while drawing every path through dcf() alone",
    str(attempt(lambda: VM.mc(INP, SCEN, n=200).get("basis"))[1])[:120])
+
+# ---------------------------------------------------------------- v64 · audit pass 5
+
+import constants as CONST
+
+print("\n-- P8.6 · the OTHER four rate entry points guard the percent/decimal boundary")
+_RIN = VM.Inputs(r=0.10, g=0.02, shares=SHARES, tax=0.21, book0=1000.0)
+def _p8_6():
+    return (raised(lambda: VM.epv(_RIN, {"normalized EBIT": 5000.0}, r=10.0), ValueError)
+            and raised(lambda: VM.epv_floor(8000.0, 0.25, 10.0, 0.0, 1000.0), ValueError)
+            and raised(lambda: VM.ddm(_RIN, [3.0] * 5, 0.02, r=10.0), ValueError)
+            and raised(lambda: VM.ddm(_RIN, [3.0] * 5, 2.0, r=0.10), ValueError)
+            and raised(lambda: VM.residual_income(_RIN, [0.15] * 5, [10.0] * 5, 0.60, r=10.0),
+                       ValueError)
+            # and the decimal side still returns the gate's own certified floor
+            and abs(VM.epv_floor(8000.0, 0.25, 0.10, 0.0, 1000.0)["ps"] - 30.0) < 1e-9)
+ok(holds(_p8_6),
+   "P8.6  a PERCENT rate RAISES at epv() / epv_floor() / ddm() / residual_income() — "
+   "P4.15's guard reached three of this module's seven rate entry points and these four "
+   "consumed a percent in silence: epv_floor 0.3000/share against 30.0000, epv 0.6693 "
+   "against 66.9349, ddm 0.000508 against 0.059517, residual_income 0.001705 against "
+   "2.2169 — a clean 100x, and epv_floor is rule 211's certified constructor of the "
+   "structural floor, one of rule 209's three bear-adequacy references",
+   f"epv_floor(wacc=10) -> {attempt(lambda: VM.epv_floor(8000.0, 0.25, 10.0, 0.0, 1000.0))[1]}"[:120])
+
+print("\n-- P8.6b · tax and w_debt are FRACTIONS, and rates() now says so")
+def _p8_6b():
+    return (raised(lambda: E.rates(0.042, 1.10, 0.05, kd_pretax=0.05, tax=21, w_debt=0.30),
+                   ValueError)
+            and raised(lambda: E.rates(0.042, 1.10, 0.05, kd_pretax=0.05, tax=0.21, w_debt=30),
+                       ValueError)
+            and abs(E.rates(0.042, 1.10, 0.05, kd_pretax=0.05, tax=0.21,
+                            w_debt=0.30)["wacc"] - 0.07975) < 1e-9
+            # the endpoints stay legal: an all-debt structure is a structure, 0% tax is a fact
+            and abs(E.rates(0.042, 1.10, 0.05, kd_pretax=0.05, tax=0.0,
+                            w_debt=1.0)["wacc"] - 0.05) < 1e-9)
+ok(holds(_p8_6b),
+   "P8.6b  rates(tax=21) and rates(w_debt=30) RAISE — every RATE on that line was guarded "
+   "by P4.15 and neither FRACTION was, so tax = 21 made the shield (1 - 21) = -20 and "
+   "returned wacc -0.2321, and w_debt = 30 weighted ke at -29 and returned wacc -1.6280. "
+   "Both finite, neither flagged; the correct wacc on those inputs is 0.07975",
+   f"{attempt(lambda: E.rates(0.042, 1.10, 0.05, kd_pretax=0.05, tax=21, w_debt=0.30))[1]}"[:110])
+
+print("\n-- P8.4 · the lattice's EMPTY CELL is valued at base, not renormalised away")
+# Three downside legs at p = 0.30/0.25/0.20 over a $200 base, multiplicative: the empty
+# cell — no leg fires — carries 0.70 x 0.75 x 0.80 = 42% of the whole distribution.
+_LV = {"g": 170.0, "m": 180.0, "c": 185.0, "gm": 153.0, "gc": 157.25,
+       "mc": 166.5, "gmc": 141.525}
+_LP = {"g": 0.30, "m": 0.25, "c": 0.20}
+def _p8_4():
+    lat = VM.lattice(dict(_LV), dict(_LP), 200.0)
+    wts = {c: w for c, w, _ in lat["table"]}
+    vals = {c: v for c, _, v in lat["table"]}
+    return (abs(lat["composite"] - 183.4316) < 5e-4
+            and abs(wts[""] - 0.42) < 1e-12 and abs(vals[""] - 200.0) < 1e-12
+            and abs(sum(wts.values()) - 1.0) < 1e-12 and len(lat["table"]) == 8
+            # REQUIRED, not defaulted: a cell holding 42% of the mass takes no silent value
+            and raised(lambda: VM.lattice(dict(_LV), dict(_LP)), TypeError))
+ok(holds(_p8_4),
+   "P8.4  the empty cell is enumerated at weight 0.4200 and value 200.00 and the composite "
+   "is 183.4316 — it used to be dropped and its probability renormalised PRO RATA across "
+   "the seven leg cells, giving 171.4338 (-6.54%), with 42% of the distribution pushed onto "
+   "the legs and the error biased AWAY from base every time; SKILL.md:794 routes that mass "
+   "into base and the line's own comment claimed it did",
+   str(attempt(lambda: VM.lattice(dict(_LV), dict(_LP), 200.0)["composite"])[1])[:110])
+
+print("\n-- P8.7 · term_roic's ZERO SENTINEL is resolved before it is interpolated")
+def _TS(g, o, cx, troic, lab):
+    return VM.Scenario(rev0=1000.0, growth=[g] * 5, opm=[o] * 5, capex=[cx] * 5,
+                       da=[0.035] * 5, capex_pct=True, da_pct=True, term_opm=o,
+                       term_roic=troic, label=lab)
+_MCI = VM.Inputs(r=0.09, g=0.02, shares=SHARES, tax=0.21)
+_mcscen = lambda base_troic: {"base": _TS(0.06, 0.14, 0.045, base_troic, "base"),
+                              "bear": _TS(0.02, 0.11, 0.055, 0.12, "bear"),
+                              "bull": _TS(0.09, 0.17, 0.040, 0.12, "bull")}
+_MCKW = dict(n=400, seed=7, locked_base=2.0,
+             single_method_reason="DCF-only draw; P8.7 sentinel probe")
+def _p8_7():
+    # THE INVARIANT: 218z row 18 pins term_roic = 0 to MEAN the discount rate, so writing
+    # the discount rate out explicitly must not move a single draw.
+    sent = VM.mc(_MCI, _mcscen(0.0), **_MCKW)
+    expl = VM.mc(_MCI, _mcscen(0.09), **_MCKW)
+    return (abs(sent["p50"] - expl["p50"]) < 1e-12
+            and abs(sent["mean"] - expl["mean"]) < 1e-12
+            and abs(sent["p50"] - 2.699158) < 1e-5)
+ok(holds(_p8_7),
+   "P8.7  mc() with the base cell on the 0-sentinel returns exactly what it returns with "
+   "the sentinel written out as r = 0.09 (p50 2.699158) — it used to blend the SENTINEL "
+   "against the 0.12 rail as if 0 were a rate, so this call RAISED 'terminal ROIC 0.0149 "
+   "<= terminal growth 0.0200' naming a cause that was not the cause, and where it cleared "
+   "it used troic 0.0600 where 0.1050 was meant: reinvestment 0.3333 against 0.1905, "
+   "per-share 2.8152 against 3.2183, -12.53%",
+   str(attempt(lambda: VM.mc(_MCI, _mcscen(0.0), **_MCKW)["p50"])[1])[:110])
+
+print("\n-- P8.8 · a ledger row's pp carries no sign for the body to discard")
+_mv = lambda pp: [{"from": "bear", "to": "bull", "pp": pp,
+                   "evidence": "guided FY cash figures", "source": "2026-01-14 10-K"}]
+def _p8_8():
+    return (raised(lambda: E.probabilities(_mv(-0.05)), ValueError, want="UNSIGNED")
+            and E.probabilities(_mv(0.05)) == dict(bear=0.20, base=0.50, bull=0.30))
+ok(holds(_p8_8),
+   "P8.8  a ledger row stating pp = -0.05 RAISES and pp = +0.05 still returns "
+   "0.20/0.50/0.30 — the guard read abs(abs(pp) - PROB_STEP), which validated the SIGN and "
+   "then admitted it, while the body applied +PROB_STEP unconditionally, so +0.05 and -0.05 "
+   "returned the IDENTICAL distribution and a signed row's direction vanished",
+   str(attempt(lambda: E.probabilities(_mv(-0.05)))[1])[:110])
+
+print("\n-- P8.5 · the dividend is REQUIRED in the exit-plan machinery too")
+def _p8_5():
+    return (raised(lambda: VM.f1_at_price(100.0, dict(bear=78.0, base=120.0, bull=160.0),
+                                          dict(bear=51.47, base=110.67, bull=148.50),
+                                          dict(bear=0.25, base=0.50, bull=0.25)), TypeError)
+            and raised(lambda: VM.exit_targets(
+                {k: v for k, v in INPUTS().items() if k != "divs_window"}, 6.0, False),
+                KeyError, want="divs_window"))
+ok(holds(_p8_5),
+   "P8.5  f1_at_price without `divs` is a TypeError and exit_targets on inputs missing "
+   "`divs_window` is a KeyError — v60 added the parameter and DEFAULTED it to 0.0, the "
+   "i.get('divs_window', 0.0) pattern P4.1 had just removed one function along. Dropping "
+   "$2.50 on this $100 fixture moved the score-6.0 price 98.64 against 100.04, and the "
+   "engine scores 6.1374 at the price the function called the score-6.0 price",
+   str(attempt(lambda: VM.exit_targets(
+       {k: v for k, v in INPUTS().items() if k != "divs_window"}, 6.0, False))[1])[:110])
+
+print("\n-- P8.3 · a cap-bound run whose capped curve never reaches 6.0 has NO buy price")
+def _p8_3():
+    capped = VM.exit_targets(INPUTS(cap_bound=True), 4.0, True)
+    return (capped[6.0] is None                      # 0.70 x 6.0 + 0.30 x 4.0 = 5.40 < 6.0
+            and capped[5.0] is not None and capped[4.0] is not None
+            # and the flag cannot disagree with the run it is solving
+            and raised(lambda: VM.exit_targets(INPUTS(cap_bound=True), 4.0, False), ValueError))
+ok(holds(_p8_3),
+   "P8.3  on a rule-206 cap-bound run with Q = 4.0 the buy price is None — E is capped at "
+   "E_CAP 6.0 so the total plateaus at 5.40 and NO price reaches 6.0, which is 'no BUY'. "
+   "exit_targets and f1_at_price had no cap_bound parameter at all and solved "
+   "0.70 x E_uncapped + 0.30 x Q, printing an entry at $95.57 on this fixture",
+   str(attempt(lambda: VM.exit_targets(INPUTS(cap_bound=True), 4.0, True))[1])[:110])
+
+print("\n-- P8.28 · exit_targets ROUND TRIP: the price returned for target t re-scores t")
+# TOLERANCE, and where it comes from: the scan walks DOWN in $0.01 steps and returns the
+# first price whose total reaches the target, so the answer overshoots by at most one
+# step's worth of score. Measured on this fixture: 6.00046 at $100.06 against 5.99952 at
+# $100.07 — 0.00094 per cent. 0.001 is one step, and nothing looser is claimed.
+_RT_TOL = 0.001
+_RT_I = INPUTS()
+def _rescore(p, q=6.0, cap=False):
+    """Re-score the run at price p with current_mult RE-DERIVED — rule 40's current_fwd is
+    price / ntm_today, which is the term exit_targets used to hold frozen."""
+    r = E.run(dict(_RT_I, price=p, current_mult=p / _RT_I["ntm_today"]["base"],
+                   cap_bound=cap, with_sensitivities=False))
+    e = r["core"]["e_uncapped"]
+    return 0.70 * (min(e, CONST.E_CAP) if cap else e) + 0.30 * q
+def _p8_28():
+    rt = VM.exit_targets(_RT_I, 6.0, False)
+    return (all(rt[t] is not None for t in (6.0, 5.0, 4.0))
+            # (i) the round trip closes
+            and all(abs(_rescore(rt[t]) - t) <= _RT_TOL for t in (6.0, 5.0, 4.0))
+            # (ii) it is the HIGHEST such price: one cent up and the target is missed
+            and all(_rescore(round(rt[t] + 0.01, 2)) < t for t in (6.0, 5.0, 4.0))
+            # (iii) the T2 / refresh clause: at T2 the refreshed run scores 4.0, not 4.53
+            and abs(_rescore(rt[4.0]) - 4.0) <= _RT_TOL)
+ok(holds(_p8_28),
+   "P8.28  every returned target re-scores its own target through f1_engine.run() with "
+   "current_mult re-derived, within 0.001 (one $0.01 scan step): T1 $111.82 -> 5.00018, "
+   "T2 $126.67 -> 4.00024. exit_targets was handed hp_prices computed at the run's OWN "
+   "price and held them fixed as it varied the price, printing T1 $108.74 and T2 $118.01, "
+   "which re-score 5.2469 and 4.5352 — 2.75% and 6.84% LOW, one-directional for every name "
+   "and every c < 1, so the position is sold early",
+   str(attempt(lambda: VM.exit_targets(_RT_I, 6.0, False))[1])[:110])
 
 print(f"\n  test_engine: {P}/{P+F}")
 sys.exit(1 if F else 0)

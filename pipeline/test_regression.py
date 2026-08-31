@@ -118,12 +118,45 @@ _rs = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scrip
 ok("&& pwd" in _rs.split("PKG=")[0].split("OUT=")[-1],
    "P7.8  release.sh resolves its outdir to an ABSOLUTE path — the zip runs inside `cd $STAGE`, "
    "so a relative outdir wrote the package where the EXIT trap deleted it")
-ok('[ -s "$PKG" ]' in _rs,
+ok('[ -s "$STAGED" ]' in _rs,
    "P7.8  and it asserts the package EXISTS after zip — `zip` returned 0 having written to the "
-   "wrong directory, so `|| fail` never fired and the build claimed success")
+   "wrong directory, so `|| fail` never fired and the build claimed success "
+   "(the target is $STAGED since v64 / P8.35; the assertion is the same one)")
 ok(_rs.index("fail()") < _rs.index("OUT="),
    "P7.8  and `fail` is defined before its first use, or the outdir guard would be a "
    "'command not found' instead of an abort")
+
+print("\n-- v64 / P8.35: a FAILED build may not delete a package it did not create")
+# The whole `fail()` LINE. Splitting on "}" truncates inside "${STAGEDIR:-}", and the old body
+# wrote "${PKG:-}" rather than "$PKG", so both naive extractions read clean on the defect.
+_FAILBODY = [l for l in _rs.split("\n") if l.startswith("fail()")][0]
+ok("PKG" not in _FAILBODY,
+   "P8.35 `fail` does not remove $PKG — it used to `rm -f \"${PKG:-}\"` unconditionally, and $PKG "
+   "is a DESTINATION, not a thing the run made. Since P7.8 put the outdir inside the repo, "
+   "`release.sh v63 .` on a tree already shipping v63 destroyed the 666,776-byte package at "
+   "suite 2/11, before a byte was built")
+ok('rm -rf "${STAGEDIR:-}"' in _FAILBODY,
+   "P8.35 and it removes the STAGING DIR instead, so an abort cleans up only its own work")
+_body = "\n".join(l for l in _rs.split("\n") if l.strip() and not l.lstrip().startswith("#"))
+def _before(a, b):
+    """a appears before b in the stripped script. False if either is absent — a missing
+    token is a failed assertion, never a raise that aborts the suite mid-file."""
+    ia, ib = _body.find(a), _body.find(b)
+    return ia != -1 and ib != -1 and ia < ib
+
+_MV = 'mv -f "$STAGED" "$PKG"'
+ok(_before('zip -qr "$STAGED"', _MV),
+   "P8.35 the build writes to $STAGED and only MOVES it onto $PKG at the end — the destination "
+   "may not change until every check has passed")
+ok(all(_before(g, _MV)
+       for g in ('consistency.py" "$STAGED"', 'R.compare(\'$STAGED\'')),
+   "P8.35 and the gate and C11 judge $STAGED, so what is moved into place is what was gated "
+   "(rule 219 — the package, never a tree)")
+_staged_decl = ([l for l in _rs.split("\n") if l.startswith("STAGED=")] or [""])[0]
+ok('stock-analysis-$VER.skill' in _staged_decl,
+   "P8.35 the staged file keeps the REAL package basename — C7 parses the version out of the "
+   "filename and has failed CLOSED on an unreadable name since v60 (P1.5), so a .tmp suffix "
+   "would have gated a package C7 could not name")
 
 print("\n-- v64 / P8.2: the suite receipt is PARSED from the summary line, not grepped out of prose")
 import re as _re
