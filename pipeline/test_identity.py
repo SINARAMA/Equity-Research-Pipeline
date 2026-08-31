@@ -1003,6 +1003,10 @@ print("\nP11.4  rule 212's draw scale is DECLARED — the value is unchanged at 
 check("P11.4 valuation_model declares MC_DRAW_SCALE at module level (THE DISCRIMINATOR — "
       "there was no such name, the number lived in a lambda body)",
       getattr(VM, "MC_DRAW_SCALE", None) is not None, repr(getattr(VM, "MC_DRAW_SCALE", None)))
+# getattr with a default is a PRESENCE PROBE here, not a fallback: the check below asserts the
+# name exists and equals 0.55, so an absent name FAILS it. It is written this way so the
+# pre-fix module, which has no such name, produces a countable FAIL instead of an
+# AttributeError that would end this file before the P11.5 and P11.6 blocks ran.
 _scale = getattr(VM, "MC_DRAW_SCALE", None)
 check("P11.4 and it is UNCHANGED at 0.55, which puts the rails at 1/0.55 = 1.82 sigma — "
       "declaring the number is the fix; changing it is reserved to the owner",
@@ -1058,6 +1062,23 @@ check("P11.4 and the MEDIAN is stable across all three (12.73 within 0.02), whic
       max(abs(q["p50"] - 12.7283) for q in (_q55, _q40, _q100)) < 0.02
       and "BASIS MISMATCH (rule 212)" in _q55["mismatch_line"],
       f"p50 {_q40['p50']:.4f}/{_q55['p50']:.4f}/{_q100['p50']:.4f}")
+
+print("\nP11.5  the rule-128 band half-width is imported, not restated as a digit")
+# One site of a wider row, and the only one inside this module: constants.py's own header
+# ("a numeric constant that appears in BOTH a prose rule and a script is declared HERE, once
+# ... Neither restates the digits") was broken by `band=0.15` in this signature. The name is
+# declared by the leg that owns constants.py; this checks that valuation_model IMPORTS it and
+# that the imported value is the same object the rulebook's other consumers read.
+import constants as _K
+check("P11.5 beta_band's default is the imported BETA_BAND_HALF and not the digit — checked "
+      "on the code-only source, so the comment recording the old line cannot satisfy it",
+      "band = BETA_BAND_HALF" in _VM_CODE and "band = 0.15" not in _VM_CODE,
+      "code-only source")
+check("P11.5 and the VALUE is unchanged at 0.15, one object shared with constants.py — the "
+      "row is about five restatements of one number, not about the number",
+      getattr(VM, "BETA_BAND_HALF", None) == _K.BETA_BAND_HALF == 0.15
+      and inspect.signature(VM.beta_band).parameters["band"].default == 0.15,
+      f"{getattr(VM, 'BETA_BAND_HALF', None)} vs constants {_K.BETA_BAND_HALF}")
 
 print("\nP11.6  the exit plan cites the rule that governs it, not the rule of the same number")
 # The only 223 in the shipped rulebook is the price-blind wall. 223 was a DESIGN-PROPOSAL

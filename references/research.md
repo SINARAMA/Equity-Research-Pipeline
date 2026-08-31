@@ -220,7 +220,7 @@ Search each as a separate query. Prefer primary sources for numbers.
 - "[Company] revenue earnings [peak year]" — fundamentals as they stood at the peak
 - "[Company] PE ratio history" / "EV EBITDA historical"
 
-**After SCORING — the analyst view (the third wall; the **Analyst-view quarantine** in §1 governs):**
+**After SCORING — the analyst view (the third wall; §1's Analyst-view quarantine governs, and it is the discipline this block exists for):**
 - "[Company] analyst price target raised lowered" — with revision **direction**
 - "[Company] analyst rating upgrade downgrade" — the ratings distribution
 

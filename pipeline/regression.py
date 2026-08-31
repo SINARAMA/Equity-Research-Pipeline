@@ -387,8 +387,19 @@ def _all_text(root):
                      and not _is_changelog(p))
 
 
+# v69 / P11.52: `CONTRADICTIONS` and `DELETIONS` — C1's and C3's whole verdict, and the ONLY
+# prose-vs-prose protection the gate carries — stood in no pattern here. They are LISTS OF
+# TUPLES, not dicts, so the extractor below could not see them even if they had been named: an
+# entry could leave the package with no report from C0 (which declared the DOCUMENT count),
+# from C11 (no pattern matched a tuple label) or from C14 (which reads defects.py, not this
+# table). Measured by emptying both tables in the packaged consistency.py: 0 entries, GATE
+# fails [], C11 problems []. Twelve register rows stand behind those 25 entries, P8.66 and
+# P9.52-P9.55 among them. The label of an entry is its name in this module's vocabulary now,
+# so deleting one is a `CONTRADICTIONS.<label>` token vanishing and must be explained at the
+# site like any other loss.
 REGISTRY_DICTS = ("PROVIDERS", "REGISTRY", "COMPOSITES", "ROUTE_A_OVERRIDES",
-                  "ROUTE_A_REQUESTS", "CERTIFIED_SLUGS", "SLUG_TRAPS", "REJECTED", "PAGE_MASKED")
+                  "ROUTE_A_REQUESTS", "CERTIFIED_SLUGS", "SLUG_TRAPS", "REJECTED", "PAGE_MASKED",
+                  "CONTRADICTIONS", "DELETIONS")
 
 
 def _parse(p, whose):
@@ -437,10 +448,20 @@ def _registry_keys(root, whose="the package"):
                     for k in v.keys:
                         if isinstance(k, ast.Constant) and isinstance(k.value, str):
                             out.add(f"{nm}.{k.value}")
-                elif isinstance(v, ast.Set):
+                elif isinstance(v, (ast.Set, ast.List, ast.Tuple)):
+                    # v69 / P11.52: only `ast.Set` was walked here, so a pinned table written as
+                    # a LIST OF TUPLES — which is what C1's CONTRADICTIONS and C3's DELETIONS
+                    # are — contributed nothing to the comparison even once it was named in
+                    # REGISTRY_DICTS. An entry's LABEL is the first element of its tuple and is
+                    # the name the module itself prints for it, so that is the token; a bare
+                    # string element keeps the set/list behaviour it always had.
                     for e in v.elts:
                         if isinstance(e, ast.Constant) and isinstance(e.value, str):
                             out.add(f"{nm}.{e.value}")
+                        elif (isinstance(e, (ast.Tuple, ast.List)) and e.elts
+                              and isinstance(e.elts[0], ast.Constant)
+                              and isinstance(e.elts[0].value, str)):
+                            out.add(f"{nm}.{e.elts[0].value}")
     return out
 
 

@@ -31,6 +31,19 @@ Usage sketch (per company):
 from dataclasses import dataclass, field
 import itertools, math, random
 
+# v69 / P11.5. `beta_band()` RESTATED THE RULE-128 HALF-WIDTH AS THE DIGIT `band=0.15`, in a
+# file whose neighbour `constants.py` opens by declaring that "a numeric constant that appears
+# in BOTH a prose rule and a script is declared HERE, once. The prose cites it by NAME. The
+# script imports it. Neither restates the digits." The band appeared as a literal in TWO
+# scripts and three prose sites and in constants.py NOT AT ALL, which is the state the four
+# drifted constants at the top of that file were in the day before they drifted. The name is
+# now imported. This one import is MODULE-LEVEL where every other `constants` import in this
+# file is function-level, and the reason is mechanical, not stylistic: it is a DEFAULT
+# ARGUMENT and is evaluated at def time. It is safe because `constants` imports this module
+# only inside `conformance_report()`, so there is no cycle to break -- which is exactly why
+# the E_* weights below, read inside functions f1_engine also reaches, stay lazy.
+from constants import BETA_BAND_HALF
+
 # ---------------------------------------------------------------- inputs
 
 @dataclass
@@ -873,7 +886,7 @@ def cost_of_equity(rf, beta, erp, crp=0.0, size=0.0, illiq=0.0):
     _assert_decimal_rate("cost_of_equity(): illiq", illiq, allow_zero=True)
     return rf + beta * erp + crp + size + illiq
 
-def beta_band(inp: Inputs, scen_base: Scenario, rf, erp, beta, band=0.15, crp=0.0,
+def beta_band(inp: Inputs, scen_base: Scenario, rf, erp, beta, band=BETA_BAND_HALF, crp=0.0,
               size=0.0, illiq=0.0):
     """Rule 128: base value at both band ends (plus centre).
 
@@ -911,7 +924,8 @@ def beta_band(inp: Inputs, scen_base: Scenario, rf, erp, beta, band=0.15, crp=0.
         raise ValueError(
             f"beta_band(): band = {band!r} is not a positive half-width, so the three points "
             f"lo/centre/hi are not three points. Rule 128 states the sensitivity as beta "
-            f"+/- 0.15 around the locked beta; until v68 the ends were keyed by round(b, 2) "
+            f"+/- {BETA_BAND_HALF} around the locked beta; until v68 the ends were keyed by "
+            f"round(b, 2) "
             f"and a band that collapsed them onto the centre key returned a ONE-entry dict "
             f"whose 'centre' was the high end. State the half-width.")
     out = {"beta": beta, "band": band}

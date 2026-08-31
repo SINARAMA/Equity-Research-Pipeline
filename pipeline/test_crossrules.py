@@ -462,5 +462,330 @@ ok(scan_asof(_bad_reg, bind=True)[0],
    "P10.39 …and the registry limb FIRES on the exact string that was there: replaying "
    "`macro.ff_industry_beta(name, years)` as a registry endpoint is caught", "DID NOT FIRE")
 
+print("\n-- v69 / L4: THE RULEBOOK AGAINST ITSELF (P11.34-P11.46)")
+# Pass 8 read the corpus for rule-against-rule contradiction. Eleven of the findings live in
+# SKILL.md and the three valuation/scoring reference files, and every one of them is a property
+# of the SHIPPED TEXT — a band that does not tile, a count stated three ways, a destination that
+# was dissolved five releases ago. So they are asserted the way the prose limbs above are: by
+# parsing the corpus. THE ROOT IS OVERRIDABLE for one reason only — each of these limbs was run
+# against the stashed pre-fix copies to prove it FIRES, which is the discipline `consistency.py`
+# already expresses with STOCK_ANALYSIS_TREE. An override that does not resolve to a corpus is a
+# RAISE and never a silent fall back to the live tree, because a limb that quietly re-pointed
+# itself at the fixed corpus would report PASS on the defect it was aimed at.
+_L4ROOT = os.environ.get("STOCK_ANALYSIS_L4_ROOT") or _ROOT
+if not os.path.exists(os.path.join(_L4ROOT, "SKILL.md")):
+    raise FileNotFoundError(
+        f"STOCK_ANALYSIS_L4_ROOT={_L4ROOT!r} carries no SKILL.md. Point it at a corpus root "
+        f"(a directory holding SKILL.md and references/), or unset it to read the live tree.")
+
+
+def _l4_docs(root):
+    out = {"SKILL.md": open(os.path.join(root, "SKILL.md"), encoding="utf-8").read()}
+    for f in ("scoring.md", "valuation.md", "valuation-industry.md"):
+        out["references/" + f] = open(os.path.join(root, "references", f), encoding="utf-8").read()
+    return out
+
+
+# LIVE TEXT = the corpus with `~~struck~~` spans removed. This rulebook's authoring style puts
+# the correction note INSIDE the corrected paragraph and quotes the old wording there, so a
+# checker that cannot tell an instruction from a description of one would fire on every fix in
+# this release — the same mistake C13 made on its own comment in v60.
+def _live(text):
+    return _re3.sub(r"~~.*?~~", "", text)
+
+
+_L4 = {k: _live(v) for k, v in _l4_docs(_L4ROOT).items()}
+_SK, _SC, _VA, _VI = (_L4["SKILL.md"], _L4["references/scoring.md"],
+                      _L4["references/valuation.md"], _L4["references/valuation-industry.md"])
+
+
+def _absent(doc, phrase, id_, why):
+    ok(phrase not in _L4[doc], f"{id_} {doc} no longer carries `{phrase}` as live instruction — {why}",
+       "STILL LIVE")
+
+
+def _present(doc, phrase, id_, why):
+    ok(phrase in _L4[doc], f"{id_} {doc} states it: `{phrase}` — {why}", "ABSENT")
+
+
+# ---- P11.34 · rule 205's expectation bar classified 60 of 100 percentile points -------------
+_bar = [l for l in _SK.split("\n") if "**Expectation bar**" in l]
+ok(len(_bar) == 1, "P11.34 rule 205 read 1 is locatable in SKILL.md", str(len(_bar)))
+_bands = _re3.findall(r"`\[(\d+),\s*(\d+)([\)\]])`\s*(receptive|neutral|hostile)",
+                      _bar[0] if _bar else "")
+_owners = {}
+for _lo, _hi, _close, _lbl in _bands:
+    for _p in range(0, 101):
+        if int(_lo) <= _p < int(_hi) or (_close == "]" and _p == int(_hi)):
+            _owners.setdefault(_p, []).append(_lbl)
+_unowned = [p for p in range(101) if len(_owners.get(p, [])) != 1]
+ok(len(_bands) == 3 and not _unowned,
+   f"P11.34 the expectation bar's three bands PARTITION the percentile line — all 101 integer "
+   f"percentiles land in exactly one of {[b[3] for b in _bands]}. It read '<20th receptive, "
+   f"40-60th neutral, >80th hostile': 41 points carried no label, and this is one of the three "
+   f"votes that move `c` a rung, 0.14 of the Investment Opportunity Score",
+   f"bands={_bands} unowned={_unowned[:8]}")
+ok(_owners.get(30) == ["neutral"] and _owners.get(70) == ["neutral"]
+   and _owners.get(10) == ["receptive"] and _owners.get(90) == ["hostile"],
+   "P11.34 …and the two gaps land in NEUTRAL, moving no percentile that already had a label — "
+   "the 30th and 70th are neutral, the 10th still receptive, the 90th still hostile",
+   str({k: _owners.get(k) for k in (10, 30, 70, 90)}))
+_absent("SKILL.md", "40–60th neutral", "P11.34", "the three-anchor form was not a partition")
+
+# ---- P11.35 · rule 219 stated three different suite counts in one paragraph -----------------
+_219 = _SK.split("**219 (v44). THE RELEASE GATE", 1)
+ok(len(_219) == 2, "P11.35 rule 219 is locatable in SKILL.md")
+_219body = _219[1].split("**Quarterly-only guiders", 1)[0] if len(_219) == 2 else ""
+_counts = _re3.findall(r"\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+                       r"thirteen|\d+)\s+suites\b", _219body)
+ok(not _counts,
+   "P11.35 rule 219 states NO suite count of its own — it said `the three suites` and, three "
+   "lines later, `the eight suites`, while release.sh ran eleven and the header said eleven. "
+   "Both digits are struck rather than corrected: a count restated in the rulebook goes stale "
+   "the next time a suite is added, which is rule 214's discipline applied to a count",
+   str(_counts))
+ok("`scripts/release.sh` enumerates" in _219body and "that list is the count" in _219body,
+   "P11.35 …and it names WHERE the count is derived from instead of restating it",
+   _219body[:200])
+for _suite in ("pipeline/test_identity.py", "pipeline/test_engine.py",
+               "pipeline/test_datalayer.py", "pipeline/test_interventions.py"):
+    ok(_suite in _219body,
+       f"P11.35 rule 219 names `{_suite}` — the three carrying the P4.x and P5.x regressions "
+       f"were named NOWHERE in the rulebook while the rule claimed a count of eight", "ABSENT")
+
+# ---- P11.36 · 218(iii-b)'s evidence recomputed against the terminal dcf() actually uses -----
+import valuation_model as _V
+
+
+def _tv(g, troic, r=0.072):
+    """THE TERMINAL THE ENGINE ACTUALLY COMPUTES, measured by running `dcf()` — not the
+    rulebook's description of it re-typed here, which is the mistake being corrected. Both
+    legs share one revenue, margin, capex and D&A path, so the ratio of the two terminals
+    isolates the (g, terminal ROIC) pair. `pv_tv` is un-discounted back to the terminal
+    year so the comparison is on the terminal itself."""
+    inp = _V.Inputs(r=r, g=g, shares=1.0, tax=0.21)
+    s = _V.Scenario(rev0=1000.0, growth=[0.03] * 5, opm=[0.15] * 5, capex=[0.05] * 5,
+                    da=[0.04] * 5, capex_pct=True, da_pct=True, term_opm=0.15, term_roic=troic)
+    return _V.dcf(inp, s)["pv_tv"] * (1 + r) ** 5
+
+
+_eng = _tv(0.030, 0.14) / _tv(0.025, 0.15) - 1
+_gordon = ((1 + 0.030) / (0.072 - 0.030)) / ((1 + 0.025) / (0.072 - 0.025)) - 1
+ok(abs(_V.dcf(_V.Inputs(r=0.072, g=0.03, shares=1.0, tax=0.21),
+               _V.Scenario(rev0=1000.0, growth=[0.03] * 5, opm=[0.15] * 5, capex=[0.05] * 5,
+                           da=[0.04] * 5, capex_pct=True, da_pct=True, term_opm=0.15,
+                           term_roic=0.14))["reinv"] - 0.03 / 0.14) < 1e-12,
+   "P11.36 the engine's terminal really does carry the reinvestment charge `g / terminal ROIC` "
+   "(218z row 18) — the recomputation below runs through `dcf()`, so it measures the code and "
+   "not the rulebook's account of it")
+ok(abs(_eng - 0.0602) < 0.0002 and abs(_gordon - 0.1245) < 0.0002,
+   f"P11.36 the POOL pair's unpinned terminal pair is worth {_eng*100:.2f}% of terminal value "
+   f"under the engine's terminal, and {_gordon*100:.2f}% only under a plain Gordon terminal with "
+   f"NO reinvestment charge — i.e. only if terminal ROIC has no effect, which is one of the two "
+   f"objects 218(iii-b) pins", f"{_eng:.5f}/{_gordon:.5f}")
+_iiib = [l for l in _SK.split("\n") if "(iii-b) Terminal `g` and terminal ROIC are PINNED" in l]
+ok(len(_iiib) == 1 and f"{_eng*100:.2f}% of terminal value" in _iiib[0],
+   f"P11.36 218(iii-b)'s evidence sentence carries the engine's figure, {_eng*100:.2f}% — it "
+   f"said ~12%, an overstatement of {_gordon/_eng:.2f}x, and a leg sizing a deviation under its "
+   f"one-step allowance calibrated against a number twice too large",
+   (_iiib[0][:200] if _iiib else "ABSENT"))
+_absent("SKILL.md", "most of a 10.9% gap", "P11.36",
+        "6.02% of TV at 70-74% of the group is ~4.2% of group value, under 40% of that gap")
+ok(len(_iiib) == 1 and "under 40% of that gap" in _iiib[0] and "PIN is unaffected" in _iiib[0],
+   "P11.36 …and the downstream clause is restated with the pin explicitly untouched",
+   (_iiib[0][-300:] if _iiib else "ABSENT"))
+
+# ---- P11.37 · one sentence, two opposite dispositions for row 12 ----------------------------
+for _ph in ("is optional in an F1-only run", "in F1-only and named as such"):
+    _absent("SKILL.md", _ph, "P11.37",
+            "data-sources.md row 12 is CORE with `Pause and ask — there is no substitute route`, "
+            "and the same sentence already stopped the run without it")
+_r12 = [l for l in _SK.split("\n") if "Row **12** (Price History)" in l]
+ok(len(_r12) == 1 and "requisitioned in an F1-only run exactly as in a full run" in _r12[0]
+   and "the run STOPS at that step" in _r12[0],
+   "P11.37 row 12 carries ONE disposition — requisitioned in both scopes, and the run stops "
+   "without it. P9.57 rewrote the second half of this sentence in v67 and left the first half "
+   "standing, so a leg reading the opening clause met the stop mid-run",
+   (_r12[0][:200] if _r12 else "ABSENT"))
+
+# ---- P11.38 · six live sites instructing against the four-factor score v33 dissolved --------
+for _ph, _why in [
+        ("four factors, full memo", "the standing scope named a factor COUNT that no longer exists"),
+        ("Score all four factors", "a step of the non-negotiable Execution Order, unexecutable as written"),
+        ("the full four-factor run", "the standing scope again, in Scoped runs"),
+        ("the Factor Q and Factor M reads", "the maintenance-capex basis routed to a dissolved factor"),
+        ("the Factor Q / Factor M reads", "the same routing, restated on the same line"),
+        ("The Four-Factor Investment Opportunity Score", "the score section's own heading, two "
+         "lines above `Score = 0.70E + 0.30Q ... two scored factors`"),
+        ("Factors M, Q and S are stated judgments", "M and S were dissolved in v33")]:
+    _absent("SKILL.md", _ph, "P11.38", _why)
+_present("SKILL.md", "# The Two-Factor Investment Opportunity Score", "P11.38",
+         "the heading a reader takes the factor count from now agrees with the weight table under it")
+_present("SKILL.md", "the scenario growth paths (rule 206, where Factor M's trend read went)",
+         "P11.38", "the maintenance basis keeps TWO live consumers, which is what the rule intends")
+
+# ---- P11.39 · the band convention's scope, and the two tables it did not name ---------------
+_conv = [l for l in _SC.split("\n") if "BAND CONVENTION, STATED ONCE" in l]
+ok(len(_conv) == 1, "P11.39 scoring.md's band convention is locatable")
+_convline = _conv[0] if _conv else ""
+for _named in ("survivability ladder", "Risk Class ladder in §8",
+               "ROIC − WACC contribution table in §4", "Interpretation ladder in §8"):
+    ok(_named in _convline,
+       f"P11.39 the convention's enumeration names `{_named}` — it read `EVERY DISCRETE TIER "
+       f"TABLE IN THIS FILE` and then enumerated TWO ladders, and the two readings disagree on "
+       f"exactly the tables the enumeration omitted", _convline[:160])
+ok("not tier lookups and are not governed here" in _convline,
+   "P11.39 …and the piecewise-linear ANCHOR tables are excluded explicitly, so the general half "
+   "and the enumerated half now describe one scope", _convline[:160])
+
+
+def _parse_ladder(text, header):
+    """Every band of a discrete tier table, as (lo, hi, hi_closed). Half-open [lo, hi) unless
+    the row is the top of a bounded scale, written `>=x`."""
+    body = text.split(header, 1)[1].split("\n\n", 1)[0]
+    out = []
+    for line in body.split("\n"):
+        cells = [c.strip().strip("*").strip() for c in line.split("|") if c.strip()]
+        if len(cells) < 2 or set(cells[0]) <= set("-: "):
+            continue
+        spec = cells[0].replace("*", "").strip()
+        m = _re3.match(r"^≥\s*([\d.]+)$", spec)
+        if m:
+            out.append((float(m.group(1)), 10.0, True)); continue
+        m = _re3.match(r"^<\s*([\d.]+)$", spec)
+        if m:
+            out.append((0.0, float(m.group(1)), False)); continue
+        m = _re3.match(r"^([\d.]+)\s*[–-]\s*([\d.]+)$", spec)
+        if m:
+            out.append((float(m.group(1)), float(m.group(2)), False)); continue
+    return out
+
+
+_interp = _parse_ladder(_SC, "| Score | Interpretation |")
+_vals = [round(x * 0.1, 1) for x in range(0, 101)]          # "One decimal throughout", scoring.md
+_own = {v: sum(1 for lo, hi, cl in _interp if lo <= v < hi or (cl and v == hi)) for v in _vals}
+_bad = [v for v in _vals if _own[v] != 1]
+ok(len(_interp) == 7 and not _bad,
+   f"P11.39 the Interpretation ladder TILES 0.0-10.0 under the half-open convention — {len(_interp)} "
+   f"bands, every one-decimal score with exactly one owner. It read `9.0-10.0 / 8.0-8.9 / 7.0-7.9 "
+   f"...`, so under the convention's general half a legal 10.0 (`10/10 is rare`) landed in NO "
+   f"band, and neither did 8.9, 7.9, 6.9, 5.9 or 4.9", f"bands={_interp} unowned/double={_bad[:8]}")
+ok(_own.get(10.0) == 1 and _own.get(8.9) == 1,
+   "P11.39 …specifically 10.0 and 8.9, the two the register measured", str(_own.get(10.0)))
+_roic = [l for l in _SC.split("\n") if "This table is a LOOKUP and is read under the band" in l]
+ok(len(_roic) == 1 and "exactly 5.0pp reads 7–8" in _roic[0] and "exactly 0.0pp reads 5–6" in _roic[0],
+   "P11.39 the ROIC-WACC table's shared endpoints are settled at the site: 5.0pp is 7-8 and "
+   "0.0pp is 5-6. A leg reading 5.0pp as 5-6 gives 2.0 points of Q at mid-band placement, 0.60 "
+   "of the Investment Opportunity Score", (_roic[0][:200] if _roic else "ABSENT"))
+_resv = [l for l in _SC.split("\n") if "RESERVED TO THE OWNER" in l and "10.0pp" in l]
+ok(len(_resv) == 1 and "no assigned owner" in _resv[0] and "not this pass's to decide" in _resv[0],
+   "P11.39 …and the ONE endpoint reserved to the owner — whether `>10pp` reads as `≥10pp` — is "
+   "stated in the open and NOT decided here, with the run required to print both contributions. "
+   "Swapping one unverified reading for another is not a fix", str(_resv)[:200])
+
+# ---- P11.40 · the central-estimate minimum was two and four, four lines apart ---------------
+for _ph in ("Two is the *minimum*", "typically two to five"):
+    _absent("references/valuation.md", _ph, "P11.40",
+            "`Minimum four central methods, in two independent groups of two` governs — it is "
+            "the site memo.md was rewritten against in v61 under P6.9 and the one the "
+            "group-average machinery needs")
+_present("references/valuation.md", "**FOUR is the minimum", "P11.40",
+         "four methods and two give group averages 17.6% and 30.0% apart on one constructed "
+         "set — different gate rows and a locked base 3.60% apart on the same evidence")
+_present("references/valuation.md", "Minimum four central methods, in two independent groups of two.",
+         "P11.40", "the governing site is untouched")
+ok("four central methods in two independent groups of two" in _VI
+   and "shortfall clause governs" in _VI,
+   "P11.40 valuation-industry.md's profile map is reconciled: its two columns are the two "
+   "GROUPS, not the method count, and §4's minimum and shortfall clause apply unchanged — the "
+   "file's own opening says every rule in valuation.md applies here while the map delivered "
+   "exactly two methods per profile", _VI[:0] or "ABSENT")
+
+# ---- P11.41 · the structural floor routed to a consumer that does not exist -----------------
+_absent("references/valuation.md", "Factor Q's survivability ladder", "P11.41",
+        "that ladder is four balance-sheet tests taking no per-share value; because class = the "
+        "worst tier any test assigns, a fifth floor-based test could only LOWER Q — 2.5 points "
+        "of Q, 0.75 of score")
+_absent("references/scoring.md", "Substituting the survivability floor", "P11.41",
+        "the phrase reinforced the phantom; the same section already says the ladder's object is "
+        "`never a survivability or structural floor`")
+_present("references/scoring.md", "Substituting the structural floor", "P11.41",
+         "the object is the growth-free method's floor, not a ladder output")
+for _site in ("rule 209's bear adequacy test", "rule 213's closed defect list"):
+    ok(_VA.count(_site) >= 1,
+       f"P11.41 valuation.md names the floor's REAL consumer `{_site}` — nothing in the gate "
+       f"asks whether a named rule object's consumer exists", "ABSENT")
+ok("never a survivability or structural floor" in _SC,
+   "P11.41 …and scoring.md's live statement of the same fact is untouched", "ABSENT")
+
+# ---- P11.43 · the anti-double-counting map routed three of six rows to dissolved factors ----
+for _doc in ("references/scoring.md", "references/valuation.md"):
+    _hits = _re3.findall(r"Factor [456]\b", _L4[_doc])
+    ok(not _hits,
+       f"P11.43 {_doc} routes nothing to a numbered factor dissolved in v33 — the map's whole "
+       f"stated job is that every piece of evidence enters the score through exactly one "
+       f"mechanism, and three of its six rows pointed at nothing", str(_hits))
+for _ph, _why in [
+        ("Long-run competitive relevance → **Factor Q**", "scoring.md §4's own words for Q"),
+        ("`c`'s receptivity axis in E", "the expectation bar, worth one rung of `c`"),
+        ("the scenario growth paths in E", "current KPI direction, rule 206")]:
+    _present("references/scoring.md", _ph, "P11.43", _why)
+ok("| Key-person risk | **Factor Q's moat and terminal-risk read**" in _VA,
+   "P11.43 key-person risk LANDS somewhere — it was the one row of the idiosyncratic-risk "
+   "routing table, whose entire purpose is that every risk removed from the discount rate lands "
+   "somewhere, that named no reachable destination", "ABSENT")
+
+# ---- P11.44 · rule 211's heading labelled the base gap as the floor gap ---------------------
+_211 = [l for l in _VA.split("\n") if "211. The EPV earnings base — DEFINED" in l]
+_ev = [l for l in _VA.split("\n") if "$143.36 and $167.16" in l]
+ok(len(_211) == 1 and len(_ev) == 1, "P11.44 rule 211's heading and its evidence are locatable")
+_floors = [float(x) for x in _re3.findall(r"\$(\d+\.\d\d)", _ev[0] if _ev else "")]
+_bases = [float(x) for x in _re3.findall(r"\$(\d+\.\d)bn", _ev[0] if _ev else "")]
+_fgap = (max(_floors) / min(_floors) - 1) * 100 if len(_floors) == 2 else None
+_bgap = (max(_bases) / min(_bases) - 1) * 100 if len(_bases) == 2 else None
+ok(_fgap is not None and abs(_fgap - 16.60) < 0.02 and abs(_bgap - 7.45) < 0.02,
+   f"P11.44 recomputed from the rule's own two pairs: the FLOORS are {_fgap:.2f}% apart and the "
+   f"BASES {_bgap:.2f}% apart. The data is right and the label was wrong",
+   f"{_floors} {_bases}")
+ok(len(_211) == 1 and f"cost {round(_fgap)}% of the floor" in _211[0],
+   f"P11.44 the heading names the FLOOR gap, {round(_fgap)}% — it said 7%, which is the gap in "
+   f"the earnings BASE, and it sits three paragraphs above 211b's `the floors still landed 8.2% "
+   f"apart`, so a reader ranked the pre-211 defect as SMALLER than the pre-211b one when it was "
+   f"twice as large", (_211[0] if _211 else "ABSENT"))
+_absent("references/valuation.md", "silence cost 7% of the floor", "P11.44", "the label was wrong")
+_absent("references/valuation.md", "a prior 7% gap closed to zero", "P11.44",
+        "211b's restatement named no object for the 7%")
+
+# ---- P11.46 · Factor Q's two ladders were different partitions of one 0-10 quantity ---------
+_tbl = _SC.split("| Sustained ROIC − WACC | Contribution |", 1)
+ok(len(_tbl) == 2, "P11.46 Factor Q's numeric ladder is locatable")
+_numbands = []
+if len(_tbl) == 2:
+    for line in _tbl[1].split("\n\n", 1)[0].split("\n"):
+        cells = [c.strip() for c in line.split("|") if c.strip()]
+        if len(cells) != 2 or set(cells[0]) <= set("-: "):
+            continue
+        m = _re3.match(r"^\*{0,2}(\d+)\*{0,2}\s*[–-]\s*\*{0,2}(\d+)\*{0,2}$", cells[1])
+        if m:
+            _numbands.append((int(m.group(1)), int(m.group(2))))
+_anchor_line = [l for l in _SC.split("\n") if l.startswith("**Anchors. 9–10**")]
+_anchbands = [(int(a), int(b)) for a, b in
+              _re3.findall(r"(\d+)–(\d+)\*\*", _anchor_line[0] if _anchor_line else "")]
+ok(_numbands and _numbands == _anchbands,
+   f"P11.46 the numeric ROIC-WACC ladder and the qualitative anchors are ONE partition — "
+   f"{_numbands} against {_anchbands}. The numeric one partitioned {{9-10, 7-8, 5-6, 0-3}} and "
+   f"the anchors {{9-10, 7-8, 5-6, 3-4, 0-2}}, and the reconciliation rule makes the NUMERIC one "
+   f"govern", f"{_numbands} vs {_anchbands}")
+_place = [l for l in _SC.split("\n") if "three-position convention: **bottom (x.0–x.2)**" in l]
+ok(_numbands and max(hi - lo for lo, hi in _numbands) <= 2
+   and len(_place) == 1 and "`x` is the band's LOWER bound" in _place[0],
+   "P11.46 …and the three-position placement convention EXECUTES on every band of it: no band "
+   "is more than two points wide and `x` is defined as the band's lower bound. On the old "
+   "three-wide bottom band two legs both reading `comfortably fits the band description` gave "
+   "Q 0.4-0.6 against 2.4-2.6 — 2.0 points of Q, 0.60 of the Investment Opportunity Score, on "
+   "what this section calls the modal company", f"{_numbands} place={bool(_place)}")
+_absent("references/scoring.md", "| Negative | 0–3 |", "P11.46",
+        "a band three points wide under a placement convention written for a band one wide")
+
 print(f"\n  test_crossrules: {P}/{P+F}")
 sys.exit(1 if F else 0)

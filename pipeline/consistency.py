@@ -226,6 +226,33 @@ def _member_present(seg, member):
 # ---------------------------------------------------------------- C3 · deletions
 DELETIONS = [("rule 213's R² < 0.10 defect row", "R² < 0.10")]
 
+# ---------------------------------------------------------------- C1 <-> C14 · the entry that
+# was never written (v69 / P11.49). A defect whose SITE is a prose file is a rule that was
+# changed, and SKILL.md:769 requires the C1 regression entry in the same pass as the change.
+# Without it the correction is a one-time edit: the old wording can be restated at a SECOND
+# site and nothing in the gate objects. That is not hypothetical — P6.8 was corrected at
+# scoring.md:163 and re-introduced verbatim into references/memo.md in a tampered corpus that
+# then passed the whole gate and 11/11 suites.
+PROSE_SITES = ("SKILL.md", "references/")
+
+
+def _prose_sited(where):
+    """Does this register row's `where` name a Phase-0 prose document?"""
+    return any(m in where for m in PROSE_SITES)
+
+
+def _c1_names(defect_id):
+    """Does any CONTRADICTIONS entry NAME this register row?
+
+    The id must stand as itself: `P11.4` may not be satisfied by the `P11.47` beside it, which
+    is the same boundary discipline `_member_present` applies to the enumeration stamps
+    (v66 / P9.47). The entry's label, its canonical-rule field and its phrasings are all
+    searched, because the corpus's own entries cite the row in whichever of the three fits."""
+    pat = re.escape(defect_id) + r"(?![\w.])"
+    return any(re.search(pat, " ".join([label, rule] + list(phrasings)))
+               for label, rule, phrasings in CONTRADICTIONS)
+
+
 # ---------------------------------------------------------------- C5 · 217b's mandate
 MANDATED = [("primitives", "quarterly"), ("primitives", "stitched_or_raise"),
             ("primitives", "per_share_identity"), ("primitives", "per_share_or_raise"),
@@ -255,6 +282,19 @@ MANDATED = [("primitives", "quarterly"), ("primitives", "stitched_or_raise"),
 # contract is "a check that examined nothing FAILS" -- could not see them. C10 was in fact
 # examining nothing, for seven releases.
 FLOORS = {"C1 docs": 5, "C3 docs": 5,
+          # v69 / P11.52: `C1 docs` and `C3 docs` were THE WHOLE of what these two checks
+          # declared, and a document count is not a quantity either verdict depends on — C1's
+          # depends on the phrasings in CONTRADICTIONS and C3's on the phrases in DELETIONS.
+          # This is P8.60's finding one check over, and P8.60's own note ("the doc count stays
+          # only as C1's and C3's, which is whose it always was") is the sentence that shows the
+          # neighbours were looked at and left. Measured by emptying both tables in the packaged
+          # consistency.py and changing nothing else: 0 entries either side, GATE fails [], and
+          # C0 printing PASS C1 docs 12 (floor 5) and PASS C3 docs 12 (floor 5) beside it.
+          # The counts below are PHRASINGS ACTUALLY PUT THROUGH `_live_hits`, so they collapse
+          # when the table empties AND when the corpus does — the doc counts stay because a
+          # corpus of five documents is also something C1 examined. The C1 floor is 30 against
+          # a shipped 35: it rises with the table, never with the corpus.
+          "C1 phrasings": 30, "C3 phrasings": 1,
           # v64 / P8.60: `C2 docs` was the DOCUMENT count — the same number C1 and C3 declare,
           # and not a quantity C2's verdict depends on. C2 matching zero enumeration segments
           # printed PASS with a floor of 5 satisfied by documents it had merely opened. The
@@ -281,7 +321,22 @@ FLOORS = {"C1 docs": 5, "C3 docs": 5,
           # was not making. The whole-register denominator is the one that binds now; the OPEN
           # count stays beside it because the OPEN promise is worded separately and is checked
           # separately, and a reader is entitled to see both numbers.
-          "C14 prior rows compared": 1, "C14 prior OPEN rows": 1}
+          "C14 prior rows compared": 1, "C14 prior OPEN rows": 1,
+          # v69 / P11.49, second limb · THE C1 ENTRY THAT WAS NEVER WRITTEN.
+          # SKILL.md:769 mandates that a rule changed in a release gets its C1 regression entry
+          # in the SAME PASS, and this module's own extension protocol says the same thing at
+          # the head of the file. Measured against the shipped register: of 55 rows marked FIXED
+          # whose site is SKILL.md or references/*.md, exactly 12 are named by a C1 entry. The
+          # other 43 corrected rules — P6.8, P6.13 and P6.17 among them — can be restated the
+          # old way at a SECOND site with the whole gate clean, which is what P6.8 did.
+          # THIS IS A COUNTED REPORT, NOT A BLOCK, and the reason is stated rather than hidden:
+          # failing the build on day one for 43 rows of pre-existing debt is a gate people learn
+          # to bypass (P7.7), and weakening it to nothing is P1.8 again. So the DENOMINATOR is
+          # declared (how many prose-sited FIXED rows there are) and the COVERAGE is declared
+          # with a floor that RATCHETS — 12 is today's real value, and it may only be raised.
+          # A release that writes a C1 entry raises it; a release that DELETES one fails C0 here
+          # before it reaches C11.
+          "C14 prose-sited FIXED rows": 40, "C14 prose rows named by a C1 entry": 12}
 
 
 # ---------------------------------------------------------------- C12 · the price-blind wall
@@ -547,10 +602,15 @@ def check(package=None, root=None, tree=TREE, verbose=True):
         counts["C1 docs"] = counts["C3 docs"] = len(docs)
 
         say("\nC1  contradictions — a rule changed and its old text survived")
+        # v69 / P11.52: the count of phrasings this loop actually scanned — the quantity C1's
+        # verdict depends on. It was never declared, so emptying CONTRADICTIONS left C1 with
+        # nothing to look for and C0 printed the DOCUMENT count beside it as a pass.
+        c1_scanned = set()
         for label, rule, phrasings in CONTRADICTIONS:
             live = []
             for path, text in docs.items():
                 for ph in phrasings:
+                    c1_scanned.add((label, ph))
                     # v66 / P9.40: this walked LINES and excused a hit whenever the line
                     # carried a marker anywhere. A line here is a paragraph of up to ~2,900
                     # characters, so the excuse covered 12.9% of the rulebook. It is a
@@ -562,6 +622,9 @@ def check(package=None, root=None, tree=TREE, verbose=True):
                 say(f"          LIVE STALE -> {h}")
             if live:
                 fails.append(("C1", label, live))
+        counts["C1 phrasings"] = len(c1_scanned)
+        say(f"  {len(CONTRADICTIONS)} entr(ies) · {len(c1_scanned)} phrasing(s) scanned across "
+            f"{len(docs)} document(s)")
 
         say("\nC2  enumerations that must be complete wherever they appear")
         segments = 0
@@ -589,7 +652,12 @@ def check(package=None, root=None, tree=TREE, verbose=True):
         counts["C2 enum segments"] = segments
 
         say("\nC3  explicit deletions must not appear as live text")
+        # v69 / P11.52: same as C1 above — DELETIONS carries one entry, and emptying it left C3
+        # examining nothing while C0 read out the twelve documents it had merely opened.
+        c3_scanned = set()
         for label, phrase in DELETIONS:
+            if docs:
+                c3_scanned.add(phrase)
             # v66 / P9.40: the same per-line excuse C1 carried, and the same fix — a marker
             # anywhere in a 2,900-character paragraph used to switch this check off for the
             # whole of it.
@@ -600,6 +668,9 @@ def check(package=None, root=None, tree=TREE, verbose=True):
                 say(f"          LIVE -> {h}")
             if live:
                 fails.append(("C3", label, live))
+        counts["C3 phrasings"] = len(c3_scanned)
+        say(f"  {len(DELETIONS)} entr(ies) · {len(c3_scanned)} phrase(s) scanned across "
+            f"{len(docs)} document(s)")
 
         say("\nC4  every module the rulebook names exists in the package")
         named = set()
@@ -832,6 +903,25 @@ def check(package=None, root=None, tree=TREE, verbose=True):
                          if d["status"] == "OPEN" and d["severity"] == "BLOCKING")
             say(f"  {'PASS' if not bad_reg else 'FAIL'}  {len(rows)} defects tracked · "
                 f"{nfix} FIXED with a named test · {nopen} OPEN ({nblock} BLOCKING)")
+
+            # ---- v69 / P11.49, second limb · A FIXED PROSE ROW WITH NO C1 ENTRY IS A ONE-TIME
+            # EDIT, NOT A RULE CHANGE. `d["where"]` is indexed, never .get: a row with no site
+            # cannot be classified, and guessing one would decide the very fact this limb turns
+            # on. Reported and COUNTED rather than failed — see the two floors at FLOORS, where
+            # the reason is written out. The coverage floor ratchets; the denominator floor says
+            # the limb looked at a real register rather than an empty one.
+            prose_fixed = [d for d in rows if d["status"] == "FIXED" and _prose_sited(d["where"])]
+            unnamed = sorted(d["id"] for d in prose_fixed if not _c1_names(d["id"]))
+            counts["C14 prose-sited FIXED rows"] = len(prose_fixed)
+            counts["C14 prose rows named by a C1 entry"] = len(prose_fixed) - len(unnamed)
+            say(f"  REPORT  {len(prose_fixed) - len(unnamed)} of {len(prose_fixed)} FIXED rows "
+                f"sited in SKILL.md or references/ are named by a C1 entry; "
+                f"{len(unnamed)} are NOT — each of those is a corrected rule that can be "
+                f"restated the old way at a second site with this gate clean "
+                f"(SKILL.md:769 requires the entry in the same pass as the change)")
+            if unnamed:
+                say(f"          unnamed: {', '.join(unnamed[:12])}"
+                    f"{' …' if len(unnamed) > 12 else ''}")
 
             # ---- v64 / P8.57 · THE OPEN-ROW SET, AGAINST THE PREVIOUS RELEASE'S OWN REGISTER
             # CLAUDE.md and this register's own docstring both promise that a row marked OPEN,

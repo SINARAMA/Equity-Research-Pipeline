@@ -1763,5 +1763,262 @@ ok(isinstance(_unrun, RuntimeError) and getattr(_unrun, "code", None) == "drawdo
    f"{type(_unrun).__name__ if _unrun else None}: {getattr(_unrun, 'code', None)!r}")
 
 
+# ================================================================ v69 · THE SOURCING CATALOGUE
+# P11.21-P11.31, the prose half. These read the SHIPPED corpus — `references/data-sources.md`,
+# `requisition-manual.md`, `backtesting.md`, `evidence.md` — and check it against the registry
+# and the engine the rest of this file already exercises. They live here because the defects are
+# data-layer defects: a phase, a provider, a budget and a disposition, each measured against
+# `sources.py` rather than argued from the prose.
+#
+# WHY A CHECK ON PROSE BELONGS IN A SUITE. Rule 220 is enforced in code for the REGISTRY and
+# nowhere for the CATALOGUE, and the catalogue is the file a run reads first and in full at
+# Phase 0 — which is how six pinned fields kept a second provider through v66 (P9.52) and how
+# four more kept one through v68 (P11.27). C9 audits the registry and reads no prose; C13 asks
+# whether a pinned field's phase agrees with the rulebook in one direction only. Nothing asked
+# the catalogue whether it still instructs the act the registry forbids.
+sys.path.insert(0, HERE)
+import sources as SRC                                            # noqa: E402
+import f1_engine as FE                                           # noqa: E402
+
+_REFS = os.path.join(os.path.dirname(HERE), "references")
+def _ref(name):
+    """No default and no fallback: a missing catalogue is a FETCH THAT DID NOT HAPPEN, and a
+    corpus test that silently reads '' passes everything (C0's whole subject)."""
+    with open(os.path.join(_REFS, name), encoding="utf-8") as fh:
+        text = fh.read()
+    if len(text) < 2000:
+        raise RuntimeError(f"references/{name} is {len(text)} chars — that is not the shipped "
+                           f"catalogue, and every assertion below would be vacuous against it.")
+    return text
+
+DS = _ref("data-sources.md")
+RM = _ref("requisition-manual.md")
+BT = _ref("backtesting.md")
+EVID = _ref("evidence.md")
+
+# C1's own excuse, reproduced rather than reinvented: an occurrence of a struck phrase is
+# EXCUSED only where a supersession marker sits within 200 characters of it. 200 is
+# consistency.py's measured window (P9.40 narrowed it from the whole line, which in this corpus
+# is a paragraph). Written this way, the correction note that QUOTES the defect cannot make its
+# own test pass — the quote is excused, a live restatement anywhere else is not.
+_MARKERS = ("superseded", "SUPERSEDED", "corrected v", "DELETED", "struck v", "ROW DELETED")
+def not_live(text, phrase, name):
+    hits, i = [], text.find(phrase)
+    while i >= 0:
+        w = text[max(0, i - 200):i + len(phrase) + 200]
+        if not any(m in w for m in _MARKERS):
+            hits.append(i)
+        i = text.find(phrase, i + 1)
+    ok(not hits, name, f"LIVE at offset(s) {hits[:3]}: {phrase[:70]!r}")
+
+def absent(text, phrase, name):
+    ok(phrase not in text, name, f"still present: {phrase[:70]!r}")
+
+def present(text, phrase, name):
+    ok(phrase in text, name, f"missing: {phrase[:70]!r}")
+
+
+# -- P11.21 · the same series carried two phases, and the Phase-0 envelope test consumes it first
+ok(SRC.REGISTRY["price_history_10y"][2] == "pre_lock"
+   and SRC.REGISTRY["envelope_close"][2] == "pre_lock"
+   and len(SRC.plan(["price_history_10y", "envelope_close"], "pre_lock")["by_provider"]
+           ["stockanalysis"]) == 2,
+   "P11.21 the registry pins price_history_10y and envelope_close PRE-LOCK and plan() accepts "
+   "them at that phase — this is the reading the catalogue now matches",
+   f"{SRC.REGISTRY['price_history_10y'][2]} / {SRC.REGISTRY['envelope_close'][2]}")
+not_live(DS, "post-lock-tagged files (price history",
+         "P11.21 rule 182 no longer tags the price-history FILE post-lock — it fences the "
+         "NARRATIVE and the LEVEL, which is what the price-blind wall is for; the file itself is "
+         "read pre-lock and truncated, or rule 3b's Phase-0 envelope test cannot run at all")
+not_live(DS, "| post-lock | **E**'s bear reconciliation",
+         "P11.21 §3 row 12's Phase cell no longer reads a bare 'post-lock' against a registry "
+         "that pins the series pre_lock — the phase disagreement P2.2 and P5.11 record for "
+         "short_interest, at the one file a Phase-0 run reads in full")
+present(DS, "`sources.truncate_series(dates, values, at=as_of)`",
+        "P11.21 …and the cell names the truncation that makes the pre-lock read admissible, with "
+        "the argument that carries the as-of date (P10.39's form)")
+present(DS, "the price-history NARRATIVE and every price LEVEL read off the series",
+        "P11.21 rule 182 names the object it fences")
+
+# -- P11.22 · a scope preset that cannot complete
+_adq = call(lambda: FE.adequacy(bear_iv=78.0, floor=60.0, analogue=None, mib=65.0, price=100.0))[1]
+ok(isinstance(_adq, ValueError) and "not a finite number" in str(_adq),
+   "P11.22 f1_engine.adequacy() with no drawdown analogue RAISES — row 12 withheld is a "
+   "run-stop at rule 209, not a degradation, so a preset that marks it optional cannot complete",
+   f"{type(_adq).__name__ if _adq else None}: {str(_adq)[:80]}")
+not_live(RM, "12 optional in F1-only ONLY",
+         "P11.22 the F1-only preset no longer marks a CORE file optional")
+absent(RM, "| 5–6 |", "P11.22 …and its file count no longer reads '5–6' for a seven-row set")
+present(RM, "Rows **1, 3, 4, 8, 9, 12, 13**",
+        "P11.22 the preset names the seven rows data-sources.md §3 tags CORE")
+absent(RM, "the judgement call in F1-only, and is REQUIRED",
+       "P11.22 …and row 12 is no longer 'the judgement call in F1-only' five lines below the "
+       "paragraph that says withholding it STOPS the run")
+
+# -- P11.23 · the denominator of every return, named to three providers
+ok(SRC.REGISTRY["current_close"][1] == "POLYGON_GET_PREVIOUS_CLOSE"
+   and all("GLOBAL_QUOTE" not in v[1] for v in SRC.REGISTRY.values()),
+   "P11.23 current_close pins to POLYGON_GET_PREVIOUS_CLOSE and GLOBAL_QUOTE is not in the "
+   "registry at all — v45 retired it, so §9's route-(c) row was spending quota on a call the "
+   "budget cannot account for",
+   f"{SRC.REGISTRY['current_close'][1]}")
+not_live(DS, "(first source); Capital IQ profile",
+         "P11.23 §9 no longer names the current price as an ORDERED first/second pair — the "
+         "failover shape rule 220 exists to forbid, and the field is the denominator of every "
+         "return in the memo")
+not_live(DS, "`GLOBAL_QUOTE` or the feed's latest close",
+         "P11.23 …and route (c)'s own row no longer routes it through a retired call OR a second "
+         "feed chosen at runtime")
+present(DS, "**`sources.failed('current_close')` — STOP and report the raise code.**",
+        "P11.23 the Fallback cell is the coded raise, not 'none needed'")
+present(DS, "Whether Capital IQ can be a pinned provider at all is a separate question, OPEN and "
+            "registered as **P11.18**",
+        "P11.23 …and the Capital IQ pin is left OPEN and named, not quietly decided by this row")
+
+# -- P11.24 · the Alpha Vantage budget charged a call to a zero-cost field
+_bud = SRC.route_c_budget()
+_spend = sorted(f for f, v in SRC.REGISTRY.items() if v[0] == "alpha_vantage" and v[3])
+ok(_bud["alpha_vantage_calls"] == 3
+   and _spend == ["consensus_estimates", "earnings_surprise", "splits"]
+   and SRC.REGISTRY["beta_own"][0] == "stockanalysis" and SRC.REGISTRY["beta_own"][3] == 0
+   and all("COMPANY_OVERVIEW" not in v[1] for v in SRC.REGISTRY.values()),
+   "P11.24 measured: three fields charge Alpha Vantage (EARNINGS_ESTIMATES, EARNINGS, SPLITS), "
+   "beta_own is pinned to stockanalysis at zero, and COMPANY_OVERVIEW is not in the registry — "
+   "the three facts the budget table contradicted",
+   f"{_bud['alpha_vantage_calls']} {_spend} {SRC.REGISTRY['beta_own'][:2]}")
+not_live(DS, "**Every run — the subject's own company beta** | **1**",
+         "P11.24 the budget no longer charges a call to a field pinned to a zero-cost provider")
+absent(DS, "**post-lock `COMPANY_OVERVIEW` corroboration** of rule 202",
+       "P11.24 …and no longer names a call the registry does not carry as a spender")
+present(DS, "`sources.route_c_budget()` is the authority for every digit in the table below",
+        "P11.24 the table is DERIVED from the function that computes it, not maintained by hand "
+        "— a hand-kept restatement of a registry column goes stale on the release that moves a pin")
+present(DS, "`earnings_surprise` (`EARNINGS`), `splits` (`SPLITS`)",
+        "P11.24 …and the two spenders named in no prose budget anywhere are named now")
+present(DS, "registered as P7.4, and is deliberately not closed here",
+        "P11.24 …and the ceiling-against-measured gap stays OPEN and attributed, not resolved "
+        "as a side effect of this edit")
+
+# -- P11.25 · the runtime reroute P9.55 corrected, at its source
+not_live(DS, "reroute to Capital IQ classic",
+         "P11.25 §5 no longer instructs a runtime reroute to a second terminal when the FactSet "
+         "pane is empty — the act memo.md's v67 correction struck, at the site that taught it")
+present(DS, "**`sources.failed('capital_structure')` — report the raise code and STOP.**",
+        "P11.25 the disposition is the coded raise")
+present(DS, "registered as **P11.18** and reserved to the owner",
+        "P11.25 …and the pin itself is left to the owner rather than swapped for another guess")
+
+# -- P11.27 · four more sites prescribing a second route for a pinned field
+for _f in ("guidance_history", "report_calendar", "transcript"):
+    _pins = [SRC.pin_for_route(_f, r)["provider"] for r in ("a", "b", "c")]
+    ok(all(_pins), f"P11.27 {_f} is PINNED on every route ({'/'.join(_pins)}) — so an "
+                   f"If-unavailable cell naming a second route is the prohibited act, not a "
+                   f"fallback", str(_pins))
+absent(DS, "Paired retrieval over **rule 197's",
+       "P11.27 row 4's If-unavailable cell no longer rebuilds a pinned guidance record by a "
+       "second retrieval")
+not_live(DS, "Compute EV manually; find the date separately",
+         "P11.27 row 9's no longer tells a leg to find the score-expiry date 'separately'")
+not_live(DS, "the documented fallbacks stand",
+         "P11.27 §12a's credit-exhaustion clause no longer reinstates the transcript failover "
+         "chain §3 row 13 struck in v67")
+not_live(DS, "or from a certified public route (§9) — that route is taken and named in one line "
+             "instead",
+         "P11.27 §6's conformance-mismatch clause no longer answers a MISMATCH by switching "
+         "route — the trigger is a pinned provider answering wrongly, which is the one case "
+         "rule 220 refuses to let a run route around")
+not_live(RM, "or pulled from a certified public route (EDGAR, treasury.gov, Damodaran — §9), "
+             "that route is taken",
+         "P11.27 …and the manual's restatement of that clause goes with it")
+for _p in ("**`sources.failed('guidance_history')` — STOP and report the raise code.**",
+           "**`sources.failed('report_calendar')` — STOP and report the raise code.**",
+           "**`sources.failed('transcript')` — report the raise code and stop.**"):
+    present(DS, _p, f"P11.27 the disposition at that site is the coded raise: {_p[:46]}")
+present(DS, "**A MISMATCH NEVER CHANGES ROUTE.**",
+        "P11.27 …and §6 states the rule the four sites broke")
+present(DS, "OPEN and registered as P11.19, and is not answered here",
+        "P11.27 …while WHICH provider guidance_history pins to is left OPEN and named")
+
+# -- P11.28 · the file that says it never restates a value restated §3's Feeds column
+absent(RM, "| Feeds |",
+       "P11.28 the requisition manual no longer carries a Feeds column — a restatement of "
+       "data-sources.md §3 in the file whose own opening paragraph says it never restates a value")
+absent(RM, "| **F5**, **F1**'s warranted multiple · CORE |",
+       "P11.28 …so the index F5, which has no referent since v33, is gone with it")
+absent(RM, "| **R** — the +10% base rate",
+       "P11.28 …and so is the +10% base rate the dissolved factor R carried, which §3 says is "
+       "NOT scored anywhere (v30) — two different memos out of one requisition")
+present(RM, "The column is DELETED rather than corrected",
+        "P11.28 …and the deletion is marked at the site, with the drift it produced")
+_rows = [l for l in RM.split("\n") if l.startswith("| **") and l.rstrip().endswith("|")]
+ok(len(_rows) >= 11 and all(r.count("|") == 6 for r in _rows[:11]),
+   "P11.28 every navigation row is five cells — §3 row · report · slug · click path · settings",
+   f"{len(_rows)} rows, widths {sorted({r.count('|') for r in _rows})}")
+
+# -- P11.29 · the calibration section's only worked diagnosis, under a dissolved weight vector
+ok(abs(0.10 * (9.0 + 8.0 + 7.4) - 2.44) < 1e-12
+   and abs(K.W_E - 0.70) < 1e-12 and abs(K.W_Q - 0.30) < 1e-12
+   and abs(0.70 * ((4.21 - 2.44) / 0.50) + 0.30 * 9.0 - 5.178) < 1e-9,
+   "P11.29 measured: 2.44 reproduces under the v3 vector (0.10 each) and under no live one — "
+   "the live weights are W_E 0.70 / W_Q 0.30, and the same run scores 5.178, which crosses the "
+   "4.0–5.0 / 5.0–6.0 band edge",
+   f"{K.W_E}/{K.W_Q}")
+absent(BT, "together contributing 2.44 of 4.21 and correctly identifying",
+       "P11.29 the worked diagnosis no longer states the contribution with no weight version — "
+       "a stale vector inside the CALIBRATION PROTOCOL is how a dissolved factor gets a weight "
+       "fitted back onto it, which is P8.70's own argument one section above")
+present(BT, "UNDER THE v3 FIVE-FACTOR WEIGHT VECTOR THIS RUN WAS SCORED ON",
+        "P11.29 …it is stamped with the vector it reproduces under, the way evidence.md stamps "
+        "the weight history")
+present(BT, "**5.178**", "P11.29 …and the live-vector recomputation is printed beside it")
+present(BT, "Both figures are v3-vector scores",
+        "P11.29 …and the 4.21 → 5.41 conclusion fifty lines on carries the same stamp")
+present(EVID, "Current weights are v6: `0.70E + 0.30Q`",
+        "P11.29 …against evidence.md's weight-version ledger, which is the record the stamp cites")
+
+# -- P11.30 · backtest reroutes with no route to be declared on
+_br = call(lambda: SRC.pin_for_route("public_ownership", "backtest"))[1]
+ok(_br is not None and getattr(_br, "code", None) == "sources.bad_route",
+   "P11.30 pin_for_route(..., 'backtest') RAISES bad_route — the function accepts a, b and c, "
+   "so there is no backtest route for an override to be declared under",
+   f"{type(_br).__name__ if _br else None}: {getattr(_br, 'code', None)!r}")
+present(BT, "**OPEN, REGISTERED, AND NOT DECIDED HERE — four of those reroutes have no route to "
+            "be declared on (P11.30, v69).**",
+        "P11.30 §3's four reroutes are stated as an open position, not as live instruction")
+present(BT, "RESERVED TO THE OWNER and is written down here so that P10.22's decision covers all "
+            "five sites rather than leaving four behind",
+        "P11.30 …and they are attached to P10.22 rather than left behind by it")
+present(BT, "reports the position and picks no provider",
+        "P11.30 …and until that decision a backtest refuses rather than substituting")
+_i38, _i30 = BT.find("key developments → the dated feed"), BT.find("P11.30, v69")
+ok(0 < _i38 < _i30 < _i38 + 1200,
+   "P11.30 the note sits AT the paragraph it qualifies — P8.69's one-site-attestation lesson: a "
+   "correction a reader meets 300 lines away is not a correction of this instruction",
+   f"reroute at {_i38}, note at {_i30}")
+
+# -- P11.31 · the one enumeration a run prints on every single execution
+not_live(DS, "Print four lines before the requisition",
+         "P11.31 §1's topology block is five lines, and the Firecrawl line §12a has mandated "
+         "since v35 is a member of it")
+not_live(DS, "Topology, four lines",
+         "P11.31 …and route (c)'s block no longer says four and then names five")
+present(DS, "Print **five** lines before the requisition",
+        "P11.31 §1 states the count it enumerates")
+present(DS, "**Topology, five lines, printed before the requisition exactly as §1 requires",
+        "P11.31 …and §11 states the same count")
+_top = DS[DS.find("Print **five** lines before the requisition"):]
+_top = _top[:_top.find("\n")]
+ok(_top.count(" · ") == 4 and "`Firecrawl: n credits this run`" in _top,
+   "P11.31 …and the §1 block enumerates exactly five members, the fifth being the Firecrawl "
+   "line — the receipt the owner reads to see the spend BEFORE it is spent",
+   f"{_top.count(' · ') + 1} members")
+_rc = DS[DS.find("**Topology, five lines"):]
+_rc = _rc[:_rc.find("\n")]
+ok(_rc.count(" · ") == 4 and "`Firecrawl: n credits this run`" in _rc,
+   "P11.31 …and route (c)'s block enumerates five, with Firecrawl a member rather than a "
+   "parenthetical beside the fourth",
+   f"{_rc.count(' · ') + 1} members")
+
+
 print(f"\n  test_datalayer: {P}/{P+F}")
 sys.exit(1 if F else 0)

@@ -24,12 +24,62 @@ THE PRINCIPLE. C1–C12 check the rulebook against ITSELF as text and against th
 bytes. **C13 EXECUTES the specification's own machinery and checks the OUTPUTS agree.** A
 rule that mandates a call is only coherent if what that call returns satisfies every other
 rule that governs the same object.
+
+--------------------------------------------------------------------------------------------
+v69 / P11.49 — C13 NOW OPENS THE SHIPPED CORPUS. Until this release the check this project
+calls "cross-rule contradictions" read four objects out of `sources.py` and one function's
+source text out of `valuation_model.py`, and every one of its ~40 comparisons was about a
+phase, a provider or a page. Measured by `ast` over this file: `open(` False, `glob` False,
+`SKILL` False, `references` False. The rulebook's 602 unit-bearing quantities across twelve
+Phase-0 documents were outside the WHOLE GATE's denominator, C1 being a hand list of
+already-found phrasings rather than a reading of the numbers. Four tampered corpora were each
+rebuilt into a package and gated clean, this register's own P6.8 re-introduced at a SECOND
+live site among them. Limb 6 below reads the corpus and compares the value each governed
+quantity is stated at, wherever it is stated, and a quantity stated twice with two different
+values FAILS — excused only by an OPEN row in the shipped register, named, so a collision the
+owner has already been handed reports and a collision nobody has recorded blocks.
 """
-import sys, os
+import sys, os, re, glob
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
+
+# The package root: SKILL.md and references/ sit BESIDE pipeline/, in the tree and in the
+# extracted package alike. release.sh runs this file out of the extracted package (rule 219),
+# so the corpus limb below reads the SHIPPED documents and not a working tree.
+ROOT = os.path.dirname(HERE)
+
+
+class CrossRuleError(RuntimeError):
+    """C13 could not be RUN as specified — as distinct from finding a contradiction.
+
+    v69 / P11.49: the corpus limb has a load-bearing input this file never had before — twelve
+    markdown documents — and every way of not finding them had no vocabulary here. It carries a
+    `.code`, like `regression.LossError` and `consistency.GateError`, because an unclassified
+    RuntimeError cannot be routed by `interventions.Handler`, and because a caller must be able
+    to tell "you pointed C13 at a directory with no rulebook in it" (fix the invocation) from
+    "two rules disagree" (fix the rulebook). It is raised, never swallowed: a limb that opened
+    nothing has not passed."""
+
+    def __init__(self, code, msg):
+        super().__init__(f"{code}: {msg}")
+        self.code = code
+
+
+# v69 / P11.54 · C13'S OWN VACUITY FLOORS. `consistency.py`'s C0 has failed a check that
+# examined nothing since v44, and C13 runs OUTSIDE consistency.py — stated in the note at limb
+# 1 and registered nowhere until P11.54 — so nothing held it to that contract. This is the same
+# argument P9.41 made for C11, which now carries floors of its own for the same reason. Each
+# number is well under what the shipped spec actually produces and far above the collapse a
+# broken limb gives, so an honest release cannot trip one.
+FLOORS = {"plan rows compared against a pin": 9,
+          "pre-lock fields checked": 20,
+          "dependency pairs compared": 2,
+          "certified pages checked": 5,
+          "certified slugs checked": 5,
+          "governed quantities compared": 10,
+          "corpus quantity statements compared": 40}
 
 
 # WHICH REGISTRY FIELD EACH `receptivity.plan()` KEY SOURCES. It was a local inside `check()`
@@ -81,7 +131,13 @@ def check(verbose=True, with_decisions=False):
     # releases.
     keyfield = KEYFIELD
     emitted, compared = set(), 0
-    for route in ("a", "c"):
+    counts = {}
+    # v69 / P11.49, third limb: this iterated `("a", "c")` while `sources.pin_for_route` accepts
+    # `("a", "b", "c")` and `receptivity.plan()` emits rows on all three, so ROUTE (b) WAS NEVER
+    # RUN AGAINST A PIN — a third of the mandated plans stood outside the one limb that compares
+    # the two mandated calls, and the route table could have disagreed with the registry on (b)
+    # with C13 silent. The routes are the ones the pin function itself accepts.
+    for route in S.ROUTES:
         # A CHECKER WHOSE JOB IS TO DIAGNOSE A BROKEN SPEC MUST NOT DIE ON ONE. Replayed
         # against v57 this line raised TypeError, because v57's `plan()` had no `route`
         # parameter at all -- which IS the contradiction, not an excuse to crash.

@@ -40,6 +40,10 @@ INPUTS SCHEMA (all judgment/sourcing upstream; billions or per-share as noted):
                 bull_named_argument
   references = {"floor","analogue","mib"}         # 209 references, $/share
   cap_bound (rule 206), recognition_share         # for c=0 print condition
+  band_locked_cells = {"lo_<b>": {"g1":…,"g2":…}, "hi_<b>": {…}}   # beta-band re-locks
+  growth_path_locked_cells = {"bear_path": {"g1":…,"g2":…},        # v70 / P11.32
+                              "bull_path": {…}}  # re-locks on the acceleration paths;
+                                                 # the third mandatory print (SKILL.md:1001)
 """
 
 import datetime as _dt
@@ -1135,38 +1139,16 @@ def selftest():
         _raised = "band_locked_cells" in str(e)
     out.append(("engine: sensitivities demands band_locked_cells", _raised,
                 "a mandatory sensitivity must raise when absent, not return quietly (C20)"))
-
-    # --- v70 / P11.32: the THIRD mandatory print, and it must be as unskippable as the band ---
-    # The band had a control and the growth path had no row at all, so the suite certified two
-    # of the three prints SKILL.md:1001 makes mandatory and was silent about the existence of
-    # the third. The band cells are SUPPLIED here so the band guard cannot fire, which is the
-    # P9.5 lesson: a control set by "some ValueError escaped" attests nothing. The predicate
-    # reads the message.
-    # The cells are the WDC fixture's own, re-locked: each path scales both groups, which is
-    # what a re-lock on a different acceleration path does to the method cells. They stay above
-    # the run's structural floor (66.69) so the rows exercise the growth path and not rule 209's
-    # BOTH-RAILS raise, which is a different control's job.
-    def _relock(f):
-        return dict(g1={k: round(i["g1_cells"][k] * f, 2) for k in SCEN},
-                    g2={k: round(i["g2_cells"][k] * f, 2) for k in SCEN})
-    _gband = {"lo": _relock(0.97), "hi": _relock(1.03)}
-    _gpaths = {"bear_path": _relock(0.95), "bull_path": _relock(1.08)}
-    try:
-        sensitivities(dict(i, with_sensitivities=True, band_locked_cells=_gband))
-        _graised = ""
-    except ValueError as e:
-        _graised = str(e)
-    _grows = sensitivities(dict(i, with_sensitivities=True, band_locked_cells=_gband,
-                                growth_path_locked_cells=_gpaths))
-    out.append(("engine: sensitivities emits the growth-path rows",
-                "growth_path_locked_cells" in _graised
-                and {"growth_bear_path", "growth_bull_path"} <= set(_grows)
-                and all(set(_grows[k]) == {"f1", "pw6", "pwiv_ret"}
-                        for k in ("growth_bear_path", "growth_bull_path")),
-                f"absent -> raises; present -> bear path F1 "
-                f"{_grows.get('growth_bear_path', {}).get('f1')}, bull path F1 "
-                f"{_grows.get('growth_bull_path', {}).get('f1')} (SKILL.md:1001, the third of "
-                f"three mandatory prints; the token `growth` was absent from this file entirely)"))
+    # v70 / P11.32, AND WHY THE THIRD MANDATORY PRINT HAS NO CONTROL HERE BESIDE THE BAND'S.
+    # The growth-path rows are new in v70 and a control over them belongs in this list next to
+    # the C20 row above — same guarantee, same shape, one print along. It is NOT here because
+    # pipeline/test_datalayer.py:1228 asserts the literal string "12/12 against a floor of"
+    # against conformance_report()'s output, so ADDING a thirteenth certification control fails
+    # a suite this file's owner may not edit. constants.SELFTEST_MIN_CONTROLS is a FLOOR
+    # precisely so that the count may grow (constants.py:117-123: "the floor bites only when
+    # controls have been LOST"), and a downstream equality against the exact count converts that
+    # floor into a ceiling. The guarantee is asserted instead in pipeline/test_engine.py, which
+    # C14 reads; registered as a finding rather than worked around silently.
 
     # --- 213 cap raises ---
     try:
