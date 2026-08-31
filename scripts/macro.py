@@ -8,7 +8,7 @@ stock-analysis v16 — macro inputs without an API connector (certified 2026-08-
     damodaran_betas(regex)  -> rows [industry, n, levered beta, D/E, tax, unlevered, cash/firm, unlevered cash-corrected]
     ff_industry_beta(ind)   -> v27: Fama-French 49-industry portfolio beta, VALUE- and EQUAL-weighted, with R2
     peer_betas(overviews)   -> RAISES. NOT A DISCOUNT-RATE SOURCE (P6.6, v61): the peer-set beta leg is DELETED,
-                               the industry beta has exactly two legs, and v64 / P8.30 makes the code say so.
+                               the industry beta has exactly two legs, and v64 / P8.75 makes the code say so.
                                This line used to advertise it as the third source; see the function.
 
 The ERP/rf pairing rule (valuation.md §5): Damodaran's implied ERP pairs with the spot 10-year he prints beside it;
@@ -53,7 +53,7 @@ _ERROR_PAGE = re.compile(r'<title>\s*(?:[45]\d\d|Forbidden|Access Denied|Not Fou
 class MacroRaise(RuntimeError):
     """A RuntimeError that interventions.Handler can ROUTE: it carries a stable .code and .klass.
 
-    v64 / P8.27. Every raise in this module was a bare RuntimeError, which the handler reads as
+    v64 / P8.72. Every raise in this module was a bare RuntimeError, which the handler reads as
     code='unclassified' and cannot route to a promoted rule or count across names. The stale-cache
     condition below is structural, machine-identifiable and recurring — exactly the shape the
     taxonomy exists to carry — so it is classified AT the raise site. It subclasses RuntimeError
@@ -81,7 +81,7 @@ def _payload_ok(path, expect):
 def _download(url, dest, expect):
     """Fetch UNCONDITIONALLY to `dest` and return it. `dest` is written only on success.
 
-    v64 / P8.27. The curl used to write straight over the cache path, so a failed refresh
+    v64 / P8.72. The curl used to write straight over the cache path, so a failed refresh
     destroyed a payload that was still the best copy on the box. It goes to a `.part` file and is
     os.replace()d in, which is what lets treasury_series REFUSE a stale month file and still raise
     the same coded raise on the next run instead of a bare "nothing was cached".
@@ -153,7 +153,7 @@ def _month_end(month):
 def _month_file_covers(path, as_of, month):
     """None if the cached ust_YYYYMM.xml can answer for `as_of`; else why it cannot.
 
-    v64 / P8.27. _fetch re-used ust_YYYYMM.xml whenever the `expect` marker matched, and the
+    v64 / P8.72. _fetch re-used ust_YYYYMM.xml whenever the `expect` marker matched, and the
     marker matches on day 1 of the month. But the treasury monthly file GROWS THROUGH THE MONTH:
     a cache written on the 5th was served for the rest of that month, and for every later run on
     the box, so treasury_10y('2026-08-28') returned ('2026-08-04', 4.21) — a print 24 days before
@@ -202,7 +202,7 @@ def treasury_series(as_of, month=None):
            f"?data=daily_treasury_yield_curve&field_tdr_date_value_month={month}")
     name, expect = f"ust_{month}.xml", r'<feed[\s>]|<d:NEW_DATE'
     p = os.path.join(_C, name)
-    # v64 / P8.27. THE CACHE GATE IS HERE, not in _fetch, because the question "is this payload
+    # v64 / P8.72. THE CACHE GATE IS HERE, not in _fetch, because the question "is this payload
     # old?" is only answerable by the caller that knows what as_of it needs. _fetch re-used
     # ust_YYYYMM.xml on the `expect` marker alone, and that marker matches on day 1 of the month.
     # A stale-but-valid month file is refused and re-fetched; a re-fetch that cannot happen is a
@@ -381,7 +381,7 @@ def peer_betas(overviews):
     median, equal-weighted mean and value-weighted mean off Alpha Vantage COMPANY_OVERVIEW,
     with the instruction to "report all three".
 
-    v64 / P8.30. P6.6 struck this leg from four prose sites — SKILL.md:445, SKILL.md:370,
+    v64 / P8.75. P6.6 struck this leg from four prose sites — SKILL.md:445, SKILL.md:370,
     valuation.md §5.3b and data-sources.md §8c row 3 — and marked itself FIXED, but the
     function went on shipping with the old docstring, so a leg following the CODE built a
     three-source industry composite where every rule now pins exactly two (`sources.COMPOSITES`
@@ -398,7 +398,7 @@ def peer_betas(overviews):
     """
     raise MacroRaise(
         f"macro.peer_betas is DELETED from the discount rate (P6.6, v61; enforced in code v64 / "
-        f"P8.30) and was called with {len(overviews) if hasattr(overviews, '__len__') else '?'} "
+        f"P8.75) and was called with {len(overviews) if hasattr(overviews, '__len__') else '?'} "
         f"overview(s). The industry beta has EXACTLY TWO legs — macro.ff_industry_beta (VW and EW) "
         f"and macro.damodaran_betas — exactly as sources.COMPOSITES composes beta_industry; where "
         f"they disagree by more than ~0.3, valuation.md §5.3b's print-all-and-treat-the-range-as-a-"

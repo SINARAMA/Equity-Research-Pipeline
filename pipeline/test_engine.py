@@ -258,14 +258,14 @@ ok(holds(_p4_23),
    "had fixed the line, while drawing every path through dcf() alone",
    str(attempt(lambda: VM.mc(INP, SCEN, n=200).get("basis"))[1])[:120])
 
-# ================================================================ v64 · register rows P8.34-P8.43
+# ================================================================ v64 · the engine and model rows
 # Same discipline as the block above: every check here was run against the STASHED pre-fix
 # scripts/f1_engine.py and scripts/valuation_model.py first and FAILS there. The numbers in
 # the failure clauses are what the original code actually returned on these exact inputs.
 
 import inspect as _inspect
 
-print("\n-- P8.34 · the reverse rate is solved on the LOCKED BLEND, not on one DCF cell")
+print("\n-- P8.78 · the reverse rate is solved on the LOCKED BLEND, not on one DCF cell")
 RR_INP = VM.Inputs(r=0.09, g=0.02, shares=100.0, book0=400.0, tax=0.21)
 RR_SCEN = VM.Scenario(rev0=1000.0, growth=[0.05]*5, opm=[0.12]*5, capex=[0.05]*5,
                       da=[0.04]*5, capex_pct=True, da_pct=True, term_opm=0.12, label="base")
@@ -285,20 +285,20 @@ def _p8_34():
             and raised(lambda: E.solve_reverse_rate(RR_INP, RR_SCEN, RR_PRICE,
                                                     blend=[(0.6, RR_BLEND[0][1])]), ValueError))
 ok(holds(_p8_34),
-   "P8.34  solve_reverse_rate bisects the LOCKED BLEND (SKILL.md:1029, 'The rule: solve on "
+   "P8.78  solve_reverse_rate bisects the LOCKED BLEND (SKILL.md:1029, 'The rule: solve on "
    "the blend') and returns all three objects rule 209 requires printed — r* 9.1463%, the "
    "single-DCF r* 11.6031% beside it as the DIAGNOSTIC, and the delta-r — where it used to "
    "return the single-cell number alone, 245.7bp away, under a docstring calling it 'the "
    "MIB's rate'; a blend that is not stated now RAISES instead of falling back to one cell",
    str(attempt(lambda: E.solve_reverse_rate(RR_INP, RR_SCEN, RR_PRICE, blend=RR_BLEND))[1])[:150])
 
-print("\n-- P8.35 · f1_at_price IS f1_block, under the rule-206 cap as well as without it")
+print("\n-- P8.3 · f1_at_price IS f1_block, under the rule-206 cap as well as without it")
 _R35 = E.run(INPUTS(cap_bound=True))
 _V35, _HP35, _PR35 = _R35["locked"], _R35["horizon_prices"], _R35["probs"]
 def _p8_35():
     from constants import E_CAP
     # THE STRUCTURAL CHECK: the two F1s are one function, swept over price, for BOTH values
-    # of cap_bound. This closes P8.35 and guards P3.2's dividend term at the same time.
+    # of cap_bound. This closes P8.3 and guards P3.2's dividend term at the same time.
     for cb in (False, True):
         for k in range(1, 401):
             p = 40.0 + k * 0.5
@@ -315,7 +315,7 @@ def _p8_35():
     return (capped[6.0] is None and capped[5.0] is None and capped[4.0] == 107.05
             and free[6.0] == 90.56 and free[5.0] == 98.46)
 ok(holds(_p8_35),
-   "P8.35  f1_at_price(p, ...) == f1_block(p, ...)['f1'] over an 800-point price sweep for "
+   "P8.3  f1_at_price(p, ...) == f1_block(p, ...)['f1'] over an 800-point price sweep for "
    "BOTH values of cap_bound, and exit_targets returns None for a target the cap makes "
    "unreachable — on this cap_bound run at Q = 2.0 it used to publish {6.0: 90.56, 5.0: "
    "98.46}, and 90.56 scores 0.70 x 6.0 + 0.30 x 2.0 = 4.80 on the run's own f1_block chain, "
@@ -323,7 +323,7 @@ ok(holds(_p8_35),
    str(attempt(lambda: VM.exit_targets(_V35, _HP35, _PR35, 2.0, divs=2.50,
                                        cap_bound=True))[1])[:150])
 
-print("\n-- P8.36 · EVERY public entry point that takes a rate refuses a percent (enumerated)")
+print("\n-- P8.6 · EVERY public entry point that takes a rate refuses a percent (enumerated)")
 # The functions are found by inspect.signature, NEVER re-typed: P4.15's guard was applied
 # from a hand-written list of three and the four entry points that were not on that list
 # survived for three releases. A public callable carrying a rate-named parameter with no
@@ -380,7 +380,7 @@ def _p8_36():
             and raised(lambda: VM.ddm(VM.Inputs(r=7.5, g=0.02, shares=100.0), [100.]*5, 0.02),
                        ValueError))
 ok(holds(_p8_36),
-   "P8.36  every public entry point carrying a rate-named parameter — found through "
+   "P8.6  every public entry point carrying a rate-named parameter — found through "
    "inspect.signature over both modules, not from a list — RAISES on a percent. P4.15 guarded "
    "dcf/rates/cost_of_equity from a hand-written list of three and left epv_floor(), epv(), "
    "ddm() and residual_income() taking a percent silently: epv_floor(8000.0, 0.25, 7.5, 0.0, "

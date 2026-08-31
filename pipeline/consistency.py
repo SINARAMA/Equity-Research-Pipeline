@@ -111,27 +111,27 @@ CONTRADICTIONS = [
      ["the gate's nine checks"]),
     ("C12 fences the version header only", "223 (v60)",
      ["the version header may contain NO SECURITY PRICE**, and that is the whole check"]),
-    # v64 additions. P8.16 is the reason this list exists at all: 209a(ii) superseded the
+    # v64 additions. P8.66 is the reason this list exists at all: 209a(ii) superseded the
     # backstop's target in v34 and NOBODY WROTE THE REGRESSION ENTRY, so the dead phrase sat
     # eighteen lines above its own correction for four releases while the engine did the other
     # thing. Every rule this release changed gets its entry in the commit that changed it.
-    ("the backstop replaces with the deepest reference", "209a(ii) / v64 P8.16",
+    ("the backstop replaces with the deepest reference", "209a(ii) / v64 P8.66",
      ["use **the deepest reference that sits below price**"]),
-    ("the bear-exit position term has no lower clamp", "40 / v64 P8.18",
+    ("the bear-exit position term has no lower clamp", "40 / v64 P8.30",
      ["× min(1, EPS cut ÷ full-scale cut)**"]),
     # NOT the bare "of the guided expansion assumed achieved" — that phrase is CORRECT live text
     # in the expansion branch now, and entering it would fail the build on the fix itself.
-    ("the terminal-margin line divides by a giveback", "valuation Rule 4 / v64 P8.19",
+    ("the terminal-margin line divides by a giveback", "valuation Rule 4 / v64 P8.68",
      ["i.e. **n%** of the guided expansion", "**, as a percentage of the gap closed"]),
-    ("the price-history table on the rejected basis", "203 / v64 P8.20",
+    ("the price-history table on the rejected basis", "203 / v64 P8.69",
      ["| Share price (split-adj) |"]),
-    ("rule 210's compounded example overstated", "210 / v64 P8.21",
+    ("rule 210's compounded example overstated", "210 / v64 P8.33",
      ["an implied **−55%** total decline"]),
-    ("Factor S's dissolution evidence miscounts the list", "205 / v64 P8.22",
+    ("Factor S's dissolution evidence miscounts the list", "205 / v64 P8.32",
      ["— four identical —"]),
-    ("the calibration protocol's stale factor count", "backtesting / v64 P8.23",
+    ("the calibration protocol's stale factor count", "backtesting / v64 P8.70",
      ["quantities: four factor weights"]),
-    ("rule 214's drift evidence overstated 17x", "214 / v64 P8.24",
+    ("rule 214's drift evidence overstated 17x", "214 / v64 P8.71",
      ["Two thousandths, immaterial to any score"]),
 ]
 
@@ -173,7 +173,7 @@ MANDATED = [("primitives", "quarterly"), ("primitives", "stitched_or_raise"),
 # contract is "a check that examined nothing FAILS" -- could not see them. C10 was in fact
 # examining nothing, for seven releases.
 FLOORS = {"C1 docs": 5, "C3 docs": 5,
-          # v64 / P8.8: `C2 docs` was the DOCUMENT count — the same number C1 and C3 declare,
+          # v64 / P8.60: `C2 docs` was the DOCUMENT count — the same number C1 and C3 declare,
           # and not a quantity C2's verdict depends on. C2 matching zero enumeration segments
           # printed PASS with a floor of 5 satisfied by documents it had merely opened. The
           # floor is now on SEGMENTS MATCHED. It is 1 because the ENUMERATIONS table carries
@@ -185,7 +185,7 @@ FLOORS = {"C1 docs": 5, "C3 docs": 5,
           "C12 header chars": 400, "C12 runtime chars": 300_000,
           # v61: the register may not quietly shrink. A row deleted is a defect lost,
           # and losing findings between versions is this project's oldest failure.
-          # v64 / P8.3: this floor was the WHOLE of that protection, and it could not bind —
+          # v64 / P8.57: this floor was the WHOLE of that protection, and it could not bind —
           # 85 against a register of 98 is thirteen rows of slack, and only eight rows are
           # OPEN. Deleting every OPEN row, both BLOCKING ones included, left 90 and the gate
           # returned PASS. The floor stays as a coarse shrink alarm; the row-level guard is
@@ -235,7 +235,7 @@ KNOWN_TICKERS = (
     "MSFT MUSA NDSN NKE NVO ODFL ORCL ORLY PAYX PEG PG POOL PPG RKT ROL ROST SPOT TGT TJX "
     "TMUS TSCO TSN WDC WM WMT WSO").split()
 
-# v64 / P8.7: ONE PREDICATE, USED BY BOTH LIMBS OF C12. Until now each limb carried its own
+# v64 / P8.25: ONE PREDICATE, USED BY BOTH LIMBS OF C12. Until now each limb carried its own
 # copy and the two copies disagreed about what a decimal is: the header limb's currency branch
 # accepted one decimal place, this pattern — the one the 555k-char RUNTIME limb runs, the limb
 # that actually matters — required two. So "GWW last traded at USD 1,306.3" FAILED the header
@@ -316,7 +316,7 @@ def _import_from(root, mod):
 class GateError(RuntimeError):
     """The gate could not be run as specified — as distinct from the artifact being bad.
 
-    v64 / P8.3: the new C14 limb reads a SECOND package, and every way that can go wrong used
+    v64 / P8.57: the new C14 limb reads a SECOND package, and every way that can go wrong used
     to have no vocabulary here. An unclassified RuntimeError cannot be routed by
     `interventions.Handler`, so this carries a `.code`; a caller can tell "you pointed me at a
     package that is not there" (fix the invocation) from "this release deleted an OPEN row"
@@ -339,7 +339,7 @@ def _version_key(path):
 def _previous_package(package):
     """The package this release is compared against, and why. Returns (path, reason).
 
-    WHERE IT COMES FROM, AND WHY (v64 / P8.3). C14's new limb needs the PREVIOUS release's own
+    WHERE IT COMES FROM, AND WHY (v64 / P8.57). C14's new limb needs the PREVIOUS release's own
     register, and there is exactly one place in this repository that already answers "which
     package came before this one": release.sh's C11 step, which lists
     `stock-analysis-v*.skill` NEXT TO THE PACKAGE IT JUST BUILT, drops the one under test and
@@ -380,7 +380,7 @@ def _previous_package(package):
 def _register_rows(root, whose):
     """The defect register AS SHIPPED IN THAT PACKAGE, or a raise naming which package failed.
 
-    v64 / P8.3: read in a subprocess for the same reason `_import_from` does — this file's own
+    v64 / P8.57: read in a subprocess for the same reason `_import_from` does — this file's own
     directory is on sys.path[0] and would otherwise answer with the DEVELOPER'S register, which
     is the exact substitution rule 219 exists to forbid, and which would make the comparison
     compare the working tree with itself.
@@ -406,7 +406,7 @@ def _register_rows(root, whose):
 def check(package=None, root=None, tree=TREE, verbose=True):
     """Run the gate. `package` is the .skill under test and is REQUIRED for a real verdict:
     without it the gate can only inspect a working tree, which is not what ships."""
-    # `skipped` — a limb that COULD NOT RUN, with the reason. v64 / P8.3: the C14 comparison
+    # `skipped` — a limb that COULD NOT RUN, with the reason. v64 / P8.57: the C14 comparison
     # needs a second package, and a gate run standalone may not have one. A limb in here is
     # neither PASS nor FAIL: C0 prints it as SKIP with its reason and the verdict banner
     # repeats the count, so "nothing was compared" can never read as "nothing was wrong".
@@ -426,7 +426,7 @@ def check(package=None, root=None, tree=TREE, verbose=True):
 
     try:
         docs = _docs(root)
-        # v64 / P8.8: `C2 docs` used to be assigned here alongside C1 and C3, which meant C0's
+        # v64 / P8.60: `C2 docs` used to be assigned here alongside C1 and C3, which meant C0's
         # declared denominator for C2 was THE NUMBER OF DOCUMENTS OPENED — a quantity C2's own
         # verdict does not depend on. C2's pattern is case-sensitive and anchored on one
         # sentence; lower-case that sentence and C2 matches zero segments, examines nothing,
@@ -468,7 +468,7 @@ def check(package=None, root=None, tree=TREE, verbose=True):
                 fails.append(("C2", label, bad))
         # The denominator C0 must see: a list that appears NOWHERE cannot be incomplete, so an
         # enumeration check with zero matched segments is the vacuous pass P1.1 and P1.8 exist
-        # for, one check further along (v64 / P8.8).
+        # for, one check further along (v64 / P8.60).
         counts["C2 enum segments"] = segments
 
         say("\nC3  explicit deletions must not appear as live text")
@@ -638,7 +638,7 @@ def check(package=None, root=None, tree=TREE, verbose=True):
         # drafting this very release printed "security prices: none". A wall check with the
         # same off-by-one-character hole as the guard it mirrors is not a second opinion.
         # Currency-coded amounts count as well: `USD 63,410.2` is a quote wearing a hat.
-        # v64 / P8.7: this limb used to inline TWO patterns of its own, and its dollar branch
+        # v64 / P8.25: this limb used to inline TWO patterns of its own, and its dollar branch
         # demanded two decimals while its currency branch took one — so this limb and C12b
         # below disagreed with each other AND with themselves. Both now call `_PRICE`, the
         # single predicate defined at the head of this file; there is one definition of "a
@@ -675,7 +675,7 @@ def check(package=None, root=None, tree=TREE, verbose=True):
             bad_reg.append(f"defects register unimportable: {rerr[:60]}")
             counts["C14 defects tracked"] = 0
         else:
-            # v64 / P8.3: the reader here used to substitute an EMPTY LIST whenever the
+            # v64 / P8.57: the reader here used to substitute an EMPTY LIST whenever the
             # subprocess exited non-zero. A register that crashed on read therefore became a
             # register with no rows — no duplicate ids, no FIXED row missing a test, no OPEN
             # row to lose — so C14 printed "PASS 0 defects tracked" and only C0's floor stood
@@ -706,7 +706,7 @@ def check(package=None, root=None, tree=TREE, verbose=True):
             say(f"  {'PASS' if not bad_reg else 'FAIL'}  {len(rows)} defects tracked · "
                 f"{nfix} FIXED with a named test · {nopen} OPEN ({nblock} BLOCKING)")
 
-            # ---- v64 / P8.3 · THE OPEN-ROW SET, AGAINST THE PREVIOUS RELEASE'S OWN REGISTER
+            # ---- v64 / P8.57 · THE OPEN-ROW SET, AGAINST THE PREVIOUS RELEASE'S OWN REGISTER
             # CLAUDE.md and this register's own docstring both promise that a row marked OPEN,
             # deleted, FAILS THE BUILD. Nothing enforced it. The whole protection was C0's
             # floor on the TOTAL row count -- 85 against a register of 98, thirteen rows of
@@ -719,7 +719,7 @@ def check(package=None, root=None, tree=TREE, verbose=True):
             # does so by becoming FIXED or SUPERSEDED, and both keep the row -- so every id
             # that was OPEN in the previous package must still be SOMEWHERE in this one,
             # whatever its status. Absent means deleted, and deleted is the finding.
-            # v64 / P8.48: the comparison landed for P8.3 covering the OPEN rows ONLY, and that
+            # v64 / P8.48: the comparison landed for P8.57 covering the OPEN rows ONLY, and that
             # left the other ninety rows guarded by nothing but the coarse total-count floor
             # this limb was written because it could not bind. A FIXED row IS the record that a
             # repair has a test — id, test file and probe string — so deleting one deletes the
@@ -790,7 +790,7 @@ def check(package=None, root=None, tree=TREE, verbose=True):
         say("\nC0  vacuity guard — did each check actually examine anything?")
         thin = []
         for k, floor in FLOORS.items():
-            # v64 / P8.3: a limb that could not run at all is reported as SKIP, not scored
+            # v64 / P8.57: a limb that could not run at all is reported as SKIP, not scored
             # against its floor. It is still printed, by name, with the reason — the one thing
             # a limb that examined nothing may never be is invisible.
             if k in skipped:
@@ -805,7 +805,7 @@ def check(package=None, root=None, tree=TREE, verbose=True):
             fails.append(("C0", "a check examined too little to mean anything", thin))
 
         say("\n" + "=" * 62)
-        # v64 / P8.3: the banner used to say PASS or FAIL and nothing else, so a limb that had
+        # v64 / P8.57: the banner used to say PASS or FAIL and nothing else, so a limb that had
         # not run left no trace in the one line a reader actually reads. A skipped limb is
         # named here as well as at C0.
         verdict = 'PASS' if not fails else 'FAIL — ' + str(len(fails)) + ' problem(s)'

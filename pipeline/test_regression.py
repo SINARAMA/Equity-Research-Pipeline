@@ -281,7 +281,7 @@ def _row(id, status, severity="SERIOUS", test=None, probe=None):
                 fixed_in=None, test=test, probe=probe, note=None)
 
 
-print("\n-- v64 / P8.3: C14 must see an OPEN ROW DELETED, not merely count rows")
+print("\n-- v64 / P8.57: C14 must see an OPEN ROW DELETED, not merely count rows")
 # The v63 repro: delete every OPEN row from pipeline/defects.py, rezip, gate -> PASS. C0's
 # floor on the TOTAL count (85 against 98) had thirteen rows of slack and only eight rows were
 # OPEN, so the guard could not bind. The fixture is the same shape, hermetic: one row deleted,
@@ -301,15 +301,15 @@ try:
     _out = _buf.getvalue()
     _c14 = [str(d) for lab, _t, det in _f if lab == "C14" for d in det]
     ok(any("Q1" in d for d in _c14),
-       "P8.3  a row that was OPEN in the previous package and is DELETED from this one FAILS "
+       "P8.57  a row that was OPEN in the previous package and is DELETED from this one FAILS "
        "the gate by name — deleting all eight OPEN rows of v63, both BLOCKING ones included, "
        "left 90 rows against a floor of 85 and the gate returned PASS",
        str(_c14))
     ok(not any("Q2" in d for d in _c14),
-       "P8.3  and a row that left OPEN by becoming FIXED is NOT reported — a row leaves OPEN by "
+       "P8.57  and a row that left OPEN by becoming FIXED is NOT reported — a row leaves OPEN by "
        "changing status, which keeps it in the register, so the ID SET still sees it")
     ok("C14 prior OPEN rows" in _out and "floor 1" in _out,
-       "P8.3  C0 declares the new limb's own denominator, so a comparison that examined nothing "
+       "P8.57  C0 declares the new limb's own denominator, so a comparison that examined nothing "
        "cannot print PASS", _out[-400:])
 
     # THE STANDALONE CASE. No previous package beside this one: the limb cannot run, and the one
@@ -325,11 +325,11 @@ try:
     shutil.rmtree(_alone, ignore_errors=True)
     ok("SKIP" in _out2 and "previous-release OPEN-row comparison DID NOT RUN" in _out2
        and "SKIPPED, NOT VERIFIED" in _out2,
-       "P8.3  with no previous package the limb SKIPS LOUDLY — at its own site, again in C0, and "
+       "P8.57  with no previous package the limb SKIPS LOUDLY — at its own site, again in C0, and "
        "again in the verdict banner — instead of passing silently",
        _out2[-500:])
     ok(not any(lab == "C14" for lab, _t, _d in _f2),
-       "P8.3  and a skip is not a failure either: the gate still runs, it just says what it "
+       "P8.57  and a skip is not a failure either: the gate still runs, it just says what it "
        "could not verify")
 
     # A NAMED previous package that is not there RAISES, coded. It does not fall back to
@@ -351,14 +351,14 @@ try:
         finally:
             del os.environ[_envname]
     ok(_err is not None and getattr(_err, "code", None) == "C14-PREV-NOT-FOUND",
-       "P8.3  and STOCK_ANALYSIS_PREV_PACKAGE naming a file that is not there raises a CODED "
+       "P8.57  and STOCK_ANALYSIS_PREV_PACKAGE naming a file that is not there raises a CODED "
        "GateError — interventions.Handler routes on .code, and an unclassified RuntimeError "
        "cannot be routed",
        f"{type(_err).__name__}: {_err}")
 finally:
     shutil.rmtree(_tmp, ignore_errors=True)
 
-print("\n-- v64 / P8.5: C11's two halves must judge ONE corpus")
+print("\n-- v64 / P8.59: C11's two halves must judge ONE corpus")
 _tmp = tempfile.mkdtemp()
 try:
     _SK = ("**rule 917.** the doomed rule\n**rule 918.** the surviving rule\n"
@@ -374,12 +374,12 @@ try:
                   "scripts/macro.py": _PY})
     _pr1, _ = R.compare(_n1, _p, verbose=False)
     ok(any("917" in x for x in _pr1),
-       "P8.5  a rule deleted from the LIVE rulebook is CAUGHT even when that release's own "
+       "P8.59  a rule deleted from the LIVE rulebook is CAUGHT even when that release's own "
        "CHANGELOG line still names it — the token limb read _all_text(), which carried the "
        "310kB changelog, while the shrink limb beside it read _docs(), which drops it",
        str(_pr1))
     ok(not any("918" in x for x in _pr1),
-       "P8.5  and the surviving rule is not false-flagged")
+       "P8.59  and the surviving rule is not false-flagged")
     # (b) THE NON-REGRESSION. v60 widened this limb to _all_text precisely so C11 could see
     # pipeline/sources.py (P1.2, the Kenneth French loss). Dropping the changelog must not
     # drop the .py files with it.
@@ -387,24 +387,24 @@ try:
                                   "scripts/macro.py": "def keeper():\n    return 1\n"})
     _pr2, _ = R.compare(_n2, _p, verbose=False)
     ok(any("doomed" in x for x in _pr2),
-       "P8.5  a function dropped from a .py file is STILL caught — the CHANGELOG exclusion may "
+       "P8.59  a function dropped from a .py file is STILL caught — the CHANGELOG exclusion may "
        "not undo v60's reason for reading source at all", str(_pr2))
     _root = os.path.join(_tmp, "prev", "stock-analysis")
     _txt = R._all_text(_root)
     ok("def keeper" in _txt and "v1 notes" not in _txt,
-       "P8.5  _all_text keeps the .py files and drops CHANGELOG.md — both properties in one "
+       "P8.59  _all_text keeps the .py files and drops CHANGELOG.md — both properties in one "
        "corpus, which is the whole of this fix",
        f"py={'def keeper' in _txt} changelog={'v1 notes' in _txt}")
 finally:
     shutil.rmtree(_tmp, ignore_errors=True)
 
-print("\n-- v64 / P8.7: ONE price predicate, shared by C12's header limb and C12b's runtime limb")
+print("\n-- v64 / P8.25: ONE price predicate, shared by C12's header limb and C12b's runtime limb")
 ok(C._PRICE.findall("GWW last traded at USD 1,306.3 on the certification run") != [],
-   "P8.7  'USD 1,306.3' is a price to the RUNTIME limb — the 555k-char limb that matters "
+   "P8.25  'USD 1,306.3' is a price to the RUNTIME limb — the 555k-char limb that matters "
    "required two decimals, so it PASSED a string the header limb FAILED",
    str(C._PRICE.findall("GWW last traded at USD 1,306.3")))
 ok(C._PRICE.findall("the close was $180.5 that day") != [],
-   "P8.7  and so is '$180.5', which was invisible to all three detectors",
+   "P8.25  and so is '$180.5', which was invisible to all three detectors",
    str(C._PRICE.findall("the close was $180.5 that day")))
 _tmp = tempfile.mkdtemp()
 try:
@@ -413,14 +413,14 @@ try:
         "GWW last traded at USD 1,306.3 before the lock.\n")
     _found = C.contaminated_names(_tmp)
     ok("GWW" in _found,
-       "P8.7  and the CONTAMINATION MANIFEST rule 224 consults sees it — a one-decimal level in "
+       "P8.25  and the CONTAMINATION MANIFEST rule 224 consults sees it — a one-decimal level in "
        "a Phase-0 read is a price-blind breach exactly as a two-decimal one is",
        str(_found))
 finally:
     shutil.rmtree(_tmp, ignore_errors=True)
 ok(C._PRICE.findall("$10bn floor") == [] and C._PRICE.findall("a $50/month plan") == []
    and C._PRICE.findall("up 2.5% today") == [] and C._PRICE.findall("$10.5bn cap") == [],
-   "P8.7  a THRESHOLD is still not a price: the widening is one-or-two decimals, not "
+   "P8.25  a THRESHOLD is still not a price: the widening is one-or-two decimals, not "
    "one-or-more, and the trailing boundary still refuses a magnitude suffix")
 _v63 = pkg("v63")
 if os.path.exists(_v63):
@@ -431,14 +431,14 @@ if os.path.exists(_v63):
     finally:
         shutil.rmtree(_t63, ignore_errors=True)
     ok(_names == ["GWW", "MSFT", "PEG", "POOL", "ROL", "TMUS", "WDC"] and _undecl == [],
-       "P8.7  and over the REAL v63 package the widened predicate reports EXACTLY the seven "
+       "P8.25  and over the REAL v63 package the widened predicate reports EXACTLY the seven "
        "declared names it reported before — measured, not argued, because P1.9 and P2.3 are "
        "both regexes that were argued", f"names={_names} undeclared={_undecl}")
 else:
-    ok(False, "P8.7  the v63 package is not in this tree, so the no-false-positive receipt "
+    ok(False, "P8.25  the v63 package is not in this tree, so the no-false-positive receipt "
               "could not be taken — put it back or gate against a package that is here")
 
-print("\n-- v64 / P8.8: C2 must declare the SEGMENTS it examined, not the documents it opened")
+print("\n-- v64 / P8.60: C2 must declare the SEGMENTS it examined, not the documents it opened")
 _tmp = tempfile.mkdtemp()
 try:
     _anch = ("the anchor PRINTS ITS PROVENANCE: GUIDED, CONSENSUS, COMPONENT-BRIDGED, TTM\n")
@@ -450,22 +450,22 @@ try:
     _c0l = [str(d) for lab, _t, det in _fl if lab == "C0" for d in det]
     _c0d = [str(d) for lab, _t, det in _fd if lab == "C0" for d in det]
     ok(any("C2 enum segments" in d for d in _c0d),
-       "P8.8  C2 matching ZERO enumeration segments now FAILS C0 — its declared denominator was "
+       "P8.60  C2 matching ZERO enumeration segments now FAILS C0 — its declared denominator was "
        "the DOCUMENT count, so lower-casing the anchored sentence left C2 examining nothing "
        "while C0 printed 'C2 docs 12 (floor 5)' and the gate PASSed",
        str(_c0d))
     ok(not any("C2 enum segments" in d for d in _c0l),
-       "P8.8  and a corpus where the enumeration IS present clears the floor — the denominator "
+       "P8.60  and a corpus where the enumeration IS present clears the floor — the denominator "
        "counts segments matched, so it rises with the ENUMERATIONS table, not with the corpus",
        str(_c0l))
     ok("C2 docs" not in str(C.FLOORS) and C.FLOORS["C2 enum segments"] >= 1,
-       "P8.8  and the document count is no longer declared as C2's denominator at all — it was "
+       "P8.60  and the document count is no longer declared as C2's denominator at all — it was "
        "C1's and C3's, which is whose it always was", str(sorted(C.FLOORS)))
 finally:
     shutil.rmtree(_tmp, ignore_errors=True)
 
 print("\n-- v64 / P8.48: a row may change status; it may not DISAPPEAR")
-# P8.3's comparison covered the OPEN rows only, so the other ninety were guarded by the coarse
+# P8.57's comparison covered the OPEN rows only, so the other ninety were guarded by the coarse
 # total-count floor that could not bind. A FIXED row is the record that a repair has a test —
 # delete it and C14 has nothing left to check the repair against.
 _tmp = tempfile.mkdtemp()
@@ -531,7 +531,7 @@ ok("predecessor for the C14 comparison is stock-analysis-v" in _nco,
    "C11 step, on the same directory rule) SKIPPED and the canary proved nothing about either",
    _nco[:400])
 ok("C14  an OPEN defect row deleted from the register" in _nco,
-   "P8.47  and it plants a SECOND loss — an OPEN row deleted, the P8.3 repro — so the canary "
+   "P8.47  and it plants a SECOND loss — an OPEN row deleted, the P8.57 repro — so the canary "
    "tests the limb the gate gained and not only C10's Kenneth French",
    _nco[-400:])
 ok("C10  a pinned provider dropped from the registry (Kenneth French)" in _nco,

@@ -50,7 +50,7 @@ E_HOLD_NM  = E_HOLD / _E_DEFINED            # 0.7059
 E_INT_NM   = E_INT  / _E_DEFINED            # 0.2941
 # NOTE the consequence, measured on the v33 certification run: scoring the leg zero instead of
 # redistributing multiplies E by _E_DEFINED = 0.85 — E, not the score.
-# v64 / P8.33: this note used to say it "multiplies the WHOLE score by _E_DEFINED = 0.85", which
+# v64 / P8.77: this note used to say it "multiplies the WHOLE score by _E_DEFINED = 0.85", which
 # is a different and larger claim, and it contradicted line 16 of this same file and SKILL.md:87,
 # which both say "of E". Q is untouched by the haircut, so the score falls by W_E x 0.15 x E: at
 # E 7.0 / Q 5.0, 6.40 -> 5.665, a factor of 0.885, not 0.85. The old wording overstated the
@@ -90,7 +90,7 @@ E_CAP_MIN_QUARTERS = 2      # consecutive YoY deteriorations
 SPLIT_GUARD_TOL = 0.25      # unexplained single-day move that raises
 
 # ---- Budgets (data-sources.md sec.8c, sec.12a-budget) ----
-# v64 / P8.31. The 25 was declared here as `AV_CALLS_PER_RUN`, which is data-sources.md:284's
+# v64 / P8.16. The 25 was declared here as `AV_CALLS_PER_RUN`, which is data-sources.md:284's
 # free-tier allowance — "25 requests per DAY, shared across every session" — carried under a
 # per-RUN name, in the one file whose whole purpose (lines 27-30) is that a constant living in
 # both a prose rule and a script is declared ONCE. Wrong denominator, 5x the per-run ceiling the

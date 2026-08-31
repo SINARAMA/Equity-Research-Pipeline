@@ -200,7 +200,7 @@ def read_short_interest(payload, adv_shares=None):
 def _drift(avg, avg30, fy_end=None):
     """The 30-day consensus drift, signed as an IMPROVEMENT, or a coded refusal.
 
-    v64 · P8.6. THE DENOMINATOR WAS SIGNED. The difference over the RAW 30-days-ago figure is
+    v64 · P8.24. THE DENOMINATOR WAS SIGNED. The difference over the RAW 30-days-ago figure is
     a percentage change only where the base is positive; on a loss-making name the negative
     denominator FLIPPED THE SIGN of the reading:
 
@@ -311,7 +311,7 @@ def read_revisions(estimates_payload, as_of=None):
                         f"{n_an:.0f} analysts and no revisions — below resolution")
         return dict(up=0.0, down=0.0, breadth=0.0, n=0, analysts=n_an,
                     fy_end=str(row.get("date")), drift=None,
-                    # v64 · P8.6. `drift=None` used to arrive here AND out of the computed
+                    # v64 · P8.24. `drift=None` used to arrive here AND out of the computed
                     # branch below, so a caller could not tell "nobody revised, there is no
                     # 30-day drift to compute" from "the drift could not be computed". The
                     # basis is now stated in both returns, and the only `None` left is this

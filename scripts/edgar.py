@@ -319,7 +319,7 @@ def latest_results_8k(cik, start, end):
     It now raises and names the window and the forms it saw, exactly as C14 made exhibit_text
     raise and name the files it saw.
 
-    v64 / P8.29. This was the one windowed function in the module that never put its window
+    v64 / P8.74. This was the one windowed function in the module that never put its window
     through _date_str/_window — form4s, mar_article19, mar_governance and sched13 all do — and
     everything here compares filing dates as STRINGS. So `start='2026-6-1'` excluded every filing
     in the window by lexicographic order ('2026-06-10' < '2026-6-1') and the function raised

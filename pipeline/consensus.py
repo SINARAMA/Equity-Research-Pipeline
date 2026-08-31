@@ -245,7 +245,7 @@ def fy_containing(d, month):
     is the exact failure species this project has failed three acceptance tests on.
 
     IT SNAPPED TO THE MONTH END WITH NO DRIFT ALLOWANCE, WHICH PUT A JANUARY-CROSSING
-    FISCAL YEAR END A WHOLE YEAR OUT (v64 / P8.13). The lattice point is a calendar month
+    FISCAL YEAR END A WHOLE YEAR OUT (v64 / P8.64). The lattice point is a calendar month
     end, but a 52/53-week filer's year end wanders either side of it — JNJ closed FY2025 on
     2026-01-03 — and `d <= end` sent that date to 2026-12-31, twelve months from the year
     it ends, while its own quarters mapped to 2025-12-31. Nothing matched anything and
@@ -296,7 +296,7 @@ def quarters_of_fy(qdates, fy_end, month=None):
     landing a full year away from its own quarters. THE PARENTHESIS HERE USED TO EXCUSE
     drop_ytd_stubs on the ground that it "maps BOTH sides of its comparison through the
     same function, so the drift cancels there". It did not: it compared the row's RAW date
-    against a mapped one, which is v64 / P8.13, and the excuse is what stopped anyone
+    against a mapped one, which is v64 / P8.64, and the excuse is what stopped anyone
     looking. Both of its sides are mapped now.)
     """
     fy = _d(str(fy_end))
@@ -569,7 +569,7 @@ def normalize_estimate_history(rows, split_effectives, date_key="fiscalDateEndin
     a forward split.
 
     IT CUT ON THE ROW'S FISCAL PERIOD END, NOT ON THE DATE THE ROW WAS PUBLISHED (v64 /
-    P8.12). A quarter's estimate and actual are printed on the convention in force when
+    P8.63). A quarter's estimate and actual are printed on the convention in force when
     the vendor PUBLISHES them, which is the reportedDate, and every split leaves exactly
     one row whose period ends before the ex-date and whose publication falls after it —
     always the first row already restated onto the new convention. That row was divided by
@@ -626,7 +626,7 @@ def normalize_estimate_history(rows, split_effectives, date_key="fiscalDateEndin
     for r in rows:
         r = dict(r)
         d = r.get(date_key)
-        # v64 / P8.12: the cut was `if str(d)[:10] < eff`, d being the row's fiscal PERIOD
+        # v64 / P8.63: the cut was `if str(d)[:10] < eff`, d being the row's fiscal PERIOD
         # END, and a row with no period end was passed through unrescaled. Both are wrong
         # for the same reason: what settles a row's split convention is WHEN THE VENDOR
         # PUBLISHED IT. The period end is now carried for the `touched` record only, and
@@ -676,7 +676,7 @@ def drop_ytd_stubs(annual_rows, quarterly_rows, value_key="reportedEPS",
     The row is then classified `annual.ytd_stub` (the year is not finished) or
     `annual.quarter_missing` (the row IS the year end and the vendor has lost a quarter),
     and 197c raises on the second only — see the comment at the classification below for
-    what v64 / P8.13 was doing to that split on any filer whose year end drifts.
+    what v64 / P8.64 was doing to that split on any filer whose year end drifts.
     """
     qs = {}
     for r in quarterly_rows:
@@ -701,7 +701,7 @@ def drop_ytd_stubs(annual_rows, quarterly_rows, value_key="reportedEPS",
                 # annual array; only the second is a data defect, and only the second says
                 # anything about the quarterly record the bias term is measured on.
                 #
-                # v64 / P8.13: this read `partial_year = d < str(fy)` — the row's RAW date
+                # v64 / P8.64: this read `partial_year = d < str(fy)` — the row's RAW date
                 # against a date that had been through fy_containing(), so only ONE side of
                 # the comparison was normalised. On a 52/53-week filer the raw end is never
                 # the month end its own fiscal year maps to, so `d < fy` was TRUE for every
@@ -717,7 +717,7 @@ def drop_ytd_stubs(annual_rows, quarterly_rows, value_key="reportedEPS",
                     reason="annual.ytd_stub" if partial_year else "annual.quarter_missing",
                     detail=(f"period ends {4 - len(same)} quarter(s) before the fiscal year "
                             f"end {fy} — a year-to-date partial") if partial_year else
-                           # v64 / P8.13: this said "the fiscal year end {fy}" and printed the
+                           # v64 / P8.64: this said "the fiscal year end {fy}" and printed the
                            # LATTICE point, so on the filer this branch now reaches at all the
                            # message named 2026-12-31 for a year that ends 2026-12-26. The
                            # recorded end leads and the lattice point follows it in brackets.
@@ -799,7 +799,7 @@ def bias_and_resolution(quarterly_rows, as_of, window=BIAS_WINDOW):
             f"measurable surprise. No bias record to measure",
             "STRUCTURAL", "consensus", code="consensus.surprise_record_thin")
 
-    # v64 / P8.11: this read `min(ticks) if ticks else 2`, which is the COARSEST print in
+    # v64 / P8.18: this read `min(ticks) if ticks else 2`, which is the COARSEST print in
     # the window where the comment six lines up says "the smallest decimal step the vendor
     # actually prints for this name". min() is the opposite of that sentence, and one row
     # is enough to swing it: WSO's 2026-06-30 reportedEPS prints as '4', so decimals

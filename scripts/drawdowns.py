@@ -12,11 +12,11 @@ the stock and its matched benchmark (SPY or QQQ), both exported from the worksta
     print(reaction_cycles(d, p, ['2026-08-07', ...]))   # pre-5 / day / post-5 around prints
 
 Qualification (company leg): depth >= max(20%, 0.75 x trailing-3-yr annualized sigma at the peak), compared
-at a band tolerance (v64 / P8.32), and None where that sigma is unmeasurable (v64 / P8.28) — an unmeasured
+at a band tolerance (v64 / P8.76), and None where that sigma is unmeasurable (v64 / P8.73) — an unmeasured
 sigma is not a low one.
 Market leg: benchmark drawdown inside the window >= 5% (SPY) or 8% (QQQ). Recovery = days from trough to the
 first close at or above THE EPISODE'S OWN PEAK (i.e. the episode's end), None if not yet recovered.
-v64 / P8.25: this line said "at or above the rolling trailing-2-year high", and the code did that — a
+v64 / P8.11: this line said "at or above the rolling trailing-2-year high", and the code did that — a
 drawdown that merely stopped falling for two years reached the DECAYED rolling high without regaining
 anything and was stamped COMPLETED. The docstring and SKILL.md:1062 disagreed and the RULE GOVERNS, so both
 the sentence and the comparison now name the episode's own peak.
@@ -55,7 +55,7 @@ def _bench_move(bd, bp, a, b):
         hi = max(hi, p); mdd = min(mdd, p / hi - 1)
     return w[-1][1] / w[0][1] - 1, mdd
 
-# v64 / P8.32. The band comparisons below were bare float `>` / `<=`, so a drawdown of exactly
+# v64 / P8.76. The band comparisons below were bare float `>` / `<=`, so a drawdown of exactly
 # 20.00% was dropped from the pool: 80.0/100.0-1 is -0.19999999999999996, `depth > -min_depth`
 # was True, and the episode the rule ADMITS at the boundary came back as []. One cent deeper it
 # existed and qualified. research.md:17's company leg fires AT max(20%, 0.75 sigma) and
@@ -72,7 +72,7 @@ def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=0.05):
             if dd < 0:
                 cur = dict(peak_date=dates[px.index(hi, j, i + 1)], peak=hi, trough_date=d, trough=p, depth=dd, end=None)
         else:
-            # v64 / P8.26. depth was `dd`, measured against the ROLLING trailing-2-year high, while
+            # v64 / P8.10. depth was `dd`, measured against the ROLLING trailing-2-year high, while
             # `peak` stayed frozen at the episode's start, so on any episode running longer than 730
             # days the row's own three numbers did not reconcile: a 100.00 -> 40.00 decline over 784
             # days printed depth -58.89% beside a peak and a trough whose ratio is -60.00%, 1.11pp
@@ -82,7 +82,7 @@ def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=0.05):
             # DETECTION only, on the line above.
             depth = p / cur['peak'] - 1
             if depth < cur['depth']: cur.update(trough_date=d, trough=p, depth=depth)
-            # v64 / P8.25. This closed the episode on `dd >= 0` — the price matching the ROLLING
+            # v64 / P8.11. This closed the episode on `dd >= 0` — the price matching the ROLLING
             # trailing-2-year high, which decays to the price itself once a drawdown has sat still
             # for two years. A -50% episode from a 105.00 peak that ground back to 73.50 and never
             # regained 105.00 was therefore stamped COMPLETED with recovery_days=683 at a price
@@ -97,7 +97,7 @@ def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=0.05):
     if cur: eps.append(cur)
     out = []
     for e in eps:
-        # v64 / P8.28. This was `bar = max(0.20, 0.75 * s) if s == s else 0.20`, which scored an
+        # v64 / P8.73. This was `bar = max(0.20, 0.75 * s) if s == s else 0.20`, which scored an
         # UNMEASURABLE sigma as the floor — i.e. as the measured claim "sigma <= 26.7%". On one
         # seeded 63%-sigma name a -35.0% drawdown qualified for the company leg (sigma nan at that
         # peak, bar 20%) while a -32.7% drawdown on the same issuer did not (sigma 63%, bar 48%),
@@ -130,7 +130,7 @@ def episode_table(eps):
         # absolute depth in this column, which a reader cannot tell from a flat benchmark.
         rel = f"{e['rel_depth']*100:.0f}%" if e['rel_depth'] is not None else 'n/a (no benchmark)'
         bmv = f"{e['bench_move']*100:+.1f}% ({e['bench_mdd']*100:.1f}%)" if e['bench_move'] == e['bench_move'] else 'n/a (no benchmark)'
-        # v64 / P8.28: an unmeasurable sigma is NAMED here, in both the bar column and the leg
+        # v64 / P8.73: an unmeasurable sigma is NAMED here, in both the bar column and the leg
         # column. The bar used to print `20%` — the floor, wearing the look of a measured
         # threshold — and the leg column printed `company` off a bar nobody had measured. This is
         # what P4.17 did for rel_depth two columns to the left, and it is the same reader who is

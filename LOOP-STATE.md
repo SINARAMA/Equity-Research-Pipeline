@@ -46,26 +46,26 @@ deciding them is section 5's business and not a pass's.
 | P7.2 | serious | 'the bear-case VALIDITY RECONCILIATION's operating-scenario test applies cell by cell' — the last live reference to the object rule 209 (SKILL |
 | P7.4 | serious | the Alpha Vantage budget table's 'Hard ceiling, any single run | 5' against rule 220's measured 'a route-(c) F1 run costs 3 Alpha Vantage calls, down  |
 | P7.5 | serious | sources |
-| P8.14 | serious | the bias resolution floor took HALF A TICK IN TOTAL for a statistic built by differencing two independently rounded fields, where rule V5 states half  |
-| P8.17 | serious | 218(ii)'s giveback corridor combined with the v40 min(midpoint, ceiling) cap puts the BASE terminal margin BELOW the BEAR terminal margin whenever a d |
-| P8.2 | serious | companyfacts() did a bare urlopen with no cache and no coded raise, so an unreachable data |
+| P8.65 | serious | the bias resolution floor took HALF A TICK IN TOTAL for a statistic built by differencing two independently rounded fields, where rule V5 states half  |
+| P8.67 | serious | 218(ii)'s giveback corridor combined with the v40 min(midpoint, ceiling) cap puts the BASE terminal margin BELOW the BEAR terminal margin whenever a d |
+| P8.56 | serious | companyfacts() did a bare urlopen with no cache and no coded raise, so an unreachable data |
 | P8.50 | serious | bear_exit_multiple's LIVE DOCSTRING still states the unclamped rule 'position = ceiling - (ceiling-floor) * min(1, cut/full_scale)' that v61/P4 |
-| P8.52 | serious | run() still reads i |
-| P8.15 | recorded | split_events deduplicates FILINGS, not split EVENTS — its key is the XBRL context end — so one split disclosed under two contexts emits two rows and p |
+| P8.34 | serious | run() still reads i |
+| P8.20 | recorded | split_events deduplicates FILINGS, not split EVENTS — its key is the XBRL context end — so one split disclosed under two contexts emits two rows and p |
 | P8.44 | recorded | beta_band(band=0 |
 | P8.45 | recorded | tv_share = pv_tv/(pv+pv_tv) excludes net_cash, so on Inputs(net_cash=500) the two readings are 0 |
-| P8.46 | recorded | resolve() concatenates EVERY unit bucket of a tag into one point list, so for a dual-currency IFRS filer (NVO files DKK; companyfacts can carry a USD  |
+| P8.14 | recorded | resolve() concatenates EVERY unit bucket of a tag into one point list, so for a dual-currency IFRS filer (NVO files DKK; companyfacts can carry a USD  |
 | P8.51 | recorded | P8 |
 | P8.53 | recorded | P8 |
 | P8.54 | recorded | next_fy_end's docstring says f1_engine |
 
 **Reserved to the owner, not decided here:** P6.14 (the 52-week diagnostic), P7.3, P7.10,
-P8.14 (V4's half-a-tick-total against V5's half-a-tick-per-field — and note its motivating
-JBHT flip turned out to be P8.11's own bug, so the row's evidence was corrected in place),
-P8.17 (the giveback corridor can put base below bear), P8.44 (which of valuation.md:353 and
+P8.65 (V4's half-a-tick-total against V5's half-a-tick-per-field — and note its motivating
+JBHT flip turned out to be P8.18's own bug, so the row's evidence was corrected in place),
+P8.67 (the giveback corridor can put base below bear), P8.44 (which of valuation.md:353 and
 :376 governs the beta band), P8.45 (rule 213's TV-share denominator).
 
-**Unresolvable in this environment:** P8.15 and P8.46 both need one live `data.sec.gov`
+**Unresolvable in this environment:** P8.20 and P8.14 both need one live `data.sec.gov`
 payload, and the network policy here refuses that host. Each row names the exact fetch that
 would settle it.
 

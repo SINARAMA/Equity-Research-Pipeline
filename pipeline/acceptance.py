@@ -89,7 +89,7 @@ def compare(leg_a, leg_b, headline_tol=HEADLINE_TOL, raw_tol=RAW_LEG_TOL):
     a_inf, b_inf = informative(leg_a), informative(leg_b)
     d_head = abs(float(leg_a["f1"]) - float(leg_b["f1"]))
 
-    # v64 · P8.4. THE VERDICT WAS ADJUDICATED ON A NUMBER THE REPORT NEVER PRINTED. `agree`
+    # v64 · P8.58. THE VERDICT WAS ADJUDICATED ON A NUMBER THE REPORT NEVER PRINTED. `agree`
     # compared the UNROUNDED binary float against the tolerance while `delta` -- the figure
     # `report()` prints -- was rounded to 4dp, so the two could disagree. `f1_engine.f1_block`
     # returns `f1=round(f1,1)`, so F1 lives on a 0.1 grid, and over all 101x101 ordered pairs
@@ -111,7 +111,7 @@ def compare(leg_a, leg_b, headline_tol=HEADLINE_TOL, raw_tol=RAW_LEG_TOL):
 
     d6 = abs(float(leg_a["pw6"]) - float(leg_b["pw6"]))
     div = abs(float(leg_a["pwiv_ret"]) - float(leg_b["pwiv_ret"]))
-    # v64 · P8.4, second limb. The raw-leg comparison had the same split -- `delta` published
+    # v64 · P8.58, second limb. The raw-leg comparison had the same split -- `delta` published
     # at 4dp, `agree` taken on the unrounded max -- and a pw6 pair of -0.93 against -0.88
     # differences to 0.050000000000000044, printed as "worst raw leg Δ = 5.0% (tol 5%)" and
     # adjudicated FAIL (raw). Both limbs now compare the published figure, so the headline and

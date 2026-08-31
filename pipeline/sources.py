@@ -99,7 +99,7 @@ PROVIDERS = {
                        note="routes (a)/(b) only; absent on route (c)"),
 }
 
-# v64 · P8.9. THE BUDGET CHECK COMPARED A PER-RUN TOTAL AGAINST A PER-DAY CAP. `plan()` read
+# v64 · P8.61. THE BUDGET CHECK COMPARED A PER-RUN TOTAL AGAINST A PER-DAY CAP. `plan()` read
 # the Alpha Vantage row's cap figure — 25 — and ignored the `unit` key sitting beside it in the
 # same dict, which says `day`. The two quantities are not the same constraint: a single run
 # costing 25 Alpha Vantage calls, FIVE TIMES the rulebook's hard single-run ceiling, reported
@@ -299,7 +299,7 @@ def plan(fields, phase="post_lock"):
                         f"{f} is POST-LOCK ({row['provider']}) and was requested pre-lock")
         out.setdefault(row["provider"], []).append(row)
         av += row["alpha_vantage_cost"]
-    # v64 · P8.9. `within_budget` used to test the run total against the provider table's own
+    # v64 · P8.61. `within_budget` used to test the run total against the provider table's own
     # cap figure — a per-RUN total against a per-DAY quota. The `unit` key that says which is
     # which, and which sat unread beside that figure the whole time, is CONSULTED now rather
     # than ignored, so a later edit that re-bases the cap to some other period cannot slide
@@ -310,7 +310,7 @@ def plan(fields, phase="post_lock"):
                     f"alpha_vantage's cap is quoted per {unit!r}, and `within_budget` is a "
                     f"PER-RUN test against ALPHA_VANTAGE_RUN_CEILING. Restate the daily cap or "
                     f"the ceiling — comparing a run total against a cap in another unit is "
-                    f"exactly the defect P8.9 records.")
+                    f"exactly the defect P8.61 records.")
     return dict(by_provider=out, alpha_vantage_calls=av,
                 alpha_vantage_run_ceiling=ALPHA_VANTAGE_RUN_CEILING,
                 alpha_vantage_daily_cap=cap, alpha_vantage_cap_unit=unit,
@@ -371,10 +371,10 @@ def route_c_budget():
     fields = [f for f, v in REGISTRY.items() if v[2] == "pre_lock"] + \
              ["current_close", "short_interest", "multiple_percentile", "price_history_10y"]
     p = plan(sorted(set(fields)), phase="post_lock")
-    # v64 · P8.9. `names_per_day` is the ONE place the per-DAY cap belongs — a daily quota
+    # v64 · P8.61. `names_per_day` is the ONE place the per-DAY cap belongs — a daily quota
     # divided by a per-run cost gives runs per day. The per-RUN question ("is this one run
     # inside the hard ceiling?") is a different comparison and is now published beside it under
-    # its own name, because collapsing the two into one `within_budget` is what P8.9 records.
+    # its own name, because collapsing the two into one `within_budget` is what P8.61 records.
     return dict(alpha_vantage_calls=p["alpha_vantage_calls"],
                 names_per_day=(PROVIDERS["alpha_vantage"]["cap"] // p["alpha_vantage_calls"]
                                if p["alpha_vantage_calls"] else None),
@@ -510,7 +510,7 @@ import re as _re
 # v64 · P8.49. ONE AMOUNT PATTERN FOR EVERY PRICE DETECTOR IN THIS FILE, AND IT IS THE SAME
 # STRING THE GATE USES. Every detector here hard-required TWO decimal places, so `$180.5` and
 # `USD 1,306.3` walked straight through `assert_clean` and straight past `strip_quote_banner`
-# — the identical one-decimal hole P8.7 had just closed in C12/C12b's header limb, still open
+# — the identical one-decimal hole P8.25 had just closed in C12/C12b's header limb, still open
 # in the RUNTIME half, which is the half a live analysis actually calls. A wall whose gate
 # refuses a price its runtime accepts is not a wall.
 #

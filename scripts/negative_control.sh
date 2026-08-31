@@ -70,7 +70,7 @@ cp "$PREV_SRC" "$WORK/"
 echo "  negative control: predecessor for the C14 comparison is $PREV_NAME"
 
 # THE SECOND LOSS. A row that is OPEN in the PREDECESSOR's register, deleted from the known-bad
-# package's — the shape of the P8.3 repro, where deleting all eight OPEN rows left 90 against a
+# package's — the shape of the P8.57 repro, where deleting all eight OPEN rows left 90 against a
 # floor of 85 and the gate returned PASS. The id is read out of the predecessor rather than
 # hard-coded: a hard-coded id goes stale the moment that row is fixed, and a canary that has
 # gone stale reports a green light for a check it is no longer running.

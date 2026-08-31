@@ -98,7 +98,7 @@ def rates(rf, beta, erp, crp=0.0, size=0.0, illiq=0.0,
     _assert_decimal_rate("rates(): size", size, allow_zero=True)
     _assert_decimal_rate("rates(): illiq", illiq, allow_zero=True)
     _assert_decimal_rate("rates(): kd_pretax", kd_pretax, allow_zero=True)
-    # v64 / P8.36. `tax` was the one rate on this signature P4.15 did not guard, and it is a
+    # v64 / P8.6. `tax` was the one rate on this signature P4.15 did not guard, and it is a
     # rate: at tax = 21 rather than 0.21 the after-tax cost of debt becomes kd x (1 - 21),
     # i.e. a large NEGATIVE contribution to the WACC, and the function returned it. The guard
     # is applied by NAME now, and pipeline/test_engine.py enumerates the names rather than
@@ -348,7 +348,7 @@ def f1_block(price, locked, hp_prices, divs, probs, cap_bound=False):
 
 def _bisect_rate(f, a, b, tol, what):
     """Shared bisection for both reverse-rate solves, so the blend solve and the diagnostic
-    cannot drift apart in their bracketing or their tolerance (v64/P8.34)."""
+    cannot drift apart in their bracketing or their tolerance (v64/P8.78)."""
     fa, fb = f(a), f(b)
     if fa * fb > 0:
         raise ValueError(
@@ -371,7 +371,7 @@ def _bisect_rate(f, a, b, tol, what):
 def solve_reverse_rate(inp, scen_base, price, blend=None, lo=0.005, hi=0.60, tol=1e-6):
     """Rule 209's reverse rate, SOLVED ON THE LOCKED BLEND (SKILL.md:1029).
 
-    *** v64 / P8.34 — THIS BISECTED ON ONE DCF CELL AND CALLED THE ANSWER "the MIB's rate". ***
+    *** v64 / P8.78 — THIS BISECTED ON ONE DCF CELL AND CALLED THE ANSWER "the MIB's rate". ***
     SKILL.md:1029 settles the question in terms: "`solve_reverse_rate` is a single-DCF
     bisection and the locked base is a 55/45 or 60/40 blend of four cells, two of them
     non-DCF — so 'the rate at which the locked base equals the price' had no executable

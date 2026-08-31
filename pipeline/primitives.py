@@ -1119,7 +1119,7 @@ EPS_MIN_DECIMALS = 2       # US GAAP per-share amounts are printed to at least c
 def _print_decimals(vals, minimum=EPS_MIN_DECIMALS):
     """The decimal granularity of a PRINTED series, taken across the whole series.
 
-    v64 / P8.10: the rounding guard below used to read this off ONE value with
+    v64 / P8.62: the rounding guard below used to read this off ONE value with
     `len(str(e).split(".")[1])`, and a float cannot carry a trailing zero -- str(0.20) is
     '0.2'. So $0.20 was read as a one-decimal print and $0.21 as a two-decimal one, in the
     same series, from the same filer, on the same tag. Print precision is a property of
@@ -1161,7 +1161,7 @@ def per_share_identity(facts, tag="EarningsPerShareDiluted", window_years=IDENTI
         a control that never split -- produced two breaks. Same instrument as
         consensus.bias_and_resolution: never assert what the rounding cannot resolve.
         The granularity is read from the SERIES (`_print_decimals`), never from a single
-        value: v64 / P8.10, str(0.20) == '0.2'.
+        value: v64 / P8.62, str(0.20) == '0.2'.
 
       * SCALE vs CONVENTION. POOL's 2009 rows tag shares in THOUSANDS (48,863) where
         every later row uses units (48,864,000), giving a ratio of 1/1000. That is an
@@ -1197,7 +1197,7 @@ def per_share_identity(facts, tag="EarningsPerShareDiluted", window_years=IDENTI
 
     breaks, scale, unresolvable, checked, out_of_window = [], [], [], 0, []
     reconciliation = []
-    # v64 / P8.10: `dec` was computed INSIDE this loop as
+    # v64 / P8.62: `dec` was computed INSIDE this loop as
     # `len(str(e).split(".")[1]) if "." in str(e) else 0`, per value. A float cannot carry
     # a trailing zero, so a quarter printing $0.20 came back '0.2' -> dec 1 -> res 25% ->
     # floor max(0.05, 0.50) = 0.50, while the same quarter at $0.21 got dec 2 -> floor

@@ -45,7 +45,7 @@ class Inputs:
     basis: str = "oe"           # "oe" | "fcfe" (cost of equity) or "fcff" (WACC)
 
     def __post_init__(self):
-        # v64 / P8.36. The percent/decimal guard was fitted to dcf(), rates() and
+        # v64 / P8.6. The percent/decimal guard was fitted to dcf(), rates() and
         # cost_of_equity() in v61 and stopped there, so the CONSTRUCTOR that carries the rate
         # into every one of them was never checked: `Inputs(r=9.7, g=0.02, ...)` built
         # cleanly and each downstream method then had to re-discover the unit for itself.
@@ -123,7 +123,7 @@ def _assert_decimal_rate(name, x, allow_zero=False):
 
 def _assert_decimal_growth(name, x):
     """The same boundary for a GROWTH rate, which differs from a discount rate in one way
-    only: it may be negative. v64 / P8.36 — this check was written INLINE in dcf() and
+    only: it may be negative. v64 / P8.6 — this check was written INLINE in dcf() and
     nowhere else, so `ddm(inp, path, g_term=7.5)` computed a terminal on (1 + 7.5)/(r - 7.5),
     returned a negative per-share number and raised nothing. A rule that lives in one
     function's body is a rule that stops at that function; it lives here now and every
@@ -132,10 +132,10 @@ def _assert_decimal_growth(name, x):
         raise ValueError(
             f"{name} = {x!r} is not a DECIMAL growth rate (-1 < {name} < 1 required). 2% "
             f"terminal growth is 0.02, never 2.0 — the same percent/decimal boundary as r "
-            f"(v61/P4.15, extended to every entry point v64/P8.36).")
+            f"(v61/P4.15, extended to every entry point v64/P8.6).")
 
 
-# THE ENUMERATION, v64 / P8.36. P4.15's guard was applied to dcf(), rates() and
+# THE ENUMERATION, v64 / P8.6. P4.15's guard was applied to dcf(), rates() and
 # cost_of_equity() by HAND, from a list written in a report — and epv_floor(), epv(), ddm()
 # and residual_income() were simply not on that list, so all four still took a PERCENT
 # silently (epv_floor(8000.0, 0.25, 7.5, 0.0, 1000.0)['ps'] = 0.40 against 40.00 at 0.075,
@@ -168,7 +168,7 @@ def dcf(inp: Inputs, s: Scenario, r=None, g=None):
     # discounting collapses and ps comes back $0.02/share against $2.43 at r = 0.097 —
     # a plausible-looking number, no warning, and the whole chain downstream of it moves.
     _assert_decimal_rate("dcf(): r", r)
-    # v64 / P8.36: the growth check that used to be written out here is now the shared
+    # v64 / P8.6: the growth check that used to be written out here is now the shared
     # _assert_decimal_growth, because ddm() needed the identical rule and did not have it.
     _assert_decimal_growth("dcf(): g", g)
     rev, pv, rows = s.rev0, 0.0, []
@@ -216,7 +216,7 @@ def residual_income(inp: Inputs, roe_path, payout_path, omega, r=None):
     """RI = NI - r*B; TV = last RI * omega / (1 + r - omega). Book-quality
     trap (rule 133): impaired book overstates RI — audit before weighting."""
     r = inp.r if r is None else r
-    # v64 / P8.36. P4.15's percent/decimal guard was fitted to dcf/rates/cost_of_equity only
+    # v64 / P8.6. P4.15's percent/decimal guard was fitted to dcf/rates/cost_of_equity only
     # and this entry point was not on that hand-written list, so a percent `r` arrived here
     # unchallenged: the RI charge r*B and the terminal omega/(1 + r - omega) both invert and
     # the function returned a per-share number rather than an error. Same boundary, same rule.
@@ -265,7 +265,7 @@ def epv(inp: Inputs, ebit_norm_lines: dict, wacc=None):
                 f"apart. Pass wacc=<the run's WACC>, or build Inputs with basis='fcff' where "
                 f"inp.r already is it.")
         wacc = inp.r
-    # v64 / P8.36: same percent/decimal boundary as dcf() — this entry point was not on
+    # v64 / P8.6: same percent/decimal boundary as dcf() — this entry point was not on
     # P4.15's hand-written list, so epv(inp, lines, 7.5) returned ps 0.40 against 40.00.
     _assert_decimal_rate("epv(): wacc", wacc)
     ebit = sum(ebit_norm_lines.values())
@@ -299,7 +299,7 @@ def epv_floor(ebit_8q_sum, tax, wacc, net_cash, shares, addback_lines=None,
     Returns the printable bridge, every line visible (rule 211: a floor a reader
     cannot reconstruct is not a floor)."""
     from constants import EPV_WINDOW_QUARTERS
-    # v64 / P8.36. THIS IS THE ONE THAT MATTERED MOST AND IT WAS THE ONE LEFT OUT.
+    # v64 / P8.6. THIS IS THE ONE THAT MATTERED MOST AND IT WAS THE ONE LEFT OUT.
     # P4.15 guarded dcf(), rates() and cost_of_equity() from a hand-written list; epv_floor()
     # -- the constructor rule 211 names as OWNING the structural-floor bridge, and the floor
     # is a rule-209 bear-adequacy reference -- was not on it. `epv_floor(8000.0, 0.25, 7.5,
@@ -334,7 +334,7 @@ def ddm(inp: Inputs, div_path, g_term, r=None):
     """Dividend discount — Tier 1 only where payout is the actual value driver;
     buyback trap per rule 133 (count net buybacks or don't use DDM)."""
     r = inp.r if r is None else r
-    # v64 / P8.36. Neither rate was checked here — P4.15's guard was fitted to three named
+    # v64 / P8.6. Neither rate was checked here — P4.15's guard was fitted to three named
     # functions and ddm() was not one of them. `ddm(Inputs(r=7.5, ...), [100.]*5, 0.02)['ps']`
     # returned 0.0133 against 1.6964 at r = 0.075, and a percent `g_term` inverts the Gordon
     # terminal outright ((1 + 7.5)/(r - 7.5) is negative) without a word.
@@ -735,7 +735,7 @@ def f1_at_price(price, values, hp_prices, probs, divs=0.0, cap_bound=False):
                         origin and floors at 0. An above-bull price is not unmeasurable --
                         it is maximally unfavourable, and it is scored that way.
 
-    *** v64 / P8.35 — AND THE RULE-206 CAP WAS THE SECOND TERM THIS FUNCTION DID NOT CARRY. ***
+    *** v64 / P8.3 — AND THE RULE-206 CAP WAS THE SECOND TERM THIS FUNCTION DID NOT CARRY. ***
     P3.2 fixed the missing dividend here in v60; the leading-indicator cap on E (rule 206,
     `f1_block`'s `cap_bound`) was still absent, so the two F1s went on disagreeing on any
     cap_bound run. `exit_targets` solves against THIS function, and on a cap_bound run it
@@ -766,7 +766,7 @@ def f1_at_price(price, values, hp_prices, probs, divs=0.0, cap_bound=False):
         # 0.706/0.294 is what put this number in three files at once and is why they drift.
         from constants import E_HOLD_NM, E_INT_NM
         e = E_HOLD_NM * hold_s + E_INT_NM * int_s
-    # v64 / P8.35: the rule-206 cap, read from constants exactly as f1_block reads it.
+    # v64 / P8.3: the rule-206 cap, read from constants exactly as f1_block reads it.
     from constants import E_CAP
     return min(e, E_CAP) if cap_bound else e
 
@@ -795,7 +795,7 @@ def exit_targets(values, hp_prices, probs, q_score, wE=0.70, wQ=0.30,
     None where no price in (0.5 x bear, 1.5 x bull) reaches it — the memo then says so.
     Buy price = the 6.0 solution; T1 = 5.0 (sell half); T2 = 4.0 (sell the rest).
 
-    *** v64 / P8.35 — cap_bound. *** This solved against an f1_at_price that carried no
+    *** v64 / P8.3 — cap_bound. *** This solved against an f1_at_price that carried no
     rule-206 cap, so on a cap_bound run it returned prices for targets the run cannot
     reach: on the engine's own $100 fixture with cap_bound=True and Q = 2.0 it published
     {6.0: 90.56, 5.0: 98.46, 4.0: 107.05}, and $90.56 scores 0.70 x 6.0 + 0.30 x 2.0 =

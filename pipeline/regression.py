@@ -129,7 +129,7 @@ def _open(pkg):
 
 def _is_changelog(path):
     """The one exclusion both corpora share. See `_docs` for the rationale; it is stated once
-    and applied twice so the two halves of C11 cannot drift apart again (v64 / P8.5)."""
+    and applied twice so the two halves of C11 cannot drift apart again (v64 / P8.59)."""
     return "CHANGELOG" in os.path.basename(path)
 
 
@@ -144,7 +144,7 @@ def _docs(root):
 def _all_text(root):
     """The live rulebook PLUS the source modules — markdown and python, changelog excluded.
 
-    v64 / P8.5: this read every .md in the package, CHANGELOG.md included, while the shrink
+    v64 / P8.59: this read every .md in the package, CHANGELOG.md included, while the shrink
     limb ten lines below it read `_docs()`, which excludes it. Two halves of one check on two
     different corpora, 310kB apart. The consequence was not academic: a rule deleted from the
     LIVE rulebook stayed visible to C11 for as long as that release's OWN changelog line still
@@ -223,7 +223,7 @@ def compare(new_pkg, prev_pkg, verbose=True):
         # v60: PATTERNS used to run over `_docs()` -- MARKDOWN ONLY. The loss C11 exists
         # for happened in `pipeline/sources.py`, and this module's own docstring says so.
         # Deleting Kenneth French from the registry passed C11 clean; reproduced.
-        # v64 / P8.5: `_all_text` carried the changelog, which `_docs` beneath it drops, so
+        # v64 / P8.59: `_all_text` carried the changelog, which `_docs` beneath it drops, so
         # this line and the shrink limb judged two different corpora. Both drop it now; the
         # .py files stay, so v60's reason for this line is untouched.
         nall, pall = _all_text(nroot), _all_text(proot)

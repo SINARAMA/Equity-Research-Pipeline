@@ -424,7 +424,7 @@ ok(R.read_short_interest({"data": {"results": _si_rows}},
 ok("never returns a partial silently" in " ".join(S.read_short_interest_page.__doc__.split()),
    "P5.12: sources' sibling reader still documents the contract receptivity now keeps")
 
-# v64 · P8.6: the two consensus averages were added to this P4.3 fixture. They are not what
+# v64 · P8.24: the two consensus averages were added to this P4.3 fixture. They are not what
 # P4.3 tests — its assertions (fy_end and breadth, below) are untouched — but read_revisions
 # now RAISES `no_consensus_average` on a row that carries none, where it used to return a
 # silent drift=None, so a fixture with revision counts and no averages is no longer a
@@ -456,37 +456,37 @@ ok(_b24["fy_end"] == "2024-12-31" and _b24["breadth"] == 0.8,
 ok(R.read_revisions(_fy, as_of="2026-06-30")["breadth"] == -0.8,
    "P4.3: and the 2026 run still reads 2026 — the date is an input now, not the clock")
 
-print("\n-- v64 · P8.9: a per-RUN total is not tested against a per-DAY cap")
+print("\n-- v64 · P8.61: a per-RUN total is not tested against a per-DAY cap")
 _25 = S.plan(["consensus_estimates"] * 25)
 ok(_25["alpha_vantage_calls"] == 25 and not _25["within_budget"],
-   "P8.9  a single run costing 25 Alpha Vantage calls — FIVE TIMES the hard single-run "
+   "P8.61  a single run costing 25 Alpha Vantage calls — FIVE TIMES the hard single-run "
    "ceiling of 5 — is OUT of budget; it reported within_budget=True against the 25/DAY cap",
    str(_25["alpha_vantage_calls"]) + " calls, within_budget=" + str(_25["within_budget"]))
 _ceil = S.ALPHA_VANTAGE_RUN_CEILING if hasattr(S, "ALPHA_VANTAGE_RUN_CEILING") else None
 ok(_ceil == 5,
-   "P8.9  the run ceiling is a NAMED constant, in one place, so whoever closes P7.4 (the "
+   "P8.61  the run ceiling is a NAMED constant, in one place, so whoever closes P7.4 (the "
    "open 5-vs-3 contradiction) changes one number", str(_ceil))
 _5 = S.plan(["consensus_estimates"] * 5)
 ok(_5["within_budget"] and not S.plan(["consensus_estimates"] * 6)["within_budget"],
-   "P8.9  5 is AT the ceiling and passes; 6 does not — the boolean can now bind")
+   "P8.61  5 is AT the ceiling and passes; 6 does not — the boolean can now bind")
 _units = {_25[k] for k in ("alpha_vantage_run_ceiling", "alpha_vantage_daily_cap") if k in _25}
 ok(_units == {5, 25} and ("alpha_vantage_cap_unit" in _25)
    and _25["alpha_vantage_cap_unit"] == "day",
-   "P8.9  the run ceiling and the DAILY cap are reported as two separate, named, differing "
+   "P8.61  the run ceiling and the DAILY cap are reported as two separate, named, differing "
    "numbers — the confusion was that one figure served for both", str(sorted(_units)))
 _b89 = S.route_c_budget()
 ok(("run_ceiling" in _b89) and ("within_run_ceiling" in _b89)
    and _b89["run_ceiling"] == 5 and _b89["within_run_ceiling"] and _b89["names_per_day"] == 8,
-   "P8.9  route (c) costs 3 of a 5-call run ceiling AND still runs 8 names against the 25/day "
+   "P8.61  route (c) costs 3 of a 5-call run ceiling AND still runs 8 names against the 25/day "
    "cap — two questions, two answers, neither doing the other's job", str(_b89))
 
 print("\n-- v64 · P8.49: the RUNTIME half of the price-blind wall, at one decimal place")
-# P8.7 closed this hole in C12/C12b (the GATE). Every detector in sources.py — the half a live
+# P8.25 closed this hole in C12/C12b (the GATE). Every detector in sources.py — the half a live
 # analysis actually calls — still hard-required two decimals, so `$180.5` and `USD 1,306.3`
 # went through `assert_clean` and past `strip_quote_banner` untouched.
 raises(lambda: S.assert_clean("Latest Price $180.5"), "sources.price_leak",
        "P8.49  a ONE-DECIMAL quote `$180.5` is a price — the detector hard-required cents and "
-       "returned False on it, the same one-decimal hole P8.7 closed on the gate side")
+       "returned False on it, the same one-decimal hole P8.25 closed on the gate side")
 raises(lambda: S.assert_clean("Latest Price\nUSD 1,306.3"), "sources.derived_price_leak",
        "P8.49  and so is the workstation's own `USD 1,306.3` rendering")
 raises(lambda: S.assert_clean("$ 180.5"), "sources.price_leak",
@@ -522,7 +522,7 @@ ok(S.QUOTE_STRICT.pattern.count(_pa49) == 1
    and S.BANNER_RE.pattern.count(_pa49) == 1
    and S.DERIVED_PRICE[-1][0].pattern.count(_pa49) == 1,
    "P8.49  all three price detectors are built from ONE amount pattern — two copies that "
-   "merely agree today is how P8.7 happened", S.QUOTE_STRICT.pattern)
+   "merely agree today is how P8.25 happened", S.QUOTE_STRICT.pattern)
 # ONE PREDICATE ACROSS THE WALL'S TWO HALVES. sources.py cannot import the gate (it ships and
 # runs inside an analysis; consistency.py does not), so the equality is asserted here instead.
 import re, glob, consistency as _C49
