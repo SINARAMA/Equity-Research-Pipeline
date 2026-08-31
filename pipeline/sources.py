@@ -92,8 +92,11 @@ PROVIDERS = {
     "damodaran":  dict(cap=None, unit="none", basis="published dataset", note="annual vintage"),
     "ken_french": dict(cap=None, unit="none", basis="CRSP 49-industry portfolios",
                        note="Tuck/Dartmouth, value- AND equal-weighted, daily from 1926, two "
-                            "cached zip fetches, no quota. `macro.ff_industry_beta()`. The beta "
-                            "is COMPUTED, so its window and R-squared are ours to state."),
+                            "cached zip fetches, no quota. `macro.ff_industry_beta(name, years, "
+                            "as_of)`. The beta is COMPUTED, so its window and R-squared are ours "
+                            "to state — and so is its UPPER BOUND, which is why the as-of date is "
+                            "named here (v68/P10.14: the window ran to the last date in whatever "
+                            "zip was on the box, so a backtest regressed past its own T0)."),
     "treasury":   dict(cap=None, unit="none", basis="official", note="daily feed"),
     "terminal":   dict(cap=None, unit="none", basis="vendor export",
                        note="routes (a)/(b) only; absent on route (c)"),
@@ -148,7 +151,9 @@ REGISTRY = {
   # month-scale test; neither uses the trailing partial month, so nothing is lost and the
   # wall is intact by construction rather than by discipline.
   "price_history_10y": ("stockanalysis", "history?range=10Y&period=Daily — PRE-LOCK READS ARE "
-      "TRUNCATED AT THE PRIOR MONTH-END by `sources.truncate_series` (v60)", "pre_lock", 0,
+      "TRUNCATED AT THE PRIOR MONTH-END by `sources.truncate_series(dates, values, at=as_of)` "
+      "(v60; the as-of argument written out in v68/P10.39, because a date-bearing call named "
+      "bare is the same defect as one named with the wrong arguments)", "pre_lock", 0,
       "POLYGON FREE CANNOT DO THIS — its daily bars stop at two years, verified. "
       "Alpha Vantage's series endpoints are premium-gated. Certified on TMUS and PEG, "
       "field='c' reproduced every dated figure from the terminal exports; field='a' none."),
@@ -181,7 +186,8 @@ REGISTRY = {
   # consumer. What it says is now WHICH BAR — the last one AT OR BEFORE `at`.
   "envelope_close": ("stockanalysis", "history?range=10Y&period=Daily — THE HELD-ASIDE "
       "TRAILING BAR from `sources.truncate_series(dates, values, at=as_of)`, i.e. the last bar "
-      "AT OR BEFORE the as-of date, released ONLY into `envelope.envelope_test`",
+      "AT OR BEFORE the as-of date, released ONLY into "
+      "`envelope.envelope_test(shares_outstanding, close, as_of)`",
       "pre_lock", 0,
       "ZERO MARGINAL CALL: the 10-year series is already fetched pre-lock on every route, and "
       "the tail `truncate_series` withholds IS this number. It is NOT `current_close` under "
@@ -255,7 +261,7 @@ REGISTRY = {
       "pre_lock", 0,
       "publishes an unlevered beta with a stated capital structure, which is what makes "
       "relevering possible at all."),
-  "beta_industry_ff": ("ken_french", "`macro.ff_industry_beta(name, years)` — the 49-industry "
+  "beta_industry_ff": ("ken_french", "`macro.ff_industry_beta(name, years, as_of)` — the 49-industry "
       "portfolio, value- and equal-weighted. TAKEN AS PUBLISHED, NEVER RELEVERED (v37/C9): "
       "French publishes a LEVERED beta and no industry D/E, so 'relever each per 202b' is "
       "UNSATISFIABLE for it. The POOL legs split here — one unlevered it at Damodaran's D/E "

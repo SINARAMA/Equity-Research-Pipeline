@@ -434,5 +434,33 @@ ok(len(_rlrow) == 1 and "as-of T₀" in _rlrow[0],
    "P10.26 and the pre-delivery checklist VERIFIES the field — that row checked the entry's "
    "location and its commit batch and nothing whatever about its fields", str(_rlrow)[:160])
 
+print("\n-- v68 / P10.39: the as-of clause reaches the REGISTRY, not only the .md corpus")
+# The clause above scans SKILL.md and references/ — and that is where it was pointed, so that is
+# where it looked. It missed two live sites: pipeline/sources.py carried
+# `macro.ff_industry_beta(name, years)` inside REGISTRY["beta_industry_ff"] and
+# `macro.ff_industry_beta()` inside PROVIDERS["ken_french"], both stale the moment P10.14 gave the
+# function a required as-of. Those strings are not commentary — rule 220 makes the registry the
+# one place a field's provider and call are stated, and a leg reads them to make the call. A
+# signature check that stops at the file extension is a signature check with a hole exactly the
+# shape of the file the pins live in. It scans the registry's own endpoint prose now.
+import sources as _S
+_regdocs = {}
+for _k, _v in _S.REGISTRY.items():
+    _regdocs[f"sources.REGISTRY[{_k!r}]"] = _v[1] if isinstance(_v, tuple) else str(_v)
+for _k, _v in _S.PROVIDERS.items():
+    _regdocs[f"sources.PROVIDERS[{_k!r}]"] = str(_v.get("note", "")) if isinstance(_v, dict) else str(_v)
+_rp, _rn, _ra = scan_asof(_regdocs, bind=True)
+ok(not _rp,
+   f"P10.39 every call form written into sources.REGISTRY and sources.PROVIDERS names its "
+   f"analysis date and is a call the code accepts — {_rn} form(s) checked, {_ra} date-bearing",
+   " || ".join(_rp[:3]))
+ok(_rn > 0,
+   f"P10.39 …and the clause declares its denominator over the registry too: {_rn} call forms "
+   f"({_ra} date-bearing). A check with no floor cannot report vacuity (C0's argument)")
+_bad_reg = {"sources.REGISTRY['MUTANT']": "`macro.ff_industry_beta(name, years)` — the stale form"}
+ok(scan_asof(_bad_reg, bind=True)[0],
+   "P10.39 …and the registry limb FIRES on the exact string that was there: replaying "
+   "`macro.ff_industry_beta(name, years)` as a registry endpoint is caught", "DID NOT FIRE")
+
 print(f"\n  test_crossrules: {P}/{P+F}")
 sys.exit(1 if F else 0)

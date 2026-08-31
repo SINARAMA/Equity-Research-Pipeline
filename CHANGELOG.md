@@ -1,6 +1,93 @@
 # v17 — 2026-08-25 — The owner-delivery build (ADBE session; owner-set preferences)
 
 
+## v68 — 2026-08-31 · A function that takes the date and does not filter on it
+
+**Pass 7, lens L3 — determinism and the as-of wall.** This skill supports as-of backtesting, so
+any wall-clock read inside a primitive lets a backtest see its own future. The lens asks the
+harder half of that: for every function that TAKES an as-of, does it actually filter on it, or
+does it accept the argument and ignore it? **27 confirmed defects, every one reproduced by
+execution before it was written down, 8 BLOCKING. 25 are closed with a test that fails against
+the stashed original and passes against the fix; 2 are reserved to the owner and were not
+decided. The fix pass then found 16 more.**
+
+**The asymmetry between siblings is the tell, and it was everywhere.** P4.3 removed ten wall-clock
+reads in v61 and enumerated the sites it knew. What it did not do was ask, at each site, whether
+the FUNCTION NEXT TO IT had the same parameter:
+
+* `treasury_10y` got a required as-of because "every backtest's discount rate is built from
+  today's 10-year". The **second** discount-rate leg, `ff_industry_beta`, took none at all — its
+  window ran to the last date in whatever Kenneth French zip was on the box. 0.344 of beta against
+  the rulebook's own 0.03 materiality threshold, in the input that reprices every scenario. **No
+  suite in the corpus had ever called it**; it appeared only as a literal string in a prose check.
+* `form4s`, `mar_article19` and `mar_governance` all run their window through `_window()`.
+  `sched13` — the sole pinned source for activism — filtered on `date >= since` and nothing else,
+  no upper bound at all, so it was not even *capable* of being fenced at T0. At T0 2026-04-01 it
+  returned an 11.4% activist stake that did not exist until eleven weeks later.
+* Two of `primitives`' thirteen data functions took an as-of. The eleven that did not included the
+  whole per-share chain — the path rule 40c divides a split-adjusted price by. FAST FY2022 EPS came
+  back **0.945 where the filings of the day say 1.89**, exactly half; ORLY is the 15× version, a
+  2021 trailing P/E of 357 against 23.8. That is the ORLY error this module's own header says it
+  exists to eliminate, arrived at from the other side.
+* One of the three readers rule 200's `c` axis is built from took an as-of. Its sibling read
+  "today's level" positionally as `px[-1]`: percentile **0.0 where the truth is 99.6**, the bottom
+  of the range read as the top.
+
+**Second family: a date accepted and half-applied.** `truncate_series` TOOK the as-of and filtered
+only the lower half of the split — the held-aside "trailing partial month" ran 822 bars past it, so
+the Phase-0 envelope close was today's close while `envelope_test` stamped the as-of date beside
+it. An in-envelope name was de-certified and dropped out of the acceptance ladder, with the
+provenance field asserting a date the number did not come from. `current_fiscal_year` was given the
+date in v61 and **the defect it was given the date for survived**: the anchor was bit-identical at
+12.1431 across every as-of while the bias was not, so the two halves of 197c answered different
+fiscal years.
+
+**Third: order dependence, which is the same defect without a clock.** `adequacy()` resolved WHICH
+rule-209 reference bound with `max()` over a dict literal, so a tie went to whichever key was typed
+first — 0.5 of F1 and 22% of the bear rail. `fy_end_month` decided its mode by iterating a **set**,
+so a tie broke on CPython's small-int hash layout; on the real ROL cache that disabled V3 for one
+vintage in four and let a Q1 EPS of 0.24 stand as a complete fiscal year. `lattice` let the last
+conditional written win. Which 8-K exhibit became the year-1 guidance anchor was decided by list
+position, and the two index routes disagreed. **Where the corpus states no rule for breaking a tie,
+every one of these now RAISES rather than inventing a precedence** — a silent choice is
+inadmissible and an invented rule is section 5's business, not a pass's.
+
+**The build.** The manifest is the fingerprint the loop's own stop condition is computed from, and
+its `sort` carried no `LC_ALL=C`: one unchanged package read as **14 changed files** under a
+different collation, a false "not clean" verdict on the condition the loop exists to reach. And the
+build was not reproducible — `cp -rL` reset every mtime and `zip` stored it, so two builds of a
+byte-identical tree gave two packages and the printed sha256 was a build-time stamp, not a content
+identity. Mtimes are pinned to an epoch derived from the version, entry order is sorted, the extra
+field is dropped and TZ is pinned. **Two builds of one tree are now one package, byte for byte.**
+
+**What the fix pass found, which is the argument for the register.** Sixteen more, none dropped:
+`lattice` accepts *mutual* conditioning that no joint distribution satisfies; `edgar.py` is the
+module with the most raise sites and the only one with no coded raise class, so `Handler` cannot
+route any of them; `sched13` truncates its reporting persons silently in the sole source for
+activism. And the durable one — **the as-of clause written this pass scanned `.md` and stopped at
+the file extension**, while four live call forms sat in `sources.REGISTRY`, which rule 220 makes
+the one place a field's call is stated. Extending the clause to the registry found two more the
+moment it ran. Four signatures moved in one pass and the check written to catch exactly that had a
+hole the shape of the file the pins live in.
+
+**The gate still cannot see this class.** C4 proves a module reference is written down, C11 proves
+a token was not deleted, C5 proves a name still imports — and none of them asks whether the call as
+written is a call the code accepts. Four mandate rows went stale inside one hour of this pass with
+C5 passing throughout, at its floor of 39. The suite now asks, over 92 call forms with 37
+date-bearing; the gate still does not, and that is registered rather than fixed because widening a
+gate check's denominator is a change C0 must be told about in the same breath.
+
+**Reserved to the owner under section 5, registered with the cost measured and NOT decided:**
+P10.22 (the Damodaran archive route — a backtest either fetches today's ERP into a T0 discount
+rate or sources an archive rule 220 declares inadmissible; **neither branch is compliant**),
+P10.27 (whether 0.70E + 0.30Q consumes the printed one-decimal factors or the unrounded ones),
+P10.31 (an as-of inside the payload's coverage but before the vendor snapshot still reads an
+August-2026 consensus into a January analysis), and P10.40 (backtesting.md and the mandated call
+name two different constructions for one object; the wall is fixed, the basis is not).
+
+**Weights unchanged: 0.70E + 0.30Q.** **Suites: 1,044 checks across eleven files, all green with
+the network blocked, up from 898 at v67.**
+
 ## v67 — 2026-08-31 · A check that could not run is not a check that passed
 
 **Pass 6, lens L2 — failure modes and silent defaults.** Five auditors over disjoint file groups,

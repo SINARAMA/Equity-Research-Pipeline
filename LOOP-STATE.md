@@ -1,10 +1,11 @@
 # LOOP STATE
 
     STATUS: RUNNING
-    CURRENT VERSION: v67
-    PASSES COMPLETED: 2          <- passes completed IN THIS LOOP; the loop opened at v63
+    CURRENT VERSION: v68
+    PASSES COMPLETED: 3          <- passes completed IN THIS LOOP; the loop opened at v63
     CONSECUTIVE CLEAN PASSES: 0
-    LENSES USED: L1 (arithmetic and units) · L2 (failure modes and silent defaults)
+    LENSES USED: L1 (arithmetic and units) · L2 (failure modes and silent defaults) ·
+                 L3 (determinism and the as-of wall)
 
 Two consecutive CLEAN passes under **different** lenses ends the loop. One is not evidence — a
 pass that finds nothing may simply be a pass that did not look. Hard stop at pass 8 regardless.
@@ -246,3 +247,86 @@ which are the other two conditions. Suites: **898 checks across eleven files**, 
 green with the network blocked.
 
 **Next pass takes L3 (determinism and the as-of wall). Do not repeat L1 or L2.**
+
+---
+
+## Pass 7 — L3 · determinism and the as-of wall
+
+| Pass | Lens | Found | Fixed | Carried | CLEAN | Version built | Negative control |
+|---|---|---|---|---|---|---|---|
+| 7 | **L3 · determinism and the as-of wall** | 43 (27 by the audit + 16 by the fix) | 27 | 16 new open + 38 prior = 54 | **NO** | **v68** | **PASS** — both planted losses named, before the pass and again against the shipped v68 |
+
+**The question this lens asks:** this skill supports as-of backtesting, so any wall-clock read
+inside a primitive lets a backtest see its own future — and the harder half, for every function
+that TAKES an as-of, does it actually FILTER on it, or does it accept the argument and ignore it?
+Five auditors over disjoint file groups (registered by the prior run); seven fixers over disjoint
+file sets, every fix carrying a test run in both directions.
+
+**The haul divides three ways, and the first one is the reason the lens rotation exists.**
+
+1. **The asymmetry between siblings** — the largest family, and every member of it survived a pass
+   that had already fixed its neighbour. v61's P4.3 removed ten wall-clock reads and enumerated the
+   sites it knew; it never asked, at any site, whether the function NEXT TO IT had the same
+   parameter. `treasury_10y` got a required as-of; **`ff_industry_beta`, the second discount-rate
+   leg, took none** — 0.344 of beta against the rulebook's own 0.03 materiality threshold, and **no
+   suite in the corpus had ever called it.** Three EDGAR functions fence their window; **`sched13`,
+   the sole pinned source for activism, had no upper bound at all.** Two of `primitives`' thirteen
+   data functions took a date; **the eleven that did not included the whole per-share chain**, so
+   FAST FY2022 EPS came back 0.945 against the day's filed 1.89 and ORLY's 2021 trailing P/E read
+   357 against 23.8 — the ORLY 15× error this module exists to eliminate, reached from the far side.
+
+2. **A date accepted and half-applied.** `truncate_series` filtered only the lower half of its own
+   split, so the Phase-0 envelope close was today's close while `envelope_test` stamped the as-of
+   date beside it — an in-envelope name de-certified out of the acceptance ladder, its provenance
+   asserting a date the number did not come from. **`current_fiscal_year` was given the date in v61
+   and the defect it was given the date for survived**: the anchor was bit-identical at 12.1431
+   across every as-of while the bias was not, so the two halves of 197c answered different years.
+
+3. **Order dependence — the same defect with no clock in it.** A tie in `adequacy()` went to
+   whichever reference was typed first in a dict literal: 0.5 of F1, 22% of the bear rail.
+   `fy_end_month` took its mode by iterating a **set**, so the tie broke on the small-int hash
+   layout and disabled V3 for one vintage in four on the real ROL cache. Which 8-K exhibit became
+   the year-1 guidance anchor was decided by list position, and the two index routes disagreed.
+   **Where the corpus states no rule for breaking a tie, all of these now RAISE.** Inventing a
+   precedence would be deciding what the rulebook does not say, which is section 5's business.
+
+**The build.** The manifest is the fingerprint this loop's own stop condition is computed from, and
+its `sort` carried no `LC_ALL=C`: one UNCHANGED package read as 14 changed files under a different
+collation — a false "not clean" verdict on the condition the loop exists to reach. And the build
+was not reproducible, so the printed sha256 was a build-time stamp rather than a content identity.
+**Two builds of one tree are now one package: v68 was built twice and re-derived `02421c03d7f7db05`
+both times.**
+
+**What the FIX pass found, which is the argument for the register over a report.** Sixteen more,
+none dropped. The durable one: **the as-of clause this pass wrote scanned the markdown corpus and
+stopped at the file extension**, while four live call forms sat in `sources.REGISTRY` — which rule
+220 makes the one place a field's call is stated, and which a leg reads to make the call.
+Extending the clause to the registry found two more the moment it ran. Four signatures moved in one
+pass and the check written to catch exactly that had a hole the shape of the file the pins live in.
+
+**The gate cannot see this class at all, and that is registered rather than fixed.** C4 proves a
+module reference is still written down, C11 proves a token was not deleted, C5 proves a name still
+imports — **none of them asks whether the call AS WRITTEN is a call the code accepts.** Four
+mandate rows went stale inside one hour of this pass with C5 passing throughout at its floor of 39.
+The suite asks now, over 92 call forms with 37 date-bearing, plus a bind check on all eleven of
+217b's mandate rows. The GATE still does not (P10.41, P10.42): widening a gate check's denominator
+is a change C0 must be told about in the same breath, and that is a decision, not a repair.
+
+**Reserved to the owner under section 5, registered with the cost measured and NOT decided:**
+P10.22 (the Damodaran archive route — a backtest either reads a live vintage into a T0 discount
+rate, a hindsight breach propagating into every cell and both exit ladders, or sources an archive
+rule 220 and P9.59's own note declare inadmissible; **two competent legs split and neither branch
+is compliant**), P10.27 (whether 0.70E + 0.30Q consumes the printed one-decimal factors or the
+unrounded ones — 0.035 of score, which flips the published first decimal at a band boundary),
+P10.31 (an as-of inside the payload's annual coverage but before the vendor snapshot still reads an
+August-2026 consensus into a January analysis; the payload carries no vintage), and P10.40
+(`backtesting.md` and the mandated call name two different constructions for one percentile object;
+the wall is fixed, the basis is not).
+
+Pass 7 is **NOT CLEAN**: it added sixteen new OPEN rows and the manifest against v67 says CHANGED
+(68 differing lines). `scripts/release.sh v68 .` succeeded and the negative control fails the gate
+on the tampered package, which are the other two conditions. Suites: **1,044 checks across eleven
+files**, up from 898, all green with the network blocked.
+
+**Next pass takes L4 (cross-rule contradiction, spec against spec). Do not repeat L1, L2 or L3.**
+One more pass may still end the loop on two consecutive CLEAN passes; the hard stop is pass 8.
