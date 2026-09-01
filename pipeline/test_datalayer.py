@@ -5,7 +5,7 @@ NO NETWORK ANYWHERE. Every fetch is monkeypatched or served from a synthetic fix
 every test was verified to FAIL against the stashed v60 originals and PASS against the fix, so
 each one is a reproduction of its defect and not a restatement of the new code.
 """
-import sys, os, re, json, inspect, tempfile, importlib, subprocess, datetime as dt
+import sys, os, re, ast, json, inspect, textwrap, tempfile, importlib, subprocess, datetime as dt
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(os.path.dirname(HERE), "scripts")
@@ -825,14 +825,45 @@ v27, err = call(lambda: M.treasury_10y("2026-08-28"))
 ok(err is None and v27 == ("2026-08-27", 4.99),
    "P8.72  with the fetch available it re-fetches and returns the last print AT OR BEFORE as_of — "
    "4.21 vs 4.99 is 78bp of risk-free rate into Ke and every DCF", f"{v27!r} {err!r}")
+# v74 / P11.83. THIS WAS ONE ASSERTION AND ITS MESSAGE CREDITED A LIMB IT NEVER EXECUTED. It
+# planted the COMPLETE fixture, stamped it 2026-09-02 under the comment "fetched AFTER the month
+# closed", and read "a month file fetched after its month CLOSED is still served from cache — it
+# cannot grow again". THE MTIME WAS NEVER READ: _FULL's last print is 2026-08-27 and the deadline
+# is 2026-08-24, so _month_file_covers returned None from the COVERAGE limb two lines earlier.
+# Measured by replacing os.path.getmtime with a function that raises — this fixture passed
+# untouched, the SHORT fixture reached the limb and raised. So the mtime limb had NO coverage in
+# either direction while appearing to have some, and pass 12 read this message, believed the limb
+# was load-bearing and protected, and deferred a BLOCKING fix for a whole pass on it. The two
+# statements it conflated are now separate, and the second one is the one that was never made.
 open(_AUG, "w", encoding="utf-8").write(_FULL)
-os.utime(_AUG, (dt.datetime(2026, 9, 2).timestamp(),) * 2)   # fetched AFTER the month closed
+os.utime(_AUG, (dt.datetime(2026, 9, 2).timestamp(),) * 2)   # deliberately still set: it must not matter
 _Curl.rc = 7                                                  # any fetch now fails
 v27b, err = call(lambda: M.treasury_10y("2026-08-28"))
 ok(err is None and v27b == ("2026-08-27", 4.99),
-   "P8.72  a month file fetched after its month CLOSED is still served from cache — it cannot grow "
-   "again, so the fix does not turn every backtest into a re-fetch it has no network for",
-   f"{v27b!r} {err!r}")
+   "P8.72/P11.83  a COMPLETE month file is served from cache with no re-fetch — and the reason is "
+   "its CONTENTS, its last print 2026-08-27 being at or after the 2026-08-24 deadline, not the "
+   "date on the inode. So the fix does not turn every backtest into a re-fetch it has no network "
+   "for", f"{v27b!r} {err!r}")
+# THE SAME BYTES STAMPED MID-MONTH. Under the deleted limb this was the state that could only be
+# rescued by the mtime; it is served here on contents alone, with no network, which is the direct
+# demonstration that the limb was carrying nothing.
+os.utime(_AUG, (dt.datetime(2026, 8, 5).timestamp(),) * 2)
+v27c, err = call(lambda: M.treasury_10y("2026-08-28"))
+ok(err is None and v27c == ("2026-08-27", 4.99),
+   "P11.83  and the SAME complete file stamped mid-month is served identically — the verdict is a "
+   "function of the bytes and of nothing else, so it cannot change when the clock or the "
+   "filesystem does", f"{v27c!r} {err!r}")
+# THE NEGATIVE CASE, WHICH THE OLD SINGLE ASSERTION NEVER MADE. This is what its message was
+# really claiming, and it is the case that matters: a SHORT file is never served, however
+# recently it was written. Under the pre-v74 tree this returned ('2026-08-04', 4.21).
+open(_AUG, "w", encoding="utf-8").write(_EARLY)
+os.utime(_AUG, (dt.datetime(2026, 9, 2).timestamp(),) * 2)   # written after the month closed
+v27d, err = call(lambda: M.treasury_10y("2026-08-28"))
+ok(v27d is None and isinstance(err, RuntimeError)
+   and getattr(err, "code", None) == "macro.treasury_cache_stale",
+   "P11.83  a SHORT month file is NEVER served, however recently it was written — the statement "
+   "the old assertion's message was making and the one it never tested",
+   f"{v27d!r} {type(err).__name__ if err else None}: {str(err)[:120]}")
 M.subprocess = _real_sub
 os.environ["SEC_CACHE"] = TMP
 importlib.reload(M)
@@ -2328,60 +2359,130 @@ ok("A window that does not fit is not a short window" in (DD.return_windows.__do
 
 
 # ---------------------------------------------------------------- P11.78 · the escape that proved nothing
-print("\n-- v71 / P11.78 · a file this call just downloaded may not vouch for itself by its mtime")
-# _month_file_covers' second limb reads "fetched after the month closed, so it cannot grow again".
-# That is evidence only when some EARLIER run set the mtime. _download writes a .part and
-# os.replace()s it in, stamping NOW — so at treasury_series' post-re-fetch `still` site the limb
-# fired for every as_of whose month had closed, and the re-test P9.9 added for exactly that
-# payload could never raise again. A CLOCK BOMB, and it went off between two releases with no
-# commit in between: v70's tree passed this suite 243/243 on 2026-08-31 and failed 241/243 on
-# 2026-09-01, both P9.9 rows, so `main` stopped building on a calendar rollover.
+print("\n-- v71 / P11.78 + v74 / P11.79 · completeness is decided from the FILE, never from its mtime")
+# P11.78 (v71) found that a file `_download` had just written was vouching for itself by its own
+# mtime — os.replace() stamps NOW — and disarmed the limb at treasury_series' post-re-fetch
+# `still` site with a parameter. THAT WAS HALF A FIX AND THE OTHER HALF WAS WORSE. The write
+# PERSISTS, so the stamp it left was read by the NEXT run at the FIRST site, where the limb was
+# still armed, and there a short payload was served with NO re-fetch and NO raise at all — the
+# raise's own remediation text, "re-run after it does", being what triggered it (P11.79).
+# v74 deletes the limb and the parameter. THE OWNER'S PRINCIPLE, not a judgement made here: a
+# filesystem mtime is not evidence about a file's contents, and any repair that leaves mtime in
+# the completeness decision is rejected. Where a spurious raise and a silent wrong rate conflict,
+# the raise wins — a raise is REPORTED (217b) and a wrong risk-free rate is not.
 _U78 = tempfile.mkdtemp(prefix="test_ust78_")
 _P78 = os.path.join(_U78, "ust_202608.xml")
-open(_P78, "w", encoding="utf-8").write(_ust([("2026-08-03", 4.10), ("2026-08-04", 4.21)]))
+_SHORT78 = _ust([("2026-08-03", 4.10), ("2026-08-04", 4.21)])          # stops 24 days before as_of
+_FULL78 = _ust([("2026-08-03", 4.10), ("2026-08-04", 4.21), ("2026-08-27", 4.99)])
 _A78 = M._as_of_date("2026-08-28", "t")
-_END78 = M._month_end("202608")
 
-# THE CLOCK IS PINNED BY THE FIXTURE, NOT BY THE BOX. Both mtimes are set explicitly, so this
-# assertion says the same thing on 2026-08-31 and on any later date — which is the whole defect.
 def _covers78(**kw):
-    """_month_file_covers, with an absent parameter reported as a FAILED CHECK, not a crash.
-    The v70 original has no `mtime_is_evidence`, and a TypeError out of here would abort the
-    suite mid-file and print no count — which is not evidence in either direction. Same
-    doctrine as test_regression's `_before`: a missing token is a failed assertion."""
+    """_month_file_covers, with a REJECTED parameter reported as a FAILED CHECK, not a crash.
+    v71's signature took `mtime_is_evidence`; v74's does not, and a TypeError out of here would
+    abort the suite mid-file and print no count — which is not evidence in either direction.
+    Same doctrine as test_regression's `_before`: a missing token is a failed assertion."""
     try:
         return M._month_file_covers(_P78, _A78, "202608", **kw)
     except TypeError as e:
-        return f"PARAMETER ABSENT: {e}"
+        return f"PARAMETER REJECTED: {e}"
 
-os.utime(_P78, (dt.datetime(2026, 9, 1).timestamp(),) * 2)      # "fetched after the month closed"
-ok(_covers78(mtime_is_evidence=False) is not None
-   and not str(_covers78(mtime_is_evidence=False)).startswith("PARAMETER ABSENT"),
-   "P11.78 a just-re-fetched file may not use its own mtime as evidence of completeness — with "
-   "the mtime limb dropped, a payload stopping 2026-08-04 against a deadline of 2026-08-24 is "
-   "SHORT no matter what date the box thinks it is",
-   repr(_covers78(mtime_is_evidence=False))[:140])
-ok(_covers78() is None,
-   "P11.78 and the FIRST call keeps both limbs — there the mtime is another run's and does say "
-   "the cached file cannot grow again; narrowing it everywhere would re-fetch a complete "
-   "backtest month forever, which is what the limb was added for")
-os.utime(_P78, (dt.datetime(2026, 8, 5).timestamp(),) * 2)      # cached mid-month, as P9.9 plants it
-ok(_covers78() is not None,
-   "P11.78 and a file cached WHILE the month was still growing is short under both limbs, which "
-   "is the state P9.9's first verdict is computed in and is unchanged by this fix")
+# THE CLOCK IS PINNED BY THE FIXTURE, NOT BY THE BOX — every mtime below is set explicitly, so
+# these assertions say the same thing on any date. Under v71 that mattered; under v74 the point
+# is that it CANNOT matter, which is what the sweep asserts.
+open(_P78, "w", encoding="utf-8").write(_SHORT78)
+_verdicts78 = {}
+for _st in ("2026-08-05", "2026-08-31", "2026-09-01", "2026-09-02", "2027-01-01"):
+    os.utime(_P78, (dt.datetime.fromisoformat(_st).timestamp(),) * 2)
+    _verdicts78[_st] = _covers78()
+ok(all(v is not None and not str(v).startswith("PARAMETER REJECTED") for v in _verdicts78.values()),
+   "P11.78 a just-re-fetched file may not use its own mtime as evidence of completeness — a "
+   "payload stopping 2026-08-04 against a deadline of 2026-08-24 is SHORT at every one of five "
+   "mtimes spanning mid-month, month end, the day after, and four months later",
+   " | ".join(f"{k}: {'SHORT' if v else 'served'}" for k, v in _verdicts78.items()))
 
-_src78 = inspect.getsource(M.treasury_series)
-ok("mtime_is_evidence=False" in _src78,
-   "P11.78 and treasury_series passes mtime_is_evidence=False at the post-re-fetch `still` site "
-   "— the one caller whose file's mtime it set itself, one line below P9.9's own fix")
-# CODE, not comments: the comment explaining the flag naturally names it, and a substring test
-# over the raw source would read the explanation as the call — the same defect as matching the
-# automerge trailer anywhere in a message instead of as a whole line.
-_code78 = "\n".join(l for l in _src78.split("\n") if l.strip() and not l.lstrip().startswith("#"))
-ok("mtime_is_evidence" not in _code78.split("still =")[0],
-   "P11.78 and it does NOT pass it on the first call: the cache gate before _download is judging "
-   "a file this run did not write, and both limbs are evidence there",
-   _code78.split("still =")[0][-160:])
+open(_P78, "w", encoding="utf-8").write(_FULL78)
+_full78 = {}
+for _st in ("2026-08-05", "2026-09-02"):
+    os.utime(_P78, (dt.datetime.fromisoformat(_st).timestamp(),) * 2)
+    _full78[_st] = _covers78()
+ok(all(v is None for v in _full78.values()),
+   "P11.79 and a COMPLETE file is served at every mtime too — the verdict is a function of the "
+   "bytes alone, so the same file cannot be complete on one run and short on the next because "
+   "something touched the inode",
+   " | ".join(f"{k}: {'SHORT' if v else 'complete'}" for k, v in _full78.items()))
+
+# THE PARAMETER IS GONE, NOT DEFAULTED. A `mtime_is_evidence` that still existed and defaulted to
+# False would leave the decision reachable by any caller that passed True — a deleted limb with a
+# door left in it, which is the shape C11 exists to catch.
+open(_P78, "w", encoding="utf-8").write(_SHORT78)
+os.utime(_P78, (dt.datetime(2026, 9, 2).timestamp(),) * 2)
+ok(str(_covers78(mtime_is_evidence=True)).startswith("PARAMETER REJECTED"),
+   "P11.79 and the parameter is REMOVED rather than defaulted — a caller cannot re-arm the limb, "
+   "because there is no limb and no argument that reaches one",
+   repr(_covers78(mtime_is_evidence=True))[:140])
+
+# THE SOURCE, because a limb can come back. CODE, not comments: this file and macro.py both
+# EXPLAIN the deleted limb at length, and a substring test over raw source would read the
+# explanation as the deed — the same defect as matching the automerge trailer anywhere in a
+# message instead of as a whole line.
+def _code74(fn):
+    """The function's EXECUTABLE body: no comments, no docstring. Parsed and unparsed rather
+    than filtered by line, because the first cut of this dropped `#` lines and `\"\"\"` delimiters
+    and left the docstring PROSE in — and both this file and macro.py explain the deleted limb
+    at length there, so the check read the explanation as the deed and failed on its own
+    apparatus. ast.unparse gives the statements and nothing else."""
+    node = ast.parse(textwrap.dedent(inspect.getsource(fn))).body[0]
+    if (node.body and isinstance(node.body[0], ast.Expr)
+            and isinstance(node.body[0].value, ast.Constant)
+            and isinstance(node.body[0].value.value, str)):
+        node.body = node.body[1:]                      # the docstring is not code
+    return ast.unparse(node)
+_cov74 = _code74(M._month_file_covers)
+_ser74 = _code74(M.treasury_series)
+ok("getmtime" not in _cov74 and "mtime" not in _cov74,
+   "P11.79 _month_file_covers reads no mtime anywhere in its executable body — completeness is "
+   "decided from what the file contains, which is the only thing that is the same on the run "
+   "that wrote it and on every run after", _cov74[-200:])
+ok("mtime_is_evidence" not in _ser74,
+   "P11.79 and treasury_series passes no mtime flag at either call site — v71 disarmed the limb "
+   "at the post-re-fetch `still` site only, which left it armed at the cache gate above, where "
+   "the NEXT run read the stamp this one left", _ser74[-200:])
+
+# THE WHOLE-PIPELINE REPRODUCTION, three runs, the one P11.79 was registered from. Before v74:
+# run 1 raised and runs 2 and 3 returned ('2026-08-04', 4.21) with the fetch count still at one.
+_U79 = tempfile.mkdtemp(prefix="test_ust79_")
+_P79 = os.path.join(_U79, "ust_202608.xml")
+os.environ["SEC_CACHE"] = _U79
+importlib.reload(M)
+class _Curl79:
+    """A feed that comes back STILL SHORT, and counts how often it is asked."""
+    CalledProcessError = subprocess.CalledProcessError
+    fetches = 0
+    @staticmethod
+    def run(cmd, **kw):
+        _Curl79.fetches += 1
+        open(cmd[cmd.index("-o") + 1], "w", encoding="utf-8").write(_SHORT78)
+        return subprocess.CompletedProcess(cmd, 0)
+M.subprocess = _Curl79
+open(_P79, "w", encoding="utf-8").write(_SHORT78)
+os.utime(_P79, (dt.datetime(2026, 8, 5).timestamp(),) * 2)      # cached mid-month by an earlier run
+_runs79 = []
+for _r in (1, 2, 3):
+    _b = _Curl79.fetches
+    _v, _e = call(lambda: M.treasury_10y("2026-08-28"))
+    _runs79.append((_v, _e, _Curl79.fetches - _b))
+ok(all(v is None and isinstance(e, RuntimeError)
+       and getattr(e, "code", None) == "macro.treasury_cache_stale" and f == 1
+       for v, e, f in _runs79),
+   "P11.79 no run returns an incomplete month silently — each of three consecutive runs re-fetches "
+   "and RAISES macro.treasury_cache_stale. Runs 2 and 3 are the defect: _download's write "
+   "persists, so the stamp it left was read by the next run as proof the month was final, and the "
+   "raise's own 'RE-RUN AFTER IT DOES' was the instruction that triggered the silent serve",
+   " | ".join(f"run {i+1}: {'RAISED ' + str(getattr(e, 'code', None)) if e else repr(v)} fetches+{f}"
+              for i, (v, e, f) in enumerate(_runs79)))
+M.subprocess = _real_sub
+os.environ["SEC_CACHE"] = TMP
+importlib.reload(M)
 
 
 print(f"\n  test_datalayer: {P}/{P+F}")

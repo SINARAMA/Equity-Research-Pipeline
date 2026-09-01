@@ -207,7 +207,7 @@ def _coverage_deadline(as_of, month):
     return None if deadline < dt.date(int(month[:4]), int(month[4:6]), 1) else deadline
 
 
-def _month_file_covers(path, as_of, month, mtime_is_evidence=True):
+def _month_file_covers(path, as_of, month):
     """None if the cached ust_YYYYMM.xml can answer for `as_of`; else why it cannot.
 
     v64 / P8.72. _fetch re-used ust_YYYYMM.xml whenever the `expect` marker matched, and the
@@ -219,41 +219,54 @@ def _month_file_covers(path, as_of, month, mtime_is_evidence=True):
     was truncated by the CACHE, not by as_of, and in this module's own fixture the 10-year moves
     4.10 -> 4.99 inside one month: up to 79bp of risk-free rate into Ke and every DCF.
 
-    The test has two limbs and no magic tolerance:
-      * the file carries a print at or after the coverage deadline — min(as_of, month end) —
-        so nothing between the last print and as_of can be missing; or
-      * the file was FETCHED after the month ended, so it cannot grow again. That is what makes
-        a backtest cheap: the March file downloaded in August is complete by construction, and
-        mtime is the fetch time, not a guess about it.
-    Anything else re-fetches. A re-fetch that cannot happen RAISES in _fetch — it does not serve
-    the short file, because a truncated series reads exactly like a complete one.
+    THE TEST IS ONE LIMB AND IT READS ONLY THE FILE: the file carries a print at or after the
+    coverage deadline — min(as_of, month end) less _UST_LAG_DAYS — so nothing between its last
+    print and as_of can be missing. Anything else re-fetches. A re-fetch that cannot happen
+    RAISES in _fetch; it does not serve the short file, because a truncated series reads exactly
+    like a complete one.
 
-    v71 / P11.78. `mtime_is_evidence=False` DROPS THE SECOND LIMB, and the caller that needs it
-    is the one this function's second limb had quietly disarmed. The mtime limb reads "this file
-    was fetched after the month closed, so it cannot grow again" — which is evidence only when
-    the mtime was set by some EARLIER run. `_download` writes a `.part` and `os.replace()`s it
-    in, stamping the file with NOW, so at treasury_series's post-re-fetch `still` site the limb
-    fired for EVERY as_of whose month had closed and a payload that came back STILL SHORT was
-    served instead of raising. It was a clock bomb and it went off: v70's tree passed
-    test_datalayer 243/243 on 2026-08-31 and the SAME tree failed 241/243 on 2026-09-01, both
-    P9.9 rows, with no commit in between — so `main` stopped building on a calendar rollover.
-    The runtime cost is the one P9.9 prices: treasury_10y('2026-08-28') back to ('2026-08-04',
-    4.21), a print 24 days before as_of, up to 79bp of risk-free rate into Ke and every DCF —
-    and the raise's own text names the case the escape swallowed, "the feed is being served from
-    an intermediary cache". The first call keeps both limbs: there the mtime IS another run's.
+    v74 / P11.79. THERE WAS A SECOND LIMB AND IT IS GONE: `if mtime_is_evidence and
+    dt.date.fromtimestamp(os.path.getmtime(path)) > end: return None` — "fetched after the month
+    closed, so it cannot grow again". A FILESYSTEM MTIME IS NOT EVIDENCE ABOUT A FILE'S CONTENTS.
+    It is a fact about when some process last wrote the path, and every writer of this path sets
+    it: `_download` writes a `.part` and `os.replace()`s it in, stamping NOW. v71 (P11.78) saw
+    that at treasury_series's post-re-fetch `still` site and disarmed the limb THERE, with a
+    parameter. But the write PERSISTS, so the stamp `_download` left was read by the NEXT run at
+    the FIRST site, where the limb was still armed — and there a short payload was not merely
+    served without a re-test, it was served with NO RE-FETCH AND NO RAISE AT ALL. Measured, three
+    runs of treasury_10y('2026-08-28') against a cache stopping 2026-08-04 and a feed returning
+    the same short body: run 1 RAISED macro.treasury_cache_stale and left the file stamped today;
+    runs 2 and 3 RETURNED ('2026-08-04', 4.21) with the fetch count still at one. THE RAISE'S OWN
+    REMEDIATION TEXT WAS THE TRIGGER — "re-run after it does" — and the re-run was the run that
+    read the file the raise left behind as final. v71 did not remove the escape; it moved it from
+    run 1 to run 2 and took the raise off it (P11.79).
+
+    WHY DELETION RATHER THAN A BETTER TIMESTAMP. The limb existed to keep a backtest cheap: "the
+    March file downloaded in August is complete by construction". It never did that work. It is
+    reached ONLY when the coverage limb has already failed, i.e. only for a file whose last print
+    is BEFORE the deadline — and for a closed month a COMPLETE file never is. Measured over the
+    252 months from 2015 to 2035 against the federal-holiday calendar with the observed-day rule:
+    the largest gap between a month end and the last publishing day is THREE days (May 2021, 2027
+    and 2032, where the 31st is Memorial Day and the last curve is Friday the 28th), against an
+    allowance of four. So the limb only ever fired on a file that was genuinely short, which is
+    the one case where serving it is wrong. Deleting it costs nothing that was ever protected.
+
+    A month the source genuinely never published through — a real outage in the last week — now
+    RAISES rather than being served, on every run. That is the intended direction: a raise is
+    REPORTED (217b) and a wrong risk-free rate is not.
     """
     deadline = _coverage_deadline(as_of, month)
-    end = _month_end(month)
     if deadline is None:
         return None            # nothing in this month can be required yet; see _coverage_deadline
     prints = re.findall(r'<d:NEW_DATE[^>]*>(\d{4}-\d{2}-\d{2})', open(path, encoding='utf-8', errors='ignore').read())
     latest = max(prints) if prints else None
     if latest is not None and latest >= deadline.isoformat():
         return None
-    if mtime_is_evidence and dt.date.fromtimestamp(os.path.getmtime(path)) > end:
-        return None                            # fetched after the month closed: it cannot grow again
+    # v74 / P11.79. The mtime limb stood here and is deleted, not narrowed. The verdict is now a
+    # function of the BYTES ALONE, so it is the same on the run that wrote the file and on every
+    # run after it — which is the property the parameter was trying to buy and could not.
     return (f"its latest <d:NEW_DATE> is {latest or 'absent'} but this call needs coverage through "
-            f"{deadline.isoformat()}, and the {month} file was still growing when it was cached")
+            f"{deadline.isoformat()}, so the {month} file does not carry the prints this call needs")
 
 def treasury_series(as_of, month=None):
     """[(YYYY-MM-DD, 10-year %)] for as_of's month, TRUNCATED AT as_of. Ascending.
@@ -304,13 +317,13 @@ def treasury_series(as_of, month=None):
         # returned ('2026-08-04', 4.2) with no raise, having first computed the correct verdict and
         # then discarded it. A FIXED row whose defect is still reachable is worse than an OPEN one
         # (P8.75's standard), so the re-fetched file is re-tested and the SAME coded raise fires.
-        # v71 / P11.78: `mtime_is_evidence=False`. The file being tested here is the one
-        # _download wrote a moment ago and os.replace() stamped with NOW, so the mtime limb —
-        # "fetched after the month closed, therefore final" — was true of every re-fetch and
-        # false as evidence about any of them. Once the as_of month had closed it fired here
-        # unconditionally and this re-test, added by P9.9 for exactly this payload, could never
-        # raise again. Only the COVERAGE limb can speak about bytes that just arrived.
-        still = _month_file_covers(p, a, month, mtime_is_evidence=False)
+        # v71 / P11.78 passed `mtime_is_evidence=False` here, because the file being tested is the
+        # one _download wrote a moment ago and os.replace() stamped with NOW. v74 / P11.79 removed
+        # the limb and the parameter instead: disarming it at this site left it armed at the site
+        # above, where the NEXT run read the stamp this one left and served the short file with no
+        # re-fetch and no raise. The re-test is unchanged in what it does — it asks the same
+        # contents question the first call asked, of the bytes that just arrived.
+        still = _month_file_covers(p, a, month)
         if still:
             raise MacroRaise(
                 f"treasury_series({month}): the cached {name} was STALE for as_of {a} ({stale}), the "
