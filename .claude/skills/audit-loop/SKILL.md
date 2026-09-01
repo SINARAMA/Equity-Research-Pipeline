@@ -9,7 +9,54 @@ Each run does **exactly one pass** and stops. `LOOP-STATE.md` carries the loop a
 A single session cannot hold twelve passes without compaction eating the findings — and a finding
 lost to compaction is the failure mode this whole project exists to stop.
 
-## 0 · ORIENT (always, before anything else)
+## 0 · THE PASS LOCK — the FIRST action of any pass, before the negative control
+
+**Two legs must never claim the same version number.** Each pass derives its version from
+`origin/main` at pass start, so two legs starting before either merges both build the same `vNN`
+from different trees; the second merge conflicts or fast-forwards over the first, and nothing in
+the gate can see it. C7 checks the package name against the header, so both legs pass — each is
+internally consistent. C8 proves package↔tree identity for whatever package it is handed, so both
+pass. `shipcheck.sh` compares the committed package to a rebuild from HEAD, and after a bad
+fast-forward those agree, because the pair that survives is consistent and the loser's rows are
+simply gone with nothing on the tree to name the loss. Measured on the v69 pass:
+`claude/stoic-sagan-cwfaen` at `8a676f8f` committed `stock-analysis-v69.skill` hashing
+`966e3d3b465634f0` with 291 register rows while `main`'s v69 hashed `8fa3a010146b4377` with 294.
+Two packages, one version number. It was harmless only because that leg's gate failed. **P11.77.**
+
+```bash
+scripts/passlock.sh claim          # fetches origin/main, reads its LOOP-STATE.md IN FLIGHT block
+```
+
+Read the verdict, not the exit code — a lock held by someone else is not a failure of anything,
+so it exits **zero** deliberately (`--require-free` exits 3 instead, for a caller that can only
+test `$?`). What is never permitted is treating a lock it could not *read* as a lock that is
+free: an absent, missing or malformed `IN FLIGHT` block **REFUSES** with exit 2 (doctrine 220).
+
+| verdict | what to do |
+|---|---|
+| `PASSLOCK: STOP — pass not run — lock held by <branch> since <T>` | **STOP.** Register nothing, fix nothing, build nothing. Report that line and **exit zero**. This is not a failed pass; it is a pass that did not run. |
+| `PASSLOCK: PROCEED — stale lock broken: <branch> …` | Proceed, and **say in the report that you broke a stale lock and which one.** The threshold is 6 hours. |
+| `PASSLOCK: PROCEED — IN FLIGHT: none` | Proceed. |
+| `PASSLOCK: PROCEED — the lock is already held by this branch` | Proceed; this is a resumed pass re-reading its own claim. |
+| `PASSLOCK: REFUSED — …` | Stop and fix the block. A lock that cannot be read has not been checked. |
+
+**Then take the lock in `LOOP-STATE.md`,** as the one machine-readable line the check above reads:
+
+```
+IN FLIGHT: <branch> | version <vNN> | claimed <UTC ISO8601> | lens <Ln>
+```
+
+Exactly that grammar, or exactly `IN FLIGHT: none`. **It is released by setting it back to
+`IN FLIGHT: none` in the same commit that carries the `Automerge: pass-closed` trailer** — the
+same commit, so a closed pass cannot land while still holding the lock, and a pass that dies
+mid-flight leaves the claim standing until the 6-hour break clears it.
+
+**The lock alone cannot prevent the collision, which is why §6 and §7 re-check the number.** A
+leg cannot write `IN FLIGHT` to `main` until it merges, so between two legs' pass starts the
+block on `main` still reads `none` for both. The lock narrows the window; the version re-check
+closes it.
+
+## 0b · ORIENT (always, after the lock, before anything else)
 
 ```bash
 cat LOOP-STATE.md
@@ -89,6 +136,19 @@ Stop the pass, set `STATUS: BLOCKED` in `LOOP-STATE.md`, and report — do not p
 
 ## 6 · BUILD
 
+**First, re-derive the version number. §0's lock cannot prevent the collision on its own** — a leg
+cannot write `IN FLIGHT` to `main` until it merges, so between two legs' pass starts the block on
+`main` reads `none` for both. **Immediately before running `release.sh`, re-fetch `origin/main` and
+recompute the next version from the highest shipped `.skill` there. If it moved, use the new
+number.**
+
+```bash
+scripts/passlock.sh version        # re-fetches origin/main; prints the next free vNN THERE
+```
+
+Never derive it from this tree. A local tree carrying `vNN` says nothing about whether another leg
+has already taken `vNN`, which is exactly the state P11.77 is made in.
+
 `scripts/release.sh vNN .` is the **only** sanctioned build path — **note the trailing dot.**
 It is the output directory, and it must be the repo root so the package lands in git beside its
 predecessor, which C11 needs to diff against. Omitting it writes outside the repo (and before v62
@@ -144,6 +204,24 @@ artifact anyone could install. Rows on the tree are not the deliverable; the pac
 `CHANGELOG.md`, `references/`, `scripts/`, `pipeline/`, `harvest/`. Editing one of those after
 `release.sh` and before the commit is exactly how the divergence is re-created, and this check
 will say so by name. `LOOP-STATE.md` is outside the package and may be updated afterwards.
+
+**Re-check the version once more, immediately before the final commit.** The build in §6 took
+minutes and another leg may have landed in them.
+
+```bash
+scripts/passlock.sh verify vNN     # re-fetches origin/main; non-zero if vNN has been taken there
+```
+
+If it comes back `TAKEN`, **do NOT force and do NOT overwrite.** Overwriting is the half of P11.77
+that leaves no trace: the surviving package and tree stay consistent, `shipcheck.sh` passes, and
+the losing leg's rows are gone with nothing on the tree to name the loss. Merge `origin/main`,
+**rebuild at the next free number against the merged tree, re-run the gate and
+`scripts/shipcheck.sh`, then commit.**
+
+**Release the lock in the same commit that closes the pass.** Set `LOOP-STATE.md`'s block back to
+exactly `IN FLIGHT: none` in the commit carrying the `Automerge: pass-closed` trailer — the same
+commit, so a closed pass cannot land on `main` still holding the lock, and a pass that dies
+mid-flight leaves its claim standing until §0's 6-hour break clears it.
 
 Append the pass to `LOOP-STATE.md`: number, lens, found, fixed, carried, CLEAN or NOT, version
 built, negative-control result. Commit everything, including `pipeline/defects.py` and

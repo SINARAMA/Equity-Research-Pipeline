@@ -1,20 +1,37 @@
 # LOOP STATE
 
+**THE PASS LOCK — one line, at column 0, and column 0 is load-bearing.** `scripts/passlock.sh`
+reads it with `grep -m1 '^IN FLIGHT:'`, so every statement of the grammar in this file is indented
+and can never be read as a claim. §0 of `.claude/skills/audit-loop/SKILL.md` runs before anything
+else in a pass and STOPS on another leg's claim under 6 hours old; a claim older than 6 hours is
+broken, and the break is reported. It is released by setting it back to exactly `IN FLIGHT: none`
+in the same commit that carries the `Automerge: pass-closed` trailer, so a closed pass cannot land
+on `main` still holding it. **P11.77.**
+
+IN FLIGHT: claude/stock-analysis-lock-maintenance-3smwua | version v71 | claimed 2026-09-01T05:59:44Z | lens none
+
+    the grammar, indented so it is documentation and not a claim:
+      IN FLIGHT: <branch> | version <vNN> | claimed <UTC ISO8601> | lens <Ln>
+      IN FLIGHT: none
+
     STATUS: RUNNING
-    CURRENT VERSION: v70
-    PASSES COMPLETED: see the table below — THIS COUNTER IS STALE AND IS NOT BEING GUESSED AT.
-                 It has read 3 since the loop opened at v63 while the table below runs to pass 5
-                 and pipeline/defects.py carries part headers for pass 6 (L2), pass 7 (L3) and
-                 pass 8 (L4). Three bookkeeping surfaces, three different answers. FOUND during
-                 pass 9 and DELIBERATELY NOT REPAIRED: the owner fixed pass 9's scope to the
-                 package/tree divergence and nothing else, and picking a number here would be
-                 inventing one. It wants its own row in pipeline/defects.py and did not get one
-                 for the same reason. Recorded here so it cannot be lost.
+    CURRENT VERSION: v71
+    PASSES COMPLETED: 11 — the row count of the pass table below, which is now the one
+                 authoritative table. It read 3 from v63 until pass 11 reconciled it (P11.76);
+                 three surfaces carried three answers and none of them was 11.
+                 **ONE POINT IS PENDING THE OWNER AND IS NOT DECIDED HERE:** pass 5 ran
+                 twin-blind, two legs over one corpus with neither seeing the other. Counted as
+                 ONE pass — the numbering this file and `pipeline/defects.py`'s PART headers both
+                 already use — the loop has completed **11**. Counted as TWO it has completed
+                 **12**, every later pass number in both surfaces is one low, and §7's "set
+                 STATUS: DONE at pass 12 regardless" would already bind. The table below is
+                 written in the first numbering because that is the numbering the record was
+                 made in; it is not a ruling on the question.
     CONSECUTIVE CLEAN PASSES: 0
-    LENSES USED: L1 (arithmetic and units) · L2 (failure modes and silent defaults) ·
-                 L3 (determinism and the as-of wall) · L4 (cross-rule contradiction) —
-                 L4 read off pipeline/defects.py PART 11, not off this line, which had not
-                 recorded it. Pass 9 used NO lens: its scope was fixed by the owner.
+    LENSES USED: L1 (arithmetic and units, pass 5) · L2 (failure modes and silent defaults,
+                 pass 6) · L3 (determinism and the as-of wall, pass 7) · L4 (cross-rule
+                 contradiction, pass 8). Passes 9, 10 and 11 consumed NO lens — the owner fixed
+                 each one's scope. **Unused: L5, L6, L7, L8. The next pass takes L5.**
 
 Two consecutive CLEAN passes under **different** lenses ends the loop. One is not evidence — a
 pass that finds nothing may simply be a pass that did not look. Hard stop at pass 12 regardless.
@@ -43,44 +60,41 @@ neither.
 **v63.** 98 defects tracked, 90 FIXED (each naming a test that carries its probe), **8 OPEN**.
 Suites: 452 checks across eleven files.
 
-The three passes so far, for calibration — each found defects the previous could not see, which is
-why the lens must rotate:
+Each pass has found defects the previous could not see, which is why the lens must rotate. **The
+pass table is in `## Pass log` below and it is the only one** — this section carried a second,
+five-row table of its own under the sentence "The three passes so far", which is where the stale
+`PASSES COMPLETED: 3` came from. Its rows are now rows of the pass table and its notes are kept
+verbatim beneath it, so nothing it said has been dropped.
 
-| Pass | Version | Found | Fixed | Note |
-|---|---|---|---|---|
-| 1 | v59 → v60 | 89 | 15 | The gate itself was defective in eight places. C10 had been hard-wired to pass for seven releases; C11 could not see `pipeline/sources.py`, the file its own docstring names as what broke. Three of v59's four headline fixes did not work. |
-| 2 | v60 → v61 | 6 new | 68 | Fixed the engine, the pipeline and 28 of 29 specification contradictions. Six new defects surfaced *during* the fixing. |
-| 3 | v61 → v62 | 1 | 1 | Packaged the loop. The first thing the packaging found was **P7.8 in `release.sh` itself**: a relative outdir wrote the package into a temp dir that was then deleted, `zip` returned 0 so the guard never fired, and the build printed "built" with an empty size. Latent since v44; no reading pass found it, because every previous build used the default outdir. It appeared the moment the layout changed. |
-| 4 | v62 → v63 | 3 | 2 | Measuring an architecture question found three defects no reading pass had: `primitives.py` — a RUNTIME module — fell back to `/home/claude/v37/scripts`, a path inside a cloud session reclaimed months ago (P7.9); all four harvest tools had the same (P7.11); and `consensus.py` writes its vendor cache INSIDE the package, two files per company, ten shipped (P7.10, left OPEN — architectural). |
-| 5 | v63 → v64 | 79 | 59 | **L1, arithmetic and units — and the first pass run TWICE, twin-blind.** Two legs on the same corpus, neither seeing the other; 15 defects found by both, 47 by one only, and this release is their union. The gate was the worst of it: C14's promise that deleting an OPEN row fails the build was a floor on a total count with thirteen rows of slack, so it could never bind. C11's two limbs read two different corpora. C12's two limbs read two different decimals. The canary tested one check while the gate had fifteen. The build's suite receipt was prose-matching, not parsing, and `fail()` deleted a package it had not created. |
+**v65 and v66 were releases, not passes,** and have no row: v65 closed P8.1 by recording the
+`companyfacts` evidence so the gate runs offline, v66 made the gate run in CI. The pass table's
+"version built" column records what each pass shipped, not every release.
 
-## Still open at v64
+## Still open at v71 — computed from `pipeline/defects.py`, never asserted
 
-19 rows. Two BLOCKING, both carried and both reserved to the owner. Twelve of the nineteen were
-opened by this pass and are recorded rather than repaired — five of them deliberately, because
-deciding them is section 5's business and not a pass's.
+**376 tracked · 247 FIXED, each naming a test that carries its probe · 129 OPEN · 17 of those
+BLOCKING.** This section replaces two stale snapshots — "Still open at v64" (19 rows) and "Still
+open at v66 — 27 rows" — which disagreed with each other and with the register, and an empty
+duplicate `## Pass log` heading that sat between them. Every one of the 44 ids those two sections
+named was checked against `pipeline/defects.py` before they were removed and **all 44 are carried
+there**; the register is the surface C11 and C14 defend, and a hand-maintained copy of it in this
+file is a second answer waiting to go stale, which is what it did.
 
-| ID | Sev | What |
-|---|---|---|
-| P7.10 | **blocking** | the consensus cache is WRITTEN INSIDE THE PACKAGE at run time (2 files per company) and 10 files for 5 tickers SHIP inside the skill, byte-verified by |
-| P7.3 | **blocking** | TWO different EXHAUSTIVE lists for one gate: valuation |
-| P6.14 | serious | one checklist row requires a post-lock 52-week-low diagnostic in the memo and the row two down forbids ALL price-path statistics; one of them fails it |
-| P7.1 | serious | rule 204 asks a run to state 'which THREE factors did not run and why'; there are TWO scored factors and rule 200 drops only Q on route (c) |
-| P7.2 | serious | 'the bear-case VALIDITY RECONCILIATION's operating-scenario test applies cell by cell' — the last live reference to the object rule 209 (SKILL |
-| P7.4 | serious | the Alpha Vantage budget table's 'Hard ceiling, any single run | 5' against rule 220's measured 'a route-(c) F1 run costs 3 Alpha Vantage calls, down  |
-| P7.5 | serious | sources |
-| P8.65 | serious | the bias resolution floor took HALF A TICK IN TOTAL for a statistic built by differencing two independently rounded fields, where rule V5 states half  |
-| P8.67 | serious | 218(ii)'s giveback corridor combined with the v40 min(midpoint, ceiling) cap puts the BASE terminal margin BELOW the BEAR terminal margin whenever a d |
-| P8.56 | serious | companyfacts() did a bare urlopen with no cache and no coded raise, so an unreachable data |
-| P8.50 | serious | bear_exit_multiple's LIVE DOCSTRING still states the unclamped rule 'position = ceiling - (ceiling-floor) * min(1, cut/full_scale)' that v61/P4 |
-| P8.34 | serious | run() still reads i |
-| P8.20 | recorded | split_events deduplicates FILINGS, not split EVENTS — its key is the XBRL context end — so one split disclosed under two contexts emits two rows and p |
-| P8.44 | recorded | beta_band(band=0 |
-| P8.45 | recorded | tv_share = pv_tv/(pv+pv_tv) excludes net_cash, so on Inputs(net_cash=500) the two readings are 0 |
-| P8.14 | recorded | resolve() concatenates EVERY unit bucket of a tag into one point list, so for a dual-currency IFRS filer (NVO files DKK; companyfacts can carry a USD  |
-| P8.51 | recorded | P8 |
-| P8.53 | recorded | P8 |
-| P8.54 | recorded | next_fy_end's docstring says f1_engine |
+Recompute it rather than reading this paragraph:
+
+```bash
+python3 -c "
+import sys; sys.path.insert(0,'pipeline'); import defects as X
+from collections import Counter
+op=[d for d in X.DEFECTS if d['status']=='OPEN']
+print(len(X.DEFECTS),'tracked',dict(Counter(d['status'] for d in X.DEFECTS)))
+print('open by severity:',dict(Counter(d['severity'] for d in op)))
+print('BLOCKING open:',[d['id'] for d in op if d['severity']=='BLOCKING'])"
+```
+
+**The 17 BLOCKING open at v71:** P7.3 · P7.10 · P8.19 · P8.21 · P10.22 · P11.1 · P11.18 · P11.19 ·
+P11.20 · P11.32 · P11.39 · P11.40 · P11.47 · P11.48 · P11.49 · P11.73 · P11.77. Sixteen of the
+seventeen are pass 8's and earlier; **P11.77 is this pass's own row and closes FIXED below.**
 
 **Reserved to the owner, not decided here:** P6.14 (the 52-week diagnostic), P7.3, P7.10,
 P8.65 (V4's half-a-tick-total against V5's half-a-tick-per-field — and note its motivating
@@ -92,41 +106,39 @@ P8.67 (the giveback corridor can put base below bear), P8.44 (which of valuation
 payload, and the network policy here refuses that host. Each row names the exact fetch that
 would settle it.
 
-## Pass log
-
-_(append one row per pass: number · lens · found · fixed · carried · CLEAN? · version built ·
-negative control result)_
-
-## Still open at v66 — 27 rows
-
-Seven carried in (P6.14, P7.1–P7.5, P7.10) and twenty opened by pass 5: P8.9, P8.14,
-P8.17, P8.19, P8.20, P8.21, P8.27, P8.31, P8.34, P8.44, P8.45, P8.50, P8.51, P8.53, P8.54,
-P8.56, P8.65, P8.67, P8.79, P8.80. **Four are BLOCKING: P7.3, P7.10, P8.19, P8.21.** P8.1 CLOSED in v65 — the gate runs offline.
-
-| ID | Sev | What |
-|---|---|---|
-| P6.14 | serious | **OWNER'S CALL — do not decide.** One checklist row requires a post-lock 52-week-low diagnostic in the memo; the row two down forbids all price-path statistics. |
-| P7.1 | serious | Rule 204 asks a run to state "which THREE factors did not run"; there are two scored factors and rule 200 drops only Q on route (c). |
-| P7.2 | serious | `SKILL.md:792` is the last live reference to the bear-case validity reconciliation, which rule 209 says it replaces. |
-| P7.3 | **blocking** | Two different "exhaustive" lists for one gate: `valuation.md` §5.1's five own-beta dropout limbs against 202d's four. |
-| P7.4 | serious | The Alpha Vantage budget table's "hard ceiling 5" against rule 220's measured "3 calls per route-(c) F1 run". |
-| P7.5 | serious | `sources.failed()` calls `pin()`, never `pin_for_route()`, so on route (a) it names the route-(c) provider. |
-| P7.10 | **blocking** | **ARCHITECTURAL, owner's call.** `consensus.py` writes its vendor cache inside the package and 10 files ship inside the skill under C8's byte check. |
-| P8.19 | **blocking** | The derived-EBIT GROSS branch ships an uncertified subtotal bridge that `certify_annual_bridge` scores 40% wrong on the PPG shape, while the NET branch three lines below refuses on identical data. |
-| P8.21 | **blocking** | **OWNER'S CALL.** `RAW_LEG_TOL` 0.05 was never made commensurable with `HEADLINE_TOL` 0.5, so switching to the raw basis *relaxes* the ship test about 3× exactly where it should tighten it. Two defensible resolutions are in the register row. Not touched. |
-| P8.67 | serious | **OWNER'S CALL.** 218(ii)'s giveback corridor can put the BASE terminal margin below the BEAR one. |
-
-The other seventeen are RECORDED or SERIOUS rows with their evidence in `pipeline/defects.py`.
-Three cannot be finished in this environment for the reason each names.
+Each pass's own section below carries the rows it reserved to the owner with the cost measured:
+pass 6 reserved P9.61, P9.62 and the vote arithmetic in P9.58; pass 7 reserved P10.22, P10.27,
+P10.31 and P10.40. Those lists stand where they were written.
 
 ## Pass log
 
 _(append one row per pass: number · lens · found · fixed · carried · CLEAN? · version built ·
 negative control result)_
+
+**Eleven rows, one per pass, and `PASSES COMPLETED` above is this count.** Passes 1–4 predate the
+lens rotation, the CLEAN definition and the negative control, so those columns read `—` rather than
+a value invented for them; their notes are kept verbatim below the table.
 
 | Pass | Lens | Found | Fixed | Carried | CLEAN | Version built | Negative control |
 |---|---|---|---|---|---|---|---|
+| 1 | — (pre-rotation) | 89 | 15 | 74 | — | **v60** | — (the canary did not exist until v60) |
+| 2 | — (pre-rotation) | 6 new | 68 | not recorded | — | **v61** | — |
+| 3 | — (pre-rotation) | 1 | 1 | 0 | — | **v62** | — |
+| 4 | — (pre-rotation) | 3 | 2 | 1 (P7.10, architectural) | — | **v63** | — |
 | 5 | **L1 · arithmetic and units** | 79 | 59 | 28 open (21 new + 7 prior) | **NO** | **v64** | **PASS** — and strengthened: the canary now plants two independent losses (Kenneth French *and* a deleted OPEN row) and requires both limbs to fire by name (P8.47) |
+| 6 | **L2 · failure modes and silent defaults** | 77 (62 by the audit + 15 by the fix) | 66 | 11 new open + 27 prior = 38 | **NO** | **v67** | **PASS** — both planted losses named, before the pass and again against the shipped v67 |
+| 7 | **L3 · determinism and the as-of wall** | 43 (27 by the audit + 16 by the fix) | 27 | 16 new open + 38 prior = 54 | **NO** | **v68** | **PASS** — both planted losses named, before the pass and again against the shipped v68 |
+| 8 | **L4 · cross-rule contradiction** | 72 registered on `main` (PART 11–11g) | **0 on `main`** | **72, all still OPEN** | **NO** | **v69 on `claude/stoic-sagan-cwfaen` — NEVER MERGED** | not recorded on `main` |
+| 9 | — (no lens; owner-scoped) | 1 | 1 | 0 | **NO** (manifest CHANGED) | **v69** | **PASS** |
+| 10 | — (no lens; owner-scoped) | 2 | 1 | 1 (P11.76) | **NO** (manifest CHANGED) | **v70** | **PASS** |
+| 11 | — (no lens; owner-scoped) | 1 | 1 | 0 | **NO** (manifest CHANGED) | **v71** | **PASS** |
+
+**What passes 1–4 found, verbatim from the calibration table this replaced:**
+
+1. The gate itself was defective in eight places. C10 had been hard-wired to pass for seven releases; C11 could not see `pipeline/sources.py`, the file its own docstring names as what broke. Three of v59's four headline fixes did not work.
+2. Fixed the engine, the pipeline and 28 of 29 specification contradictions. Six new defects surfaced *during* the fixing.
+3. Packaged the loop. The first thing the packaging found was **P7.8 in `release.sh` itself**: a relative outdir wrote the package into a temp dir that was then deleted, `zip` returned 0 so the guard never fired, and the build printed "built" with an empty size. Latent since v44; no reading pass found it, because every previous build used the default outdir. It appeared the moment the layout changed.
+4. Measuring an architecture question found three defects no reading pass had: `primitives.py` — a RUNTIME module — fell back to `/home/claude/v37/scripts`, a path inside a cloud session reclaimed months ago (P7.9); all four harvest tools had the same (P7.11); and `consensus.py` writes its vendor cache INSIDE the package, two files per company, ten shipped (P7.10, left OPEN — architectural).
 
 **Pass 5 was run TWICE, and this is the union of the two legs.**
 
@@ -191,17 +203,9 @@ under a lens the corpus had never been read with is not supposed to be clean.
 
 **Next pass takes L2 (failure modes and silent defaults). Do not repeat L1.**
 
-<!-- automerge gate verification: a harmless change that must MERGE. -->
-
-<!-- automerge gate verification (good tree): must MERGE. -->
-
 ---
 
 ## Pass 6 — L2 · failure modes and silent defaults
-
-| Pass | Lens | Found | Fixed | Carried | CLEAN | Version built | Negative control |
-|---|---|---|---|---|---|---|---|
-| 6 | **L2 · failure modes and silent defaults** | 77 (62 by the audit + 15 by the fix) | 66 | 11 new open + 27 prior = 38 | **NO** | **v67** | **PASS** — both planted losses named, before the pass and again against the shipped v67 |
 
 **The question this lens asks:** where does a MISSING input produce a NUMBER, or a check produce a
 PASS, instead of a RAISE? Five auditors over disjoint file groups, every finding reproduced by
@@ -273,10 +277,6 @@ green with the network blocked.
 ---
 
 ## Pass 7 — L3 · determinism and the as-of wall
-
-| Pass | Lens | Found | Fixed | Carried | CLEAN | Version built | Negative control |
-|---|---|---|---|---|---|---|---|
-| 7 | **L3 · determinism and the as-of wall** | 43 (27 by the audit + 16 by the fix) | 27 | 16 new open + 38 prior = 54 | **NO** | **v68** | **PASS** — both planted losses named, before the pass and again against the shipped v68 |
 
 **The question this lens asks:** this skill supports as-of backtesting, so any wall-clock read
 inside a primitive lets a backtest see its own future — and the harder half, for every function
@@ -354,6 +354,32 @@ files**, up from 898, all green with the network blocked.
 One more pass may still end the loop on two consecutive CLEAN passes; the hard stop is pass 12.
 
 ---
+
+## Pass 8 · L4 · cross-rule contradiction — THE PASS WITH NO SECTION, RECONSTRUCTED FROM THE RECORD
+
+**This section did not exist.** Pass 7 ended "Next pass takes L4" and the file went straight to
+pass 9; `pipeline/defects.py` meanwhile carries seven PART headers for it. That gap is half of why
+three bookkeeping surfaces gave three different pass counts (P11.76). Written here from the
+register and the commit history on `main` only — **no narrative is reconstructed, because none
+survives on `main` to reconstruct.**
+
+**Found 72 · fixed 0 on `main` · carried 72.** `PART 11` through `PART 11g` of the register are
+pass 8's: P11.1–P11.72, registered across `7909461`, `421adb5`, `95400b3`, `e1eb97e`, `b43ad98`,
+`c4a1537`, `a23bab2`, `54217ec`, `65f0f7b` and `d34025f`, and reaching `main` through the two
+`automerge: claude/stoic-sagan-cwfaen into main` merges `4d282cc` and `f11dd12`. **All 72 are
+still OPEN.** Recompute it: group the register rows by their PART header and count the statuses.
+
+**Its fixes never landed, and this is P11.77's evidence.** The leg closed the pass as v69 on
+`claude/stoic-sagan-cwfaen` at `8a676f8f`, which is not an ancestor of `main`; that commit's own
+`SKILL.md` header claims forty-five of its rows closed with a test. Meanwhile the landing leg
+closed a *different* v69 (pass 9). Both committed a file named `stock-analysis-v69.skill`:
+cwfaen's hashes `966e3d3b465634f0` with 291 register rows, `main`'s hashes `8fa3a010146b4377`
+with 294. **Two packages, one version number.** The collision did no damage only because cwfaen's
+gate failed and its branch never reached the automerge decision — had it passed, one leg's whole
+pass would have been fast-forwarded away with nothing on the tree to name the loss.
+
+**L4 is consumed either way.** The lens was run and its 72 findings are on `main`; what is missing
+is the fixing, not the reading. The rotation does not repeat it.
 
 ## Pass 9 · v68 → v69 · NO LENS — scope fixed by the owner
 
