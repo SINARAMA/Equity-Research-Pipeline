@@ -384,9 +384,14 @@ w = S.read_short_interest_page(WM_SI)
 g = S.read_short_interest_page(GWW_SI)
 ok(w["days_to_cover"] == 3.1 and w["pct_of_float"] == 1.5,
    "WM: UPPERCASE label, value on the NEXT line, `/ 1.5% FLOAT`", str(w))
+# v76 / P11.87: the line below used to be followed by `ok(True, "…the same field, two
+# renderings, one hour apart on the same report")` — a rhetorical continuation that restated in
+# prose what these two assertions already prove, and that added one to the PASS count on every
+# release while examining nothing. C0's own doctrine, one layer down: a check that examined
+# nothing must not print PASS. The observation is kept where it belongs, in the message.
 ok(g["days_to_cover"] == 3.0 and g["pct_of_float"] == 2.13,
-   "GWW: mixed case, SAME line, `/2.13% of Float`", str(g))
-ok(True, "…the same field, two renderings, one hour apart on the same report")
+   "GWW: mixed case, SAME line, `/2.13% of Float` — the same field in two renderings, an hour "
+   "apart on the same report, and both parse", str(g))
 raises(lambda: S.read_short_interest_page("nothing here"), "sources.no_short_interest",
        "an absent label raises")
 raises(lambda: S.read_short_interest_page("SHORT INTEREST\nn/a"),

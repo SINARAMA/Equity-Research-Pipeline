@@ -193,7 +193,11 @@ NAMERS = {
 # 213 functions at v66) so an honest release cannot trip them, and far above the collapse the
 # repro produced.
 FLOORS = {"numbered rule": 40, "C-clause": 15, "callable": 30, "data source": 8,
-          "module ref": 12, "registry key": 60, "python function": 150}
+          "module ref": 12, "registry key": 60, "python function": 150,
+          # v76 / P11.86. THE NEW LIMB DECLARES ITS DENOMINATOR LIKE EVERY OTHER ONE. 60 against
+          # a real 83: a previous release that somehow held fewer than 60 files is not a
+          # predecessor this limb can reason about, and saying so beats comparing against it.
+          "shipped file": 60}
 
 # The trailing class includes the POSSESSIVE. `**rule 211b's**` is a citation form the
 # rulebook uses and the v61 draft of this pattern missed it — caught by its own test.
@@ -478,6 +482,22 @@ def _funcs(root, whose="the package"):
     return out
 
 
+def _inventory(root):
+    """Every shipped file in the package, as a set of package-relative paths.
+
+    v76 / P11.86. `__pycache__` is excluded for the same reason C8 excludes it — it is build
+    output, not a shipped artefact, and its presence varies with whether anything imported the
+    package before it was zipped.
+    """
+    out = set()
+    for base, _, files in os.walk(root):
+        if "__pycache__" in base:
+            continue
+        for f in files:
+            out.add(os.path.relpath(os.path.join(base, f), root).replace(os.sep, "/"))
+    return out
+
+
 def compare(new_pkg, prev_pkg, verbose=True):
     """Every token in the PREVIOUS release that is gone from the NEW one, minus those the new
     package explicitly explains. Returns (problems, counts)."""
@@ -614,6 +634,41 @@ def compare(new_pkg, prev_pkg, verbose=True):
         # nothing FAILS — applied to the one release check that runs outside consistency.py.
         # A thin limb is a PROBLEM, not a receipt line, because release.sh keys on `problems`
         # and discards `counts`.
+        # ------------------------------------------------------ v76 / P11.86 · THE FILE INVENTORY
+        # C11 tokenises TEXT AND SYMBOLS and had no notion of a PATH, so a shipped FILE could
+        # vanish between releases and every limb above reported "0 gone" — measured: a v76 built
+        # as v75 minus harvest/companyfacts/CIK0000018230.json printed 0 gone on all seven
+        # classes, and the whole CONSISTENCY GATE printed PASS. C8 could not see it either: it
+        # iterates the files it finds IN THE PACKAGE and compares each to the tree, so a file the
+        # package does not contain is never iterated, while its banner reads "byte-for-byte".
+        # And shipcheck compares the committed package to a REBUILD FROM THE SAME TREE, so a file
+        # that fell out of the tree is absent on both sides and the two agree.
+        #
+        # THAT IS THE CAPITAL IQ AND KENNETH FRENCH LOSS ONE LAYER DOWN — the loss this module
+        # exists for — at the level of files rather than tokens. harvest/ and
+        # pipeline/state/consensus_cache/ are 40 of the package's 83 files and nothing counted
+        # them. The excuse mechanism is the one this module already uses for every other class:
+        # an explicit deletion marker naming the path, so an intended removal is DECLARED and an
+        # accidental one is a problem.
+        ninv = _inventory(nroot)
+        pinv = _inventory(proot)
+        gone_files = sorted(pinv - ninv)
+        counts["shipped file"] = (len(pinv), len(gone_files))
+        if gone_files:
+            spans = _marker_spans(nall)
+            unexplained = [f for f in gone_files if not _excused(nall, spans, f)]
+            if unexplained:
+                problems.append(
+                    f"{len(unexplained)} shipped FILE(s) in the previous release are gone from "
+                    f"this one with no deletion marker naming them: "
+                    + ", ".join(unexplained[:8])
+                    + (" …" if len(unexplained) > 8 else "")
+                    + ". A file that leaves the package leaves the offline gate, the suites and "
+                      "the negative control with it. Declare the removal by naming the path, or "
+                      "restore the file.")
+            elif verbose:
+                print(f"  DECLARED FILE REMOVAL  {len(gone_files)}: {', '.join(gone_files[:4])}")
+
         for label, floor in FLOORS.items():
             tot = counts[label][0]           # indexed, never .get: a missing limb is a defect
             if tot < floor:

@@ -1,6 +1,6 @@
 """pipeline/test_regression.py — C11. Verified to FIRE, not merely to pass."""
 import os, sys, os, zipfile, shutil, tempfile
-import glob, json
+import glob, json, inspect
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import regression as R
 
@@ -2714,6 +2714,69 @@ if os.path.exists(_LS):
        f"stillopen={_nso} passlog={_npl}")
 else:
     ok(True, "P11.77 LOOP-STATE.md is not packaged — not readable from an extracted package")
+
+
+print("\n-- v76 / P11.86: A SHIPPED FILE THAT VANISHES IS A LOSS, AND C11 NOW SAYS SO")
+# C11 tokenised TEXT AND SYMBOLS and had no notion of a PATH. Measured at v75 by construction —
+# the only real test of a gate: a package built as v75 minus one file, re-zipped under a
+# PARSEABLE name (the first cut of that harness named it mut-<check>.skill and C7 failed on every
+# run for the FILENAME, masking every other verdict), then run through the gate and through C11.
+#   harvest/companyfacts/CIK0000018230.json      -> CONSISTENCY GATE: PASS, C11 0 gone
+#   pipeline/state/consensus_cache/COST.EARNINGS.json -> PASS, C11 0 gone
+#   harvest/probe.py                             -> PASS  (C11 DID see it: 16 vanished functions)
+# So the invisible set is DATA files, which carry no symbol for the token limbs to track — and
+# those are the payloads the suites, the negative control and L8's live-fire read. C8 could not
+# help: it iterates the files it finds IN the package, so a file the package lacks is never
+# iterated, while its banner reads "byte-for-byte". shipcheck could not help: it compares the
+# committed package to a REBUILD FROM THE SAME TREE, so a file that fell out of the tree is
+# absent on both sides and the two agree. That is the Capital IQ and Kenneth French loss one
+# layer down, at the level of files.
+_INVDOC = inspect.getsource(R._inventory) if hasattr(R, "_inventory") else ""
+ok(hasattr(R, "_inventory") and "shipped file" in inspect.getsource(R.compare),
+   "P11.86 C11 compares the PACKAGE FILE INVENTORY release over release — a path in the previous "
+   "release and absent from this one is a loss, reported like every other class",
+   f"_inventory={hasattr(R, '_inventory')}")
+ok("shipped file" in R.FLOORS and R.FLOORS["shipped file"] >= 60,
+   "P11.86 and the new limb DECLARES ITS DENOMINATOR like every other one — a limb with no floor "
+   "cannot report that it examined nothing (C0's rule, inside C11)",
+   str(R.FLOORS.get("shipped file")))
+# IT MUST FIRE. Two packages built here: one identical, one missing a data file that carries no
+# symbol — the exact case every existing limb was blind to.
+_v76 = pkg("v75")
+if os.path.exists(_v76):
+    _t86 = tempfile.mkdtemp(prefix="p1186_")
+    try:
+        _d86 = os.path.join(_t86, "x")
+        with zipfile.ZipFile(_v76) as z: z.extractall(_d86)
+        _victim = "harvest/companyfacts/CIK0000018230.json"
+        _vp = os.path.join(_d86, "stock-analysis", _victim)
+        if os.path.exists(_vp):
+            os.remove(_vp)
+            _mut = os.path.join(_t86, "stock-analysis-v99.skill")
+            with zipfile.ZipFile(_mut, "w", zipfile.ZIP_DEFLATED) as _z:
+                for _b, _, _fs in os.walk(_d86):
+                    for _f in _fs:
+                        _q = os.path.join(_b, _f)
+                        _z.write(_q, os.path.relpath(_q, _d86))
+            _pr, _c = R.compare(_mut, _v76, verbose=False)
+            ok(any("shipped FILE" in x for x in _pr),
+               "P11.86 and it FIRES: a package built as v75 minus one data payload is a reported "
+               "loss, where before this limb every class printed '0 gone' and the gate printed "
+               "PASS", f"{len(_pr)} problem(s): {[x[:60] for x in _pr][:2]}")
+            ok(_c.get("shipped file", (0, 0))[0] >= 60,
+               "P11.86 and the count it examined is the PREVIOUS release's file total, not the "
+               "new one's — a limb that counted the shrunken side could never see a shrink",
+               str(_c.get("shipped file")))
+            _pr2, _ = R.compare(_v76, _v76, verbose=False)
+            ok(not any("shipped FILE" in x for x in _pr2),
+               "P11.86 and it is SILENT on an unchanged inventory — a limb that fires on every "
+               "release is a limb nobody reads")
+        else:
+            ok(False, "P11.86 the victim fixture is not in the package", _victim)
+    finally:
+        shutil.rmtree(_t86, ignore_errors=True)
+else:
+    ok(True, "P11.86 no package beside the tree — asserting nothing beats asserting vacuously")
 
 
 print("\n-- v75 / P11.85: WHAT THE CODE MANDATES, THE RULEBOOK MUST NAME")

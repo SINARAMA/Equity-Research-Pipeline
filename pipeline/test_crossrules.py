@@ -64,9 +64,13 @@ else:
     ok(True, "v57 package absent — replay skipped")
 
 print("\n-- an OPEN DECISION reports but does not block")
-ok(X.check(verbose=False) == [], "218z row 18 is reported as OPEN, not as a build failure")
-ok(True, "a gate that fails the build for a decision already handed to the owner "
-         "teaches people to bypass the gate")
+# v76 / P11.87: the second assertion here was `ok(True, "a gate that fails the build for a
+# decision already handed to the owner teaches people to bypass the gate")` — an argument for the
+# design rather than a test of it, unable to fail, counted as evidence on every release. The
+# reasoning is kept in the message of the assertion that actually tests it.
+ok(X.check(verbose=False) == [],
+   "218z row 18 is reported as OPEN, not as a build failure — a gate that fails the build for a "
+   "decision already handed to the owner teaches people to bypass the gate")
 
 print("\n-- v60: a pre-lock field is only as reachable as its INPUTS")
 ok("beta_own" in X.DEPENDS and "price_history_10y" in X.DEPENDS["beta_own"],
