@@ -249,11 +249,21 @@ canary nobody reads.
 **Set `STATUS: DONE` only after TWO CONSECUTIVE CLEAN passes under DIFFERENT lenses.** One clean
 pass is not evidence — it may be a pass that did not look. Two under different lenses is.
 
-Set `STATUS: DONE` also at pass 12 regardless, and say plainly what is still open. The cap is 12
-so that all eight lenses in `references/lenses.md` get run at least once — it was 8, which a loop
-that rotates through eight lenses could reach with lenses still unused. **The cap is not the stop
-condition.** Two consecutive CLEAN passes under different lenses is, and it still ends the loop
-the moment it happens, whether that is at pass 4 or pass 11.
+Set `STATUS: DONE` also at pass 40 regardless, and say plainly what is still open. **The cap is
+40, raised from 12 by the owner in v72** (it was 8 before that). Each raise has the same cause:
+the cap is counted in PASSES and the terminator is counted in LENSES, so any pass that spends no
+lens — a re-run, a blocked pass, an owner-scoped maintenance pass, a pass whose fixing outgrew
+its session — walks the cap toward its stop without moving the terminator one step. Four of the
+first twelve were exactly that (passes 9, 10, 11 and 12, each scoped by the owner), so 12 could
+have ended the audit with four of the eight lenses in `references/lenses.md` never run. **THE CAP
+IS A BACKSTOP AND IT IS NOT THE STOP CONDITION.** Two consecutive CLEAN passes under different
+lenses is, and it still ends the loop the moment it happens, whether that is at pass 4 or pass
+39. A pass that reads the cap as a schedule has misread it: reaching 40 would be this loop
+failing to converge, not finishing.
+
+**Nothing in the gate or the suites reads the cap.** It is expressed in prose only — here and in
+`LOOP-STATE.md`'s header — so raising it is an edit to those two surfaces and to nothing else,
+and a check that appeared to enforce it would be a third surface to go stale (P11.76's class).
 
 ## 8 · REPORT
 

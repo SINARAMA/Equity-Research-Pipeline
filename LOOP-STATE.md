@@ -19,14 +19,17 @@ IN FLIGHT: none
     PASSES COMPLETED: 11 — the row count of the pass table below, which is now the one
                  authoritative table. It read 3 from v63 until pass 11 reconciled it (P11.76);
                  three surfaces carried three answers and none of them was 11.
-                 **ONE POINT IS PENDING THE OWNER AND IS NOT DECIDED HERE:** pass 5 ran
-                 twin-blind, two legs over one corpus with neither seeing the other. Counted as
-                 ONE pass — the numbering this file and `pipeline/defects.py`'s PART headers both
-                 already use — the loop has completed **11**. Counted as TWO it has completed
-                 **12**, every later pass number in both surfaces is one low, and §7's "set
-                 STATUS: DONE at pass 12 regardless" would already bind. The table below is
-                 written in the first numbering because that is the numbering the record was
-                 made in; it is not a ruling on the question.
+                 **DECIDED BY THE OWNER IN v72, AND THE PENDING MARKER IS GONE:** pass 5 ran
+                 twin-blind, two legs over one corpus with neither seeing the other, and it
+                 counts as **ONE pass**. THE REASON IS WHAT A PASS CONSUMES AND WHAT IT
+                 PRODUCES: **one lens consumed** (L1, arithmetic and units — both legs read the
+                 same corpus under it, and the loop's terminator is spent lenses, not spent
+                 sessions) and **one release attempted**. Two legs over one lens is one pass
+                 that was run twice for agreement, which is what twin-blind IS; counting it as
+                 two would spend a lens the audit never spent and would make every later pass
+                 number in this file and in `pipeline/defects.py`'s PART headers one low. So
+                 the loop has completed **11**, in the numbering both surfaces were already
+                 written in, and no renumbering is owed anywhere.
     CONSECUTIVE CLEAN PASSES: 0
     LENSES USED: L1 (arithmetic and units, pass 5)
                  L2 (failure modes and silent defaults, pass 6)
@@ -39,13 +42,18 @@ IN FLIGHT: none
                  **Unused: L5, L6, L7, L8. The next pass takes L5.**
 
 Two consecutive CLEAN passes under **different** lenses ends the loop. One is not evidence — a
-pass that finds nothing may simply be a pass that did not look. Hard stop at pass 12 regardless.
+pass that finds nothing may simply be a pass that did not look. Hard stop at pass 40 regardless.
 
 The cap was 8, which is the number of lenses in `references/lenses.md`, so a loop that spends a
 pass on anything else — a re-run, a blocked pass, a pass whose fixing outgrew its session — could
-reach the cap with lenses never used. 12 gives all eight room to run at least once. **The cap is
-not the stop condition and raising it does not weaken one:** two consecutive CLEAN passes under
-different lenses remains the terminator and still ends the loop the moment it happens.
+reach the cap with lenses never used. 12 gave all eight room to run at least once, and **the
+owner raised it to 40 in v72** for the same reason one step further out: passes 9, 10, 11 and 12
+each consumed no lens because the owner fixed their scope, so four of the twelve could never
+have advanced the terminator, and a cap that binds before the eight lenses are spent stops the
+audit on arithmetic rather than on correctness. **The cap is not the stop condition and raising
+it does not weaken one:** two consecutive CLEAN passes under different lenses remains the
+terminator and still ends the loop the moment it happens, whether that is at pass 13 or pass 39.
+**A backstop is all the cap has ever been, and 40 is a backstop rather than a schedule.**
 
 A pass is CLEAN when all **four** hold: it added **zero** new OPEN rows to `pipeline/defects.py`,
 `scripts/release.sh` succeeded, `scripts/manifest.sh` reports the new package MATERIALLY
@@ -361,6 +369,8 @@ files**, up from 898, all green with the network blocked.
 
 **Next pass takes L4 (cross-rule contradiction, spec against spec). Do not repeat L1, L2 or L3.**
 One more pass may still end the loop on two consecutive CLEAN passes; the hard stop is pass 12.
+*(Pass 7's own words, kept as the record. The owner raised the cap to **40** in v72 — the header
+of this file carries the live value, and this line is history.)*
 
 ---
 
@@ -540,7 +550,7 @@ field was and what it is now:
 |---|---|---|
 | `IN FLIGHT` | *absent* | one column-zero line; `none` at rest |
 | `CURRENT VERSION` | `v70` | `v71` |
-| `PASSES COMPLETED` | prose standing in for the `3` it had read since v63 | `11`, the pass table's row count, with the twin-blind question marked **pending owner decision** |
+| `PASSES COMPLETED` | prose standing in for the `3` it had read since v63 | `11`, the pass table's row count; the twin-blind question was marked **pending owner decision** here and the owner settled it in v72 — **one pass** |
 | `LENSES USED` | L1–L4, but L4 only inside a note saying this line had not recorded it | one lens per line with the pass that consumed it; L5–L8 named unused |
 | pass table | one row (pass 5), plus a second five-row table elsewhere and one-row tables inside the pass 6 and 7 sections | one table, eleven rows, one per pass |
 | pass 8 | **no section at all** | reconstructed from the register and `main`'s history |
@@ -548,10 +558,14 @@ field was and what it is now:
 | empty duplicate `## Pass log` | present, between the two snapshots | removed |
 | `<!-- automerge gate verification -->` | two leftover comments | removed |
 
-**Not decided, and it is the owner's:** whether pass 5's twin-blind legs are ONE pass or TWO. One
-gives 11 completed and the table's numbering, which is what this file and `defects.py`'s PART
-headers were written in. Two gives 12, makes every later pass number one low, and would put the
-loop at its own hard stop with §7's "set `STATUS: DONE` at pass 12 regardless" already binding.
+**Not decided by pass 11, and it was the owner's:** whether pass 5's twin-blind legs are ONE pass
+or TWO. One gives 11 completed and the table's numbering, which is what this file and
+`defects.py`'s PART headers were written in. Two gives 12, makes every later pass number one low,
+and would have put the loop at its own hard stop with §7's "set `STATUS: DONE` at pass 12
+regardless" already binding. **DECIDED IN v72: ONE pass** — one lens consumed, one release
+attempted — **and the cap that reading would have collided with is itself raised to 40.** Both
+rulings are the owner's and are recorded in this file's header; pass 12 carried them out and
+decided nothing.
 
 Pass 11 is **NOT CLEAN**, on one condition of four: the manifest against v70 says CHANGED — nine
 lines over five paths, `pipeline/defects.py`, `pipeline/test_datalayer.py`,
