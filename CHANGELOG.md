@@ -78,14 +78,23 @@ a branch that renames it is the same case, because `workflows:` matches on the w
 as resolved on the default branch. The only power a branch has over its own trigger is to refuse
 itself a merge.
 
-**This pass necessarily landed v72 through the OLD path.** `workflow_run` fires only for handlers
-already present on the default branch, so the handler gates everything from the NEXT push onward,
-not the push that installs it. That is why P11.80 closes in **v73** and not here: the row could
-not be flipped to FIXED until the tampering proof had actually run against `main`'s handler, and
-that proof could not run until v72 had landed. v72 ships the split with the row still OPEN; v73
-ships the flip with the two run URLs as its passes-after evidence. **No version number is
-reused** — §7 refuses that, and rebuilding v72 twice with different contents is P11.77's own
-failure mode taken sequentially.
+**The release that installs the handler cannot be merged by it, and this was measured rather than
+predicted.** `workflow_run` fires only for handlers already present on the default branch. The
+moment the branch stopped carrying a push-triggered gate it also stopped being able to merge
+itself: pushing the split produced exactly one run — `33481317415`, the trigger, firing alone —
+and `main` did not move, because `main` still carried the old push-triggered gate and nothing was
+listening for a `workflow_run`. **A change to CI cannot take effect until it is on `main`, and the
+only automated route onto `main` is the workflow the change replaces.**
+
+So v72 also carries `.github/workflows/automerge-bootstrap.yml` — v71's `automerge.yml` verbatim
+under a new name, triggering on `claude/**` only, **for exactly one landing**. While that file is
+on `main` the hole is still live: a `claude/**` branch still carries its own copy of a merge gate
+and can still edit it. **P11.80 is therefore OPEN in v72 and flips to FIXED in v73, which is the
+release that deletes the bootstrap** — the fix is not in until the old path is out. The tampering
+proof is not weakened by it: the proof branches are `proof/**`, which the bootstrap does not match
+and which only the trigger and the handler can act on, so the refusal they produce is provably the
+handler's. **No version number is reused** — §7 refuses that, and rebuilding v72 twice with
+different contents is P11.77's own failure mode taken sequentially.
 
 **Two owner decisions recorded, and neither taken here.**
 

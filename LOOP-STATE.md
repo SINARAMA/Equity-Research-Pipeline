@@ -642,12 +642,17 @@ Registered **BLOCKING, OPEN, before any fix**, in the owner's own words. Closed 
 `workflow_run` fires on runs of the named workflow, so a branch that deletes or renames its
 trigger creates no run, wakes no handler and merges nothing.
 
-**v72 necessarily lands through the OLD path.** `workflow_run` fires only for handlers already on
-the default branch, so the handler gates everything from the *next* push onward, not the push that
-installs it. P11.80 therefore closes in **v73**, whose passes-after evidence is the two proof runs
-against `main`'s handler — they could not exist until v72 had landed. **No version number is
-reused:** rebuilding v72 twice with different contents is P11.77's failure mode taken
-sequentially, and §7 refuses it.
+**The release that installs the handler cannot be merged by it, and this pass measured that rather
+than predicting it.** Pushing the split produced exactly one run — `33481317415`, the trigger,
+firing alone — and `main` did not move, because `main` still carried the old push-triggered gate
+and nothing was listening for a `workflow_run`. A change to CI cannot take effect until it is on
+`main`, and the only automated route onto `main` is the workflow the change replaces. v72
+therefore also carries `.github/workflows/automerge-bootstrap.yml`, v71's `automerge.yml` verbatim
+under a new name, on `claude/**` only, **for one landing**. While it is on `main` the hole is
+still live, so **P11.80 is OPEN in v72 and flips to FIXED in v73 — the release that deletes the
+bootstrap.** The proof is not weakened by it: the proof branches are `proof/**`, which the
+bootstrap does not match. **No version number is reused:** rebuilding v72 twice with different
+contents is P11.77's failure mode taken sequentially, and §7 refuses it.
 
 ### P11.81 — found by running §7, not by reading it
 
@@ -662,7 +667,7 @@ bits, and recipes that go through `bash` and **REFUSE an empty manifest**. Full 
 Pass 12 is **NOT CLEAN**, on two conditions of four: **+3 net new OPEN rows** (128 → 131) and the
 manifest against v71 says **CHANGED** — three lines over three paths, `SKILL.md`,
 `pipeline/defects.py` and `pipeline/test_regression.py`, which is this pass's work and nothing
-else. `release.sh v72 .` succeeded at sha256 `06ba8c1e361bbfba` and `shipcheck.sh` passes — 83
+else. `release.sh v72 .` succeeded at sha256 `46c6a5036984cfe0` and `shipcheck.sh` passes — 83
 files + 9 directories = 92 entries, identical on both sides. Suites: **1,419 checks across eleven
 files**, up from 1,404, all green.
 

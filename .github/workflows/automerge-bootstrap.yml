@@ -1,0 +1,458 @@
+# ============================================================================================
+# BOOTSTRAP ONLY. THIS FILE EXISTS FOR EXACTLY ONE LANDING AND v73 DELETES IT.
+#
+# It is v71's `automerge.yml` verbatim below the banner, kept under a new name for one push.
+#
+# WHY IT HAS TO EXIST. v72 replaces the push-triggered merge gate with a `workflow_run` handler
+# (P11.80), and `workflow_run` fires only for handlers ALREADY PRESENT ON THE DEFAULT BRANCH. So
+# the moment the branch stopped carrying a push-triggered gate, it also stopped being able to
+# merge itself: the branch's `automerge-trigger.yml` ran and completed, `main` had no handler
+# listening, and `main` did not move. MEASURED, not predicted — run 33481317415 on
+# claude/stock-analysis-pass-12-xx96il is the trigger firing alone with nothing behind it.
+# A change to CI cannot take effect until it is on `main`, and the only automated route onto
+# `main` is the workflow the change replaces. This file is that bootstrap and nothing else.
+#
+# IT DOES NOT WEAKEN THE PROOF OF P11.80, and here is exactly why. It triggers on `claude/**`
+# only. The tampering proof is pushed on `proof/**`, which this file does not match and which
+# only `automerge-trigger.yml` -> `automerge.yml` (the handler, read from `main`) can act on. So
+# the refusal that proof produces is the handler's refusal, with this file provably not in it.
+#
+# AND P11.80 IS THEREFORE NOT CLOSED IN v72. While this file is on `main`, a `claude/**` branch
+# still carries its own copy of a merge gate and can still edit it — the hole, live, for one
+# release. The register row stays OPEN in v72 and flips to FIXED in v73, which is the release
+# that DELETES this file. That is the honest accounting: the fix is not in until the old path is
+# out.
+# ============================================================================================
+# Keep `main` up to date with every claude/** branch, with no human merge step — and never at
+# the cost of a main that does not build.
+#
+# THE ORDER MATTERS AND IS THE WHOLE POINT: merge, then GATE THE MERGED TREE, then push. A push
+# only ever happens after the eleven suites, the negative control and scripts/release.sh have
+# all passed against the exact tree being pushed. A textual merge is not evidence of a sound
+# one: merging the two legs of audit pass 5 auto-merged 17 of 32 files with no conflict at all,
+# and that tree failed three suites and carried fifteen defect ids meaning two different
+# defects each.
+#
+# WHAT THIS WORKFLOW ACTS ON, AND WHY IT IS NOT EVERY PUSH.
+# An audit pass is not one commit. `audit-loop` SKILL.md sections 3, 4 and 6 have the pass
+# register findings, fan fixers out, and only then build — and the pass commits and pushes
+# WIP snapshots throughout, because a finding lost to compaction is the failure this project
+# exists to stop. A mid-pass tree IS NOT SUPPOSED TO BUILD: a fixer lands the test for a defect
+# before the fix that closes it, so `test_regression` is legitimately short (179/181, 127/128)
+# for as long as that fixer is in flight. On 2026-08-31 this workflow ran the whole gate on
+# every one of those snapshots and failed roughly twenty times between 07:25 and 09:56 across
+# claude/stoic-sagan-1fqv2u, -u58j0j and -cwfaen. THE GATE WAS RIGHT EVERY TIME. The trigger
+# was wrong, and a red run that is expected to be red is a canary nobody reads — the same
+# defect class as a check that reports green while standing a suite down.
+#
+# So the gate now runs when a PASS IS CLOSED, and never on the snapshots inside one. The signal
+# is a trailer on the message of the HEAD COMMIT OF THE PUSH, matched as a WHOLE LINE:
+#
+#     Automerge: pass-closed
+#
+# Whole-line, exact, case-sensitive, `grep -qxF` — not a substring anywhere in the message, so
+# a commit that merely *discusses* the trailer (this file's own history does) can never arm the
+# gate by accident. The message reaches the check through an environment variable and is never
+# interpolated into the shell, so a commit message cannot inject shell either.
+#
+# The trailer is written by `audit-loop` SKILL.md section 7 — CLOSE THE PASS — on the single
+# commit that carries the built package, the flipped register rows and the LOOP-STATE.md
+# update. It means: THIS TREE IS MEANT TO BUILD. Judge it. Everything before it in the pass is
+# a checkpoint, and a checkpoint is a SILENT NO-OP here — the `decide` job succeeds, `merge` is
+# skipped, the run is green and nobody is emailed. Silence for a checkpoint is deliberate: the
+# gate's red must keep meaning something.
+#
+# The pushed head commit is gated WITH EVERYTHING UNDER IT, by SHA. A pass that pushes ten
+# snapshots and then one closing commit gets exactly one gated merge, of all eleven commits.
+# Forgot the trailer? Re-running this run from the Actions UI replays the same commit and will
+# no-op again; push the closing commit with the trailer (or an empty commit carrying it) —
+# there is deliberately no way to arm the gate that does not leave the reason in git history.
+#
+# NOTHING IN THE GATE MAY SKIP. No continue-on-error, no `|| true`, no allow-failure, and the
+# suite list is DERIVED FROM scripts/release.sh rather than re-typed, with the count asserted. A
+# hand-maintained list is how this project has now been bitten three times — P8.6 (a guard
+# fitted to three of seven entry points from a list in a report), P8.55 (C11's unit words), and
+# P8.81 (C14's prior-row limbs reporting SKIP on every real build while the gate printed PASS).
+# A CI check that reports green while standing a suite down is that same defect at this layer.
+# NARROWING THE TRIGGER IS NOT WEAKENING THE GATE: when the gate runs it runs whole, and a
+# closed pass that does not build is refused exactly as it was before.
+name: automerge to main (BOOTSTRAP — deleted in v73)
+
+on:
+  push:
+    branches:
+      - 'claude/**'
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: automerge-to-main
+  cancel-in-progress: false
+
+jobs:
+  # ---------------------------------------------------------------------------------------
+  # Is this push a CLOSED PASS, or a checkpoint inside one? Cheap, always runs, and its only
+  # job is to answer that. It is a separate job so the answer is legible in the Actions UI —
+  # a skipped `merge` beside a green `decide` that says why, rather than a run that vanished.
+  # ---------------------------------------------------------------------------------------
+  decide:
+    name: closed pass, or mid-pass checkpoint?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # A branch deletion also arrives as a push, with no commit to merge.
+    if: github.event.deleted != true
+    outputs:
+      closed: ${{ steps.trailer.outputs.closed }}
+    steps:
+      - name: Read the pass-closed trailer off the pushed head commit
+        id: trailer
+        env:
+          # Via the environment, NEVER interpolated into the script body: `${{ }}` of a commit
+          # message pastes attacker-controlled text into the shell before bash ever sees it.
+          HEAD_MSG: ${{ github.event.head_commit.message }}
+          SRC_REF: ${{ github.ref_name }}
+          SRC_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          # Whole-line (-x), fixed-string (-F), case-sensitive. `tr -d '\r'` so a CRLF message
+          # cannot make a present trailer read as absent. A substring test would arm the gate
+          # on any commit quoting the trailer — including a commit editing this file.
+          if printf '%s\n' "${HEAD_MSG:-}" \
+             | tr -d '\r' | sed 's/[[:space:]]*$//' \
+             | grep -qxF 'Automerge: pass-closed'; then
+            echo "closed=true" >> "$GITHUB_OUTPUT"
+            echo "${SRC_SHA} carries the pass-closed trailer — gating and merging."
+            {
+              echo "## :heavy_check_mark: closed pass — running the gate"
+              echo
+              echo "\`${SRC_REF}\` @ \`${SRC_SHA:0:12}\` carries the \`Automerge: pass-closed\`"
+              echo "trailer, so this tree is meant to build. The \`merge\` job below merges it"
+              echo "into \`main\`, runs the **eleven suites**, **scripts/negative_control.sh**"
+              echo "and **scripts/release.sh** against the merged tree, and pushes only if all"
+              echo "three pass. Nothing is skipped and nothing is allowed to fail."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "closed=false" >> "$GITHUB_OUTPUT"
+            echo "${SRC_SHA} is a mid-pass checkpoint — no-op, by design."
+            {
+              echo "## :hourglass_flowing_sand: mid-pass checkpoint — nothing to do"
+              echo
+              echo "\`${SRC_REF}\` @ \`${SRC_SHA:0:12}\` does not carry the"
+              echo "\`Automerge: pass-closed\` trailer on its head commit, so this is a"
+              echo "checkpoint inside a pass and **not** a tree that claims to build."
+              echo
+              echo "**This is a success, not a failure.** \`main\` was not touched, the gate was"
+              echo "not run, and nobody was emailed. A mid-pass tree is not supposed to build —"
+              echo "a fixer lands the test for a defect before the fix that closes it — and"
+              echo "failing a run for that would make the gate's red mean nothing."
+              echo
+              echo "The gate runs when the pass closes: \`audit-loop\` SKILL.md section 7 writes"
+              echo "the trailer on the commit that carries the built package, the flipped"
+              echo "register rows and the \`LOOP-STATE.md\` update. That commit is then gated"
+              echo "**together with every checkpoint under it**, by SHA."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  merge:
+    name: gate the merged tree, then fast-forward or merge into main
+    needs: decide
+    # The ONLY thing narrowed relative to the old workflow. When this job runs, it runs the
+    # whole gate; when it does not run, nothing is merged and nothing is pushed. There is no
+    # third state where a merge happens against a gate that was stood down.
+    if: needs.decide.outputs.closed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out main with full history
+        uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install what the suites need
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --disable-pip-version-check openpyxl
+          # release.sh needs these; fail here with a clear cause rather than mid-build.
+          for b in zip unzip sha256sum mktemp; do
+            command -v "$b" >/dev/null || { echo "::error::missing required binary: $b"; exit 1; }
+          done
+          python3 -c "import openpyxl; print('openpyxl', openpyxl.__version__)"
+
+      - name: Merge, GATE the merged tree, then push
+        env:
+          SRC_REF: ${{ github.ref_name }}
+          SRC_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # The pushed commit BY SHA, not by branch name: the branch may move again while this
+          # job runs, and what was pushed is what this run was asked to merge and gate.
+          git fetch --no-tags origin "+${SRC_SHA}:refs/automerge/source"
+
+          # ------------------------------------------------- shipcheck, BEFORE the merge decision
+          # v70 / P11.75. v69 added scripts/shipcheck.sh and named it a fourth CLEAN condition in
+          # .claude/skills/audit-loop/SKILL.md and LOOP-STATE.md — two prose files a reader must
+          # follow, executed by nothing. That is P8.6's class: a guard fitted to some of the entry
+          # points. release.sh's own header states the principle it missed — "the discipline is
+          # structural rather than remembered" — and the memory being relied on was a checklist.
+          #
+          # THE MERGE IS THE ENFORCEMENT POINT, and this is the last place the branch's tree and
+          # the branch's committed artifact are seen together before they become main. It runs
+          # against the BRANCH'S OWN TREE, in a worktree at the pushed SHA, and NOT against the
+          # merged tree: a --no-ff merge of two legs produces a tree that neither leg's package
+          # re-derives from, which is true and is not the branch's fault, so blocking on it would
+          # wedge every concurrent merge. The merged tree is checked after the push instead, where
+          # it is loud rather than obstructive.
+          echo "::group::shipcheck — does ${SRC_REF}'s committed .skill re-derive from its own tree?"
+          git worktree add --detach /tmp/branch-tree refs/automerge/source >/dev/null 2>&1 \
+            || { echo "::error title=automerge: could not materialise ${SRC_REF}'s tree::a shipcheck that cannot open the tree has not verified it."; exit 1; }
+          if [ ! -f /tmp/branch-tree/scripts/shipcheck.sh ]; then
+            # REFUSED, never substituted with main's copy. Running a different tree's checker
+            # answers a question about that checker; and from v70 every closed pass carries this
+            # script, so its absence means the branch predates the gate and must be rebased.
+            echo "::error title=automerge: ${SRC_REF} carries no scripts/shipcheck.sh::this branch predates the v70 gate, so its committed .skill cannot be shown to re-derive from its tree. Rebase onto main and re-close the pass. main was NOT touched."
+            git worktree remove --force /tmp/branch-tree || true
+            exit 1
+          fi
+          if ! ( cd /tmp/branch-tree && bash scripts/shipcheck.sh ); then
+            echo "::error title=automerge: ${SRC_REF}'s committed .skill does not re-derive from its tree::the package committed on this branch is not what this branch builds, so whatever the pass landed on the tree is not in the artifact anyone installs (P11.74). Rebuild through scripts/release.sh vNN . and push again. main was NOT touched and nothing was merged."
+            {
+              echo "## :x: automerge REFUSED — \`${SRC_REF}\`'s package is not what its tree builds"
+              echo
+              echo "**\`main\` was not touched and nothing was merged.**"
+              echo
+              echo "\`scripts/shipcheck.sh\` rebuilt the branch's newest committed \`.skill\` from"
+              echo "the branch tree and the two differ. The failing file list is in the log group"
+              echo "above. Rebuild through \`scripts/release.sh vNN .\` and push again."
+            } >> "$GITHUB_STEP_SUMMARY"
+            git worktree remove --force /tmp/branch-tree || true
+            exit 1
+          fi
+          git worktree remove --force /tmp/branch-tree || true
+          echo "::endgroup::"
+
+          # ---------------------------------------------------------------- the gate
+          # Runs against the MERGED WORKING TREE, before any push. Every failure here leaves
+          # main untouched, because nothing has been pushed at the point it runs.
+          gate() {
+            echo "::group::gate 1/3 — the eleven suites"
+            # DERIVED, NEVER RE-TYPED. release.sh's step 1 owns the list; this reads it out of
+            # the script so a suite added there is run here, and a suite dropped here without
+            # being dropped there fails the count check below rather than going quiet.
+            local suites count
+            # Split on space, backslash-continuation AND the `;` that ends release.sh's list —
+            # the first cut of this dropped test_interventions for exactly that reason, and the
+            # count check below caught it. That is what the count check is for.
+            suites=$(sed -n '/^for t in test_/,/^done$/p' scripts/release.sh \
+                     | tr ' \\;' '\n\n\n' | grep -oE '^test_[a-z_]+$' | sort -u)
+            count=$(printf '%s\n' "$suites" | grep -c . || true)
+            if [ "$count" -ne 11 ]; then
+              echo "::error title=automerge: suite list is not 11::derived $count suite(s) from scripts/release.sh: $(echo $suites). The list is read out of release.sh on purpose; if the real count changed, change this number deliberately."
+              return 1
+            fi
+            local t
+            for t in $suites; do
+              # No `|| true`, no continue-on-error: a non-zero exit here fails the job.
+              if ! ( cd pipeline && python3 "$t.py" ); then
+                echo "::error title=automerge: $t FAILED on the merged tree::${SRC_REF} merges cleanly but does not build. main was NOT pushed."
+                return 1
+              fi
+              echo "  PASS  $t"
+            done
+            echo "::endgroup::"
+
+            echo "::group::gate 2/3 — the negative control"
+            # The gate must FAIL on a known-bad package. A canary that stops biting is worth
+            # less than no canary, because it reads as evidence.
+            if ! bash scripts/negative_control.sh; then
+              echo "::error title=automerge: negative control FAILED::the gate did not catch the planted losses, so a PASS from it proves nothing. main was NOT pushed."
+              return 1
+            fi
+            echo "::endgroup::"
+
+            echo "::group::gate 3/3 — scripts/release.sh (the only sanctioned build path)"
+            local ver
+            ver=$(grep -oE '^. \*\*Version v[0-9.]+' SKILL.md | head -1 | grep -oE 'v[0-9.]+')
+            if [ -z "$ver" ]; then
+              echo "::error title=automerge: no version in the SKILL.md header::C7 parses the version out of the package name and release.sh checks the header against it; neither can run without one."
+              return 1
+            fi
+            echo "  building $ver from the merged tree"
+            if ! bash scripts/release.sh "$ver" .; then
+              echo "::error title=automerge: release.sh $ver FAILED on the merged tree::the gate rejected the package built from this merge. main was NOT pushed."
+              return 1
+            fi
+            echo "::endgroup::"
+            return 0
+          }
+
+          conflict_stop() {
+            local files
+            files="$(git diff --name-only --diff-filter=U || true)"
+            git merge --abort 2>/dev/null || git merge --quit 2>/dev/null || true
+            echo "::error title=automerge: ${SRC_REF} conflicts with main::${SRC_REF} and main both changed the same lines. main has NOT been touched and no push was made. Resolve it by hand."
+            {
+              echo "## :x: automerge FAILED — \`${SRC_REF}\` conflicts with \`main\`"
+              echo
+              echo "**\`main\` was not touched and nothing was pushed.**"
+              echo
+              echo "Two passes changed the same lines, which is the one case this workflow"
+              echo "calls a human for. Conflicted paths:"
+              echo
+              echo '```'
+              echo "${files:-(none reported — see the log)}"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
+
+          gate_stop() {
+            {
+              echo "## :x: automerge REFUSED — \`${SRC_REF}\` merges, but the merged tree does not pass the gate"
+              echo
+              echo "**\`main\` was not touched and nothing was pushed.**"
+              echo
+              echo "The merge itself was clean; what failed is the gate run against the merged"
+              echo "tree — the eleven suites, the negative control, or \`scripts/release.sh\`."
+              echo "A clean merge is not evidence of a sound one. See the failing group above."
+              echo
+              echo '```sh'
+              echo "git fetch origin main ${SRC_REF}"
+              echo "git checkout -B gate-${SRC_REF##*/} origin/main && git merge ${SRC_SHA}"
+              echo "cd pipeline && for t in test_*.py; do python3 \$t || break; done"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
+
+          # Up to five attempts. Each one re-merges AND RE-GATES against a freshly fetched main,
+          # so the tree that gets pushed is always exactly the tree that was gated — a retry can
+          # never push something a previous iteration verified.
+          for attempt in 1 2 3 4 5; do
+            git fetch --no-tags origin main
+            # release.sh writes a package into the repo, so the tree may be dirty from the last
+            # attempt. Reset to the remote before re-merging, never carry work across attempts.
+            git checkout -B main "origin/main"
+            git reset --hard "origin/main"
+            git clean -fdq
+
+            if git merge-base --is-ancestor "$SRC_SHA" HEAD; then
+              echo "${SRC_SHA} is already in main — nothing to merge, nothing to gate."
+              {
+                echo "## :white_check_mark: automerge — nothing to do"
+                echo
+                echo "\`${SRC_REF}\` (\`${SRC_SHA:0:12}\`) is already an ancestor of \`main\`."
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+
+            BEFORE="$(git rev-parse HEAD)"
+
+            if git merge --ff-only "$SRC_SHA" >/dev/null 2>&1; then
+              MODE="fast-forward"
+            else
+              if ! git merge --no-ff --no-edit \
+                   -m "automerge: ${SRC_REF} into main" \
+                   -m "Merged and GATED by .github/workflows/automerge.yml from ${SRC_SHA}." \
+                   "$SRC_SHA"; then
+                conflict_stop
+              fi
+              if [ -n "$(git ls-files --unmerged)" ]; then
+                conflict_stop
+              fi
+              MODE="merge commit"
+            fi
+
+            AFTER="$(git rev-parse HEAD)"
+
+            # THE GATE, ON THE MERGED TREE, BEFORE ANY PUSH.
+            gate || gate_stop
+
+            # release.sh leaves the built package in the tree; it is not part of the merge and
+            # must not ride along. Push COMMITS only, from a tree reset to the merge itself.
+            git checkout -- . 2>/dev/null || true
+            git clean -fdq
+            [ "$(git rev-parse HEAD)" = "$AFTER" ] || { echo "::error::HEAD moved during the gate"; exit 1; }
+
+            if git push origin main; then
+              echo "pushed main ${BEFORE:0:12} -> ${AFTER:0:12} (${MODE}), gated"
+              {
+                echo "## :white_check_mark: automerge — \`${SRC_REF}\` is on \`main\`, and it builds"
+                echo
+                echo "| | |"
+                echo "|---|---|"
+                echo "| source | \`${SRC_REF}\` @ \`${SRC_SHA:0:12}\` |"
+                echo "| how | ${MODE} |"
+                echo "| main | \`${BEFORE:0:12}\` → \`${AFTER:0:12}\` |"
+                echo "| attempt | ${attempt} of 5 |"
+                echo
+                echo "Gated before pushing, against this exact tree: **eleven suites**,"
+                echo "**scripts/negative_control.sh**, and **scripts/release.sh**. Nothing was"
+                echo "skipped and nothing was allowed to fail."
+              } >> "$GITHUB_STEP_SUMMARY"
+
+              # ------------------------------------------------- POST-MERGE, ON WHAT LANDED
+              # v70 / P11.75, second limb. The pre-merge shipcheck judged the BRANCH's tree; this
+              # judges what actually became main. It runs AFTER the push on purpose: a --no-ff
+              # merge of two legs yields a tree that neither leg's committed package re-derives
+              # from, which is a true statement about the merged tree and not a fault of either
+              # branch, so blocking on it would wedge every concurrent merge. What it must never
+              # be is SILENT — that is exactly how main carried a package 27 files behind its
+              # tree for a whole release (P11.74). A red run here means: main is on a stale
+              # artifact, rebuild it through release.sh and push. The push already happened, so
+              # this reports rather than prevents, and the run's conclusion carries the report.
+              echo "::group::post-merge shipcheck — does main's committed .skill re-derive from main?"
+              git clean -fdq
+              if [ ! -f scripts/shipcheck.sh ]; then
+                echo "::warning title=automerge: merged main carries no scripts/shipcheck.sh::nothing to verify what landed against; this is expected only until v70 is on main."
+                echo "::endgroup::"
+                exit 0
+              fi
+              if bash scripts/shipcheck.sh; then
+                echo "::endgroup::"
+                echo "post-merge shipcheck: main's package re-derives from main"
+                exit 0
+              fi
+              echo "::endgroup::"
+              echo "::error title=automerge: main landed on a STALE package::${SRC_REF} merged and was pushed, and the .skill now committed on main is NOT what main's tree builds. Whatever this merge landed on the tree is not in the artifact anyone installs. Rebuild main through scripts/release.sh vNN . and push."
+              {
+                echo
+                echo "### :warning: but main is now on a STALE package"
+                echo
+                echo "The merge was gated and pushed, and the **post-merge** \`shipcheck.sh\`"
+                echo "then found that the \`.skill\` committed on \`main\` is not what \`main\`'s"
+                echo "tree builds — the differing files are named in the log group above."
+                echo
+                echo "This run is RED for that reason. \`main\` is not broken, but it is shipping"
+                echo "an artifact that is behind its own tree (P11.74). Rebuild through"
+                echo "\`scripts/release.sh vNN .\` and push."
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+
+            echo "::warning::push rejected on attempt ${attempt} — main moved while this job ran; re-merging AND RE-GATING against the new main."
+            sleep $(( attempt * 5 ))
+          done
+
+          echo "::error title=automerge: could not push main::main moved under this job five times running. No force-push was attempted and main is unchanged by this run."
+          {
+            echo "## :x: automerge FAILED — could not push \`main\`"
+            echo
+            echo "\`main\` moved under this job on all five attempts. **No force-push was"
+            echo "attempted**, so whatever else landed is intact and this run changed nothing."
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
