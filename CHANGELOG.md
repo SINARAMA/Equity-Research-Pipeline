@@ -1,6 +1,59 @@
 # v17 — 2026-08-25 — The owner-delivery build (ADBE session; owner-set preferences)
 
 
+## v73 — 2026-09-01 · The old merge path is out, and the handler refused a tampered branch
+
+**Pass 12's second landing.** v72 added the `workflow_run` handler; v73 deletes the push-triggered
+gate that v72 had to keep beside it. **The fix is not in until the old path is out**, which is why
+P11.80 closes here.
+
+**Why v72 could not close it.** `workflow_run` fires only for handlers **already present on the
+default branch**, so the release that installs the handler cannot be merged by it. Measured, not
+predicted: pushing the split produced exactly one run — the trigger, firing alone — and `main` did
+not move, because `main` still carried the old push-triggered gate and nothing was listening. v72
+therefore carried `.github/workflows/automerge-bootstrap.yml`, v71's `automerge.yml` verbatim
+under a new name, on `claude/**` only, for one landing. While it sat on `main`, a `claude/**`
+branch still carried its own editable copy of a merge gate — the hole, live. v73 removes it, and
+`pipeline/test_regression.py` now asserts its absence so it cannot come back quietly.
+
+**Passes-after evidence: two CI runs against `main`'s handler.** Both proof branches are
+`proof/**`, which the bootstrap did not match, so nothing but the trigger and the handler could
+act on them and the verdicts are provably the handler's.
+
+| | branch | run | conclusion | `main` |
+|---|---|---|---|---|
+| **a** | `proof/gate-tamper` @ `620b6ad` | [33482017319](https://github.com/SINARAMA/Stock-analysis/actions/runs/33482017319) | **failure** at step 6 | `212ca137d167` → **unchanged** |
+| **b** | `proof/gate-good` @ `eab0d7e` | [33482264177](https://github.com/SINARAMA/Stock-analysis/actions/runs/33482264177) | **success** | `212ca137d167` → `eab0d7eab07e` |
+
+`proof/gate-tamper` deleted the entire shipcheck step from **its own** copy of the workflow — 56
+lines, banner and all — *and* left its committed `.skill` one commit stale. Under the pre-v72
+design that branch merges with no shipcheck at all. Instead: step 5, the trailer read, **passed**;
+step 6, **`shipcheck — does the branch's committed .skill re-derive from its own tree?`**,
+**failed**, naming `stock-analysis/CHANGELOG.md` as the one differing entry; step 7, the merge,
+was **skipped**. That branch's own copy of the handler was never consulted.
+
+**Fail-closed, demonstrated rather than asserted.** `proof/gate-notrigger` deletes
+`automerge-trigger.yml` and carries the trailer, on a tree that would otherwise merge and gate
+clean. **Zero workflow runs were created for that push.** A push workflow is created from the
+pushed ref; that ref has none matching `proof/**`, so no trigger run exists, so no `workflow_run`
+fires, so no handler runs. `main` stayed at `eab0d7eab07e`. **The only power a branch has over its
+own trigger is to refuse *itself* a merge — there is no edit to a branch that causes more to be
+merged than the gate allows.**
+
+**The standing limit is unchanged and is worth naming.** `.github/` is not packaged, so C8, C11
+and C14 still cannot see these files, and the assertions in `pipeline/test_regression.py` that
+read them still stand down when the suite runs from an extracted package. What v72 and v73 changed
+is not that the file is watched — it is that **the file is no longer read from the branch being
+judged.**
+
+**Still open and carried to pass 13:** **P11.79** (BLOCKING) — the live mtime escape at
+`treasury_series`' first `_month_file_covers` call site, reproduction measured and recorded — and
+**P11.82** (SERIOUS, reserved) — the lock's release rule assumes one landing per pass. Pass 13
+takes **L5**.
+
+**Suites: 1,420 checks across eleven files, all green.** Register: 381 tracked · 251 FIXED · 130
+OPEN · 17 BLOCKING.
+
 ## v72 — 2026-09-01 · The merge gate was run from the branch it was gating
 
 **Pass 12, maintenance — the last maintenance pass. Scope fixed by the owner:** record two

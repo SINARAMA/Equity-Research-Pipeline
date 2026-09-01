@@ -2437,6 +2437,16 @@ if os.path.exists(_WF):
     ok("- name: shipcheck — does the branch's committed .skill re-derive from its own tree?" in _wf,
        "P11.80 and shipcheck is its own NAMED STEP, so a refusal is attributable by step name "
        "in the Actions UI rather than buried in a log group")
+    # v73. THE FIX IS NOT IN UNTIL THE OLD PATH IS OUT. v72 had to carry
+    # .github/workflows/automerge-bootstrap.yml -- v71's push-triggered gate under a new name --
+    # because workflow_run fires only for handlers ALREADY on the default branch, so the release
+    # installing the handler could not be merged by it (measured: run 33481317415, the trigger
+    # firing alone, main unmoved). While that file was on main a claude/** branch still carried
+    # its own copy of a merge gate and could still edit it, so P11.80 stayed OPEN through v72.
+    # v73 deletes it, and this check is what stops it coming back.
+    ok(not os.path.exists(os.path.join(HERE, ".github", "workflows", "automerge-bootstrap.yml")),
+       "P11.80 and the v72 bootstrap gate is GONE — a second, push-triggered merge path on main "
+       "is the hole itself, whatever it is called, and the row could not close while one existed")
 
     _TRG = os.path.join(HERE, ".github", "workflows", "automerge-trigger.yml")
     if os.path.exists(_TRG):
