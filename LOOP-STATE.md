@@ -690,9 +690,13 @@ pushed ref, that ref has none matching `proof/**`, so no trigger run exists, so 
 fires, so no handler runs. The only power a branch has over its own trigger is to refuse **itself**
 a merge.
 
-**The three proof branches still exist on the remote and need deleting by hand.** This environment
-returns HTTP 403 on a delete-ref push — the same limitation pass 11 hit with
-`claude/passlock-proof-3smwua`, which is also still there. None of them can merge anything now:
+**The three proof branches still exist on the remote and need deleting by hand.** `git push origin
+--delete` on each of them printed **`Everything up-to-date`** and the ref survived — the delete was
+swallowed, not refused. That is the same environment limitation pass 11 recorded as an HTTP 403
+(`claude/passlock-proof-3smwua` is also still there), **and it does not present the same way**:
+pass 11 got an error and this pass got a success message with nothing done. Read the ref list, not
+the exit status — `git ls-remote --heads origin` is the only answer that means anything here,
+which is P11.81's lesson arriving in the cleanup step. None of them can merge anything now:
 (a) is refused by shipcheck on every re-run, (b) is already an ancestor of `main`, and (c) fires
 nothing.
 
