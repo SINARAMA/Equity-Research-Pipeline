@@ -11,7 +11,7 @@ when it is finished. Releasing at the first landing would write `IN FLIGHT: none
 the pass still held the next number, and §6 derives that number from `main` — which is P11.77
 re-opened by the rule written to close it. **P11.77 · P11.82.**
 
-IN FLIGHT: none
+IN FLIGHT: claude/stock-analysis-pass-12-xx96il | version v76 | claimed 2026-09-01T19:49:58Z | lens L6
 
     the grammar, indented so it is documentation and not a claim:
       IN FLIGHT: <branch> | version <vNN> | claimed <UTC ISO8601> | lens <Ln>
