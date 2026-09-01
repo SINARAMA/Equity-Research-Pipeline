@@ -1,0 +1,141 @@
+# ONE-CLICK CLEANUP OF MERGED BRANCHES. Manual only — there is no schedule and no push trigger.
+#
+# WHY IT EXISTS. v74 gave the automerge handler a step that deletes the branch it just merged, so
+# from v74 onward a pass branch cleans itself up. Seventeen branches pre-date that step, and the
+# session that created them cannot remove them: its `git push origin --delete` goes through a
+# sandbox proxy that answers `Everything up-to-date` and leaves the ref standing (pass 12 measured
+# that on three refs; pass 11 saw the same thing as an HTTP 403). This job runs on GitHub's own
+# infrastructure with no such proxy, so it can do what the session cannot.
+#
+# WHAT MAKES IT SAFE, and every limb is a refusal rather than a permission:
+#   * MERGED ONLY. A branch is deleted only where `git merge-base --is-ancestor <tip> origin/main`
+#     succeeds — its tip is already IN main, so deleting the ref destroys no commit. A branch that
+#     is not merged is the only copy of work that has not landed, which is the same reason the
+#     automerge handler's delete sits inside its successful-push arm and nowhere else.
+#   * NAME-FILTERED. Only `claude/**` and `proof/**`, the two prefixes the automerge trigger
+#     itself accepts. `main` cannot match, and the default branch is refused again by name below
+#     in case the repository is ever renamed.
+#   * DRY RUN BY DEFAULT. `confirm` must be typed as the literal word `DELETE`. Anything else —
+#     including leaving it blank — lists exactly what WOULD go and deletes nothing.
+#   * EVERY BRANCH IS PRINTED, deleted or skipped, WITH THE REASON. A cleanup that reports only
+#     what it removed cannot be audited; the skips are the half that shows the guard working.
+#   * DELETION IS VERIFIED BY RE-READING THE REF, never inferred from an exit code — `git push
+#     --delete` reporting success and leaving the ref standing is exactly how pass 12's cleanup
+#     silently did nothing (P11.81's lesson: read the state, not the status).
+name: branch cleanup (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type DELETE to actually delete. Anything else is a dry run.'
+        required: false
+        default: 'dry-run'
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: branch-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: delete merged claude/** and proof/** branches
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out main with full history
+        uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: List every branch, and delete only the merged ones
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --prune origin '+refs/heads/*:refs/remotes/origin/*'
+          MAIN="$(git rev-parse origin/main)"
+          DEFAULT_BRANCH=main
+
+          MODE="DRY RUN — nothing will be deleted"
+          [ "${CONFIRM:-}" = "DELETE" ] && MODE="LIVE — merged branches will be deleted"
+          echo "mode: ${MODE}"
+          echo "main is ${MAIN}"
+          echo
+
+          DEL=0; SKIP=0; FAILED=0
+          {
+            echo "## Branch cleanup — ${MODE}"
+            echo
+            echo "\`main\` @ \`${MAIN:0:12}\`"
+            echo
+            echo "| branch | tip | action | reason |"
+            echo "|---|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          while read -r REF; do
+            B="${REF#refs/remotes/origin/}"
+            [ "$B" = "$DEFAULT_BRANCH" ] && continue
+            [ "$B" = "HEAD" ] && continue
+            TIP="$(git rev-parse "$REF")"
+
+            # 1 · the default branch is refused by name, whatever it is called
+            if [ "$B" = "$DEFAULT_BRANCH" ] || [ "$TIP" = "$MAIN" ] && [ "$B" = "$DEFAULT_BRANCH" ]; then
+              echo "SKIP  $B — it is the default branch"
+              echo "| \`$B\` | \`${TIP:0:12}\` | skipped | the default branch |" >> "$GITHUB_STEP_SUMMARY"
+              SKIP=$((SKIP+1)); continue
+            fi
+
+            # 2 · only the two prefixes the automerge trigger itself accepts
+            case "$B" in
+              claude/*|proof/*) : ;;
+              *)
+                echo "SKIP  $B — name is outside claude/** and proof/**"
+                echo "| \`$B\` | \`${TIP:0:12}\` | skipped | outside \`claude/**\` and \`proof/**\` |" >> "$GITHUB_STEP_SUMMARY"
+                SKIP=$((SKIP+1)); continue ;;
+            esac
+
+            # 3 · MERGED ONLY. The tip must already be an ancestor of main, so the ref holds no
+            #     commit main does not. This is the whole safety argument.
+            if ! git merge-base --is-ancestor "$TIP" "$MAIN"; then
+              AHEAD="$(git rev-list --count "$MAIN..$TIP")"
+              echo "SKIP  $B — NOT MERGED, $AHEAD commit(s) not in main"
+              echo "| \`$B\` | \`${TIP:0:12}\` | **skipped** | **not merged** — $AHEAD commit(s) not in \`main\` |" >> "$GITHUB_STEP_SUMMARY"
+              SKIP=$((SKIP+1)); continue
+            fi
+
+            if [ "${CONFIRM:-}" != "DELETE" ]; then
+              echo "WOULD DELETE  $B — merged"
+              echo "| \`$B\` | \`${TIP:0:12}\` | would delete | merged into \`main\` |" >> "$GITHUB_STEP_SUMMARY"
+              DEL=$((DEL+1)); continue
+            fi
+
+            git push origin --delete "$B" || true
+            # VERIFIED, NOT ASSUMED — see the banner.
+            if [ -z "$(git ls-remote origin "refs/heads/$B" | cut -f1)" ]; then
+              echo "DELETED  $B — merged"
+              echo "| \`$B\` | \`${TIP:0:12}\` | deleted | merged into \`main\` |" >> "$GITHUB_STEP_SUMMARY"
+              DEL=$((DEL+1))
+            else
+              echo "::warning title=branch-cleanup: could not delete $B::the ref is still there after the delete. Nothing else is affected."
+              echo "| \`$B\` | \`${TIP:0:12}\` | **still present** | delete reported success and the ref survived |" >> "$GITHUB_STEP_SUMMARY"
+              FAILED=$((FAILED+1))
+            fi
+          done < <(git for-each-ref --format='%(refname)' refs/remotes/origin)
+
+          echo
+          echo "deleted=${DEL} skipped=${SKIP} failed=${FAILED}"
+          {
+            echo
+            if [ "${CONFIRM:-}" = "DELETE" ]; then
+              echo "**${DEL} deleted · ${SKIP} skipped · ${FAILED} failed.**"
+            else
+              echo "**${DEL} would be deleted · ${SKIP} skipped.** This was a dry run — re-run with"
+              echo "\`confirm\` set to \`DELETE\` to actually remove them."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

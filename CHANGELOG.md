@@ -1,6 +1,110 @@
 # v17 — 2026-08-25 — The owner-delivery build (ADBE session; owner-set preferences)
 
 
+## v76 — 2026-09-01 · A shipped file could vanish and every check passed
+
+**Pass 15, lens L6 — the gate auditing itself.**
+
+### P11.86 (SERIOUS, FIXED v76) — nothing compared the package's file inventory
+
+L6 says the only real test of a gate is to construct a package it *should* fail. Three files were
+deleted from `stock-analysis-v75.skill`, one at a time, each re-zipped and run through
+`pipeline/consistency.py`:
+
+```
+harvest/companyfacts/CIK0000018230.json             -> CONSISTENCY GATE: PASS
+pipeline/state/consensus_cache/COST.EARNINGS.json   -> CONSISTENCY GATE: PASS
+harvest/probe.py                                    -> CONSISTENCY GATE: PASS
+references/backtesting.md                           -> FAIL  (C1/C3 document floors, by accident)
+```
+
+**Every limb that looks like it should have caught this did not.**
+
+* **C8** prints *package matches the working tree byte-for-byte* and reported `82 files compared;
+  drift: 0` against a baseline of 83. It iterates the files it finds **in the package** and
+  compares each to the tree, so a file the package does not contain is never iterated — **a
+  deletion is invisible to it by construction.** That is P1.4's class (*"C8 compared 38 of 67
+  files while printing byte-for-byte"*), fixed in v60 for the files it examines and never extended
+  to the files it does not.
+* **C6** is the check actually named *packaging completeness*. It counts 30 source modules and 11
+  regression fixtures; the deleted payload is in neither count, so it printed PASS unchanged.
+* **C0** cannot report the vacuity: its C8 floor is **60 against a real 83**, so twenty-three files
+  can leave before the floor binds — P8.57's slack-floor shape.
+* **C11**, the release-over-release loss check built for exactly this class, reported **`0 gone`**
+  on all seven token classes, because it tokenises text and symbols and had no notion of a path.
+* **`shipcheck.sh`** compares the committed package to a **rebuild from the same tree**, so a file
+  that fell out of the tree is absent on both sides and the two agree.
+
+**Re-measured to the right resolution, because the first measurement was coarser than the truth.**
+A `.py` deletion **is** caught — C11's python-function limb names 16 vanished symbols. What is
+invisible to every limb is a **data file**, which carries no symbol at all; both JSON deletions
+reported `0 gone`. Those are the shipped payloads the suites, the negative control and L8's
+live-fire read, and they are the majority of the untracked set. The two statements describe
+different layers and are both true: the **gate** saw nothing in all three cases, and **C11** saw
+nothing in the two data cases.
+
+**This is the Capital IQ and Kenneth French loss — the loss this project was built around, and the
+reason C10 and C11 exist — one layer down, at the level of files rather than rulebook tokens.**
+
+**The fix.** `pipeline/regression.py` gains `_inventory(root)`, the set of package-relative paths
+excluding `__pycache__`, and `compare()` diffs the previous release's inventory against the new
+one. A path present in the predecessor and absent from this release is a **loss**, reported through
+the same deletion-marker excuse every other class uses, so an intended removal is *declared* and an
+accidental one is a problem. The limb declares its denominator to C11's own `FLOORS` at 60, so it
+cannot report vacuously — C0's rule, applied inside C11.
+
+**It is placed above the floor loop, and the first cut was not.** That loop indexes
+`counts[label]` deliberately, never `.get`, on the stated principle that *a missing limb is a
+defect* — so a limb added after it raised `KeyError` on every call. The code did exactly what its
+own comment says it does, and the ordering is now load-bearing.
+
+**It fires, and it is quiet when it should be:** a package built as v75 minus either JSON payload
+is a reported loss where every existing class printed `0 gone`; against the real v74 predecessor it
+reports 83 files, 0 gone, and says nothing. **Fails-before/passes-after:** `test_regression`
+**264/268** with `regression.py` at its v75 original, all four new checks failing; **268/268** with
+the limb in.
+
+**Carried, with the next step named.** **C8's converse is still missing** — it does not enumerate
+the tree's shippable set and report a file present there and absent from the package. That is a
+different failure (an incomplete *build*, not a loss *between releases*), and closing it needs the
+shipped roots **derived from** `scripts/release.sh`'s own `build_package` rather than re-typed,
+which is the discipline the automerge suite-list already follows and the reason it is not done here
+in passing.
+
+### P11.87 (RECORDED, FIXED v76) — two assertions that could not fail
+
+Every `ok(...)` call in the eleven suites was classified by the **shape** of its predicate: **951
+total**, 13 of the literal form `ok(True, ...)`. Eleven are legitimate — eight are stand-downs
+whose own text says so, three are the success branch of a helper whose `if`/`else` did the real
+work above. **Two assert nothing at all:** `test_sources.py:389`, restating in prose what the two
+assertions above it had proved, and `test_crossrules.py:68`, an argument for the design rather than
+a test of it. Each added one to the PASS count on every release while examining nothing — **C0's
+own doctrine, violated at the assertion level, where C0 does not reach.** Both folded into the
+assertions they decorated, so nothing said is lost and the count is honest. Re-measured after: 12
+of 956 remain, every one a genuine stand-down or helper branch.
+
+### One-click branch cleanup
+
+`.github/workflows/branch-cleanup.yml`, `workflow_dispatch` only — no push trigger, no schedule.
+It deletes a remote branch only where `git merge-base --is-ancestor <tip> origin/main` succeeds, so
+the ref holds no commit `main` does not; only `claude/**` and `proof/**`, the prefixes the automerge
+trigger itself accepts, with the default branch refused by name as well; **dry run unless `confirm`
+is typed as the literal word `DELETE`**; every branch printed, deleted **or skipped, with the
+reason**; and each deletion **verified by re-reading the ref**, never inferred from an exit code —
+P11.81's lesson, one layer over.
+
+**Simulated against the real remote at v75: 8 of 16 candidates merged, 8 carrying unmerged
+commits** — among them `claude/stoic-sagan-cwfaen`, which P11.77's row names as holding pass 8's
+fixes that never landed. The merged-only guard is not theoretical protection here.
+
+### What L6 examined
+
+**17 check identities** (C0–C14 including C3b and C12b), **12 constructed packages**, and **951
+suite assertions** classified by predicate shape. Two findings.
+
+**Suites: 1,440 checks across eleven files, all green.** Register: 386 tracked · 257 FIXED · 129
+OPEN · 16 BLOCKING.
+
 ## v75 — 2026-09-01 · What the code mandates, the rulebook must name
 
 **Pass 14, lens L5 — prose against code.** The first lens consumed since pass 8; passes 9–13 were

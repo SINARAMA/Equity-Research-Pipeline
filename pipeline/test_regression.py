@@ -2716,6 +2716,45 @@ else:
     ok(True, "P11.77 LOOP-STATE.md is not packaged — not readable from an extracted package")
 
 
+print("\n-- v76: the manual branch-cleanup job is MERGED-ONLY, and every limb is a refusal")
+# 17 branches pre-date v74's auto-deletion step and the session that made them cannot remove
+# them — its `git push origin --delete` goes through a sandbox proxy that answers "Everything
+# up-to-date" and leaves the ref standing. This job runs on GitHub's infrastructure, where that
+# is not true. It is the most dangerous thing in .github/, so the checks below are about the
+# GUARDS, not about whether it exists. Simulated against the real remote at v75: 8 of 16
+# candidates merged, 8 carrying unmerged commits — among them claude/stoic-sagan-cwfaen, which
+# P11.77's row names as holding pass 8's fixes that never landed. The merged-only guard is not
+# theoretical protection here; it is the only thing standing between that branch and deletion.
+_BC = os.path.join(HERE, ".github", "workflows", "branch-cleanup.yml")
+if os.path.exists(_BC):
+    _bc = open(_BC, encoding="utf-8").read()
+    _bcc = "\n".join(l for l in _bc.split("\n") if l.strip() and not l.lstrip().startswith("#"))
+    ok("workflow_dispatch:" in _bcc and "on:\n  push:" not in _bc and "schedule:" not in _bcc,
+       "v76 the cleanup job is MANUAL ONLY — no push trigger and no schedule, so it never runs "
+       "because something else happened")
+    ok('git merge-base --is-ancestor "$TIP" "$MAIN"' in _bcc,
+       "v76 and it deletes only where the tip is ALREADY AN ANCESTOR OF MAIN — a branch that is "
+       "not merged is the only copy of work that has not landed, which is why the automerge "
+       "handler's own delete sits inside its successful-push arm and nowhere else")
+    ok("claude/*|proof/*)" in _bcc and "DEFAULT_BRANCH=main" in _bcc,
+       "v76 and it is name-filtered to the two prefixes the automerge trigger accepts, with the "
+       "default branch refused by name as well")
+    ok('[ "${CONFIRM:-}" != "DELETE" ]' in _bcc and 'default: \'dry-run\'' in _bc,
+       "v76 and it is a DRY RUN unless `confirm` is typed as the literal word DELETE — a "
+       "destructive job whose default is destruction is a trap, not a tool")
+    _i_del = _bcc.find('git push origin --delete "$B"')
+    ok(_i_del != -1 and _bcc.find('git ls-remote origin "refs/heads/$B"', _i_del) > _i_del,
+       "v76 and the deletion is VERIFIED by re-reading the ref, never inferred from an exit code "
+       "— a delete that reports success and leaves the ref standing is exactly how pass 12's "
+       "cleanup silently did nothing (P11.81, one layer over)")
+    ok(_bcc.count("skipped") >= 3 and "GITHUB_STEP_SUMMARY" in _bcc,
+       "v76 and it prints every branch it SKIPS with the reason, not only the ones it removes — "
+       "a cleanup that reports only its deletions cannot be audited, and the skips are the half "
+       "that shows the guard working")
+else:
+    ok(False, "v76 .github/workflows/branch-cleanup.yml is MISSING")
+
+
 print("\n-- v76 / P11.86: A SHIPPED FILE THAT VANISHES IS A LOSS, AND C11 NOW SAYS SO")
 # C11 tokenised TEXT AND SYMBOLS and had no notion of a PATH. Measured at v75 by construction —
 # the only real test of a gate: a package built as v75 minus one file, re-zipped under a
