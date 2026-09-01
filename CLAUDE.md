@@ -20,12 +20,23 @@ ship. Never hand-assemble a zip. Never edit a `.skill` file.
 
 ## Landing work on `main`
 
-`.github/workflows/automerge.yml` gates and merges every `claude/**` branch with no human merge
-step, but **only when a pass closes** — the head commit of the push must carry the trailer
-`Automerge: pass-closed` on its own line. Mid-pass WIP snapshots do not carry it and are a silent
-no-op in CI, because a mid-pass tree is not supposed to build. When the trigger fires the gate
-runs whole: eleven suites, the negative control and `release.sh` against the merged tree, before
-any push to `main`.
+**Two workflow files, and the split is load-bearing (v72 / P11.80).**
+`.github/workflows/automerge-trigger.yml` is `on: push` to `claude/**` and `proof/**` and does
+NOTHING — GitHub runs a push workflow from the *pushed ref*, so this is the half a branch can
+rewrite, and it is given nothing to do and no permissions to do it with.
+`.github/workflows/automerge.yml` is `on: workflow_run` of that trigger, which GitHub always runs
+from the **default branch**: it re-reads the trailer off the pushed commit with `git log`,
+re-runs `shipcheck.sh` against that commit's tree, and ignores the triggering run's conclusion
+entirely. Until v72 the gate was one `on: push` file, so **a branch that deleted the shipcheck
+step in its own copy merged without it** — the guard was removable by the thing it guarded.
+Deleting or renaming the trigger on a branch fires no run at all, so that branch merges nothing:
+**fail-closed.**
+
+The gate merges every `claude/**` branch with no human merge step, but **only when a pass
+closes** — the head commit of the push must carry the trailer `Automerge: pass-closed` on its own
+line. Mid-pass WIP snapshots do not carry it and are a silent no-op in CI, because a mid-pass
+tree is not supposed to build. When the handler fires the gate runs whole: eleven suites, the
+negative control and `release.sh` against the merged tree, before any push to `main`.
 
 ## The gate
 

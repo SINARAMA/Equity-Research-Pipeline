@@ -1,0 +1,66 @@
+# THE TRIGGER. It does as little as it is possible to do, because EVERYTHING IT DOES IS
+# ATTACKER-CONTROLLED — this file is the one GitHub runs from the PUSHED REF, so a branch may
+# rewrite it freely in its own copy and this workflow will run the rewritten version.
+#
+# WHY THAT IS SAFE HERE, AND WAS NOT SAFE BEFORE (v72 / P11.80). Until v72 the whole merge gate
+# lived in a `on: push` workflow, which meant the guard was run from the branch it was guarding:
+# a branch that deleted the shipcheck step in its own copy of `automerge.yml` merged without
+# shipcheck, and a branch that deleted the trailer check merged without the trailer. The guard
+# could be removed by the thing it guards. Nothing else watched the file — it is not packaged, so
+# C8, C11 and C14 never see it, and the suite checks that assert its content skip when the suite
+# runs from an extracted package. Same class as P11.75, one level up: a guard fitted to an entry
+# point that the guarded thing controls.
+#
+# THE SPLIT. This workflow's ONLY job is to complete, so that `automerge.yml` — which is
+# `on: workflow_run` and is therefore ALWAYS RUN FROM THE DEFAULT BRANCH, never from the pushed
+# ref — is woken with the pushed SHA. It decides nothing, verifies nothing, and is trusted for
+# nothing: the handler re-reads the trailer off the commit itself, re-runs shipcheck, and does
+# NOT look at this run's conclusion. A branch may empty this file of every line below and the
+# only thing it can change is whether the handler is woken at all.
+#
+# AND THAT IS FAIL-CLOSED. Delete this file on a branch and no run of "automerge trigger" is
+# created for that push; `workflow_run` fires on RUNS, so no run means no handler, and no handler
+# means NO MERGE. Rename it — the `name:` below is what `automerge.yml` matches on — and the same
+# thing happens. The worst a branch can do to its own trigger is refuse itself a merge.
+#
+# WHY proof/** IS HERE. `proof/**` branches are how the merge gate is PROVEN: a claim that the
+# handler refuses a tampered branch is worth nothing unless a tampered branch has actually been
+# pushed at it. A proof branch that could not fire the trigger could not be refused by the
+# handler either, and the demonstration would be a description. See LOOP-STATE.md, pass 12.
+name: automerge trigger
+
+on:
+  push:
+    branches:
+      - 'claude/**'
+      - 'proof/**'
+
+# NO `permissions:` BLOCK THAT GRANTS ANYTHING. This workflow runs from the pushed ref, so its
+# token is the one thing a branch author would want to widen; it needs nothing and gets nothing.
+permissions: {}
+
+jobs:
+  wake-the-handler:
+    name: wake the handler on main (this job verifies NOTHING)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # A branch deletion also arrives as a push, with no commit to merge. The handler refuses an
+    # unreachable commit on its own account too — this is the cheap half of the same guard.
+    if: github.event.deleted != true
+    steps:
+      - name: Say what was pushed, and that nothing here is trusted
+        env:
+          SRC_REF: ${{ github.ref_name }}
+          SRC_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          echo "pushed ${SRC_REF} @ ${SRC_SHA}"
+          {
+            echo "## :satellite: trigger only — nothing is verified here"
+            echo
+            echo "\`${SRC_REF}\` @ \`${SRC_SHA:0:12}\` was pushed. This workflow runs from the"
+            echo "**pushed ref**, so it is not trusted with any decision. The \`automerge to"
+            echo "main\` handler — which \`workflow_run\` always runs from the **default"
+            echo "branch** — re-reads the trailer off this commit, re-runs \`shipcheck.sh\`"
+            echo "against this branch's tree, and ignores this run's conclusion entirely."
+          } >> "$GITHUB_STEP_SUMMARY"

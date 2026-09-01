@@ -2359,8 +2359,15 @@ if os.path.exists(_WF):
     # regression here would arm the gate on mid-pass checkpoints again.
     ok("grep -qxF 'Automerge: pass-closed'" in _wf,
        "P11.75 the pass-closed trailer logic is untouched — whole-line, fixed-string, exact")
-    ok(_wf.count("branches:") == 1 and "'claude/**'" in _wf,
-       "P11.75 and what TRIGGERS the workflow is unchanged: pushes to claude/**")
+    # v72 / P11.80 moved the `branches:` filter into .github/workflows/automerge-trigger.yml,
+    # where it belongs once the handler is `on: workflow_run`. THE FILTER IS ASSERTED ON THE
+    # FILE THAT NOW CARRIES IT, not deleted: this line used to read `_wf.count("branches:") == 1`
+    # against the handler, and an assertion whose subject moves is an assertion that quietly
+    # stops binding — which is the whole reason C11 exists.
+    ok("branches:" not in _wf,
+       "P11.75/P11.80 and the handler no longer carries a branch filter at all: it is woken by "
+       "a workflow_run of the trigger, so `branches:` here would be a second answer to a "
+       "question the trigger already owns", _wf[:0])
     # PRE-MERGE, BLOCKING, AGAINST THE BRANCH'S OWN TREE.
     _i_ship = _wf.find("bash scripts/shipcheck.sh )")
     _i_merge = _wf.find('git merge --ff-only "$SRC_SHA"')
@@ -2385,6 +2392,79 @@ if os.path.exists(_WF):
     ok("main landed on a STALE package" in _wf,
        "P11.75 and a stale landing turns the run RED by name — silence is how main carried a "
        "package 27 files behind its tree for a whole release")
+
+    # ------------------------------------------------ v72 / P11.80 · THE GUARD RAN FROM THE
+    # BRANCH IT WAS GUARDING. For a `push` event GitHub runs the workflow file FROM THE PUSHED
+    # REF, so every limb P11.75 added above was the BRANCH'S copy: delete the shipcheck step in
+    # your own automerge.yml and you merged without shipcheck. Nothing else watched the file —
+    # it is not packaged, so C8, C11 and C14 never see it, and the assertions in this very block
+    # are inside `if os.path.exists(_WF)` and stand down when the suite runs from an extracted
+    # package. P11.75's class, one level up. The handler is now `on: workflow_run`, which GitHub
+    # always runs from the DEFAULT BRANCH.
+    print("\n-- v72 / P11.80: THE MERGE GATE MAY NOT BE EDITED BY THE BRANCH IT IS GATING")
+    _on = _wf.split("\njobs:")[0]
+    ok("workflow_run:" in _on and "on:\n  push:" not in _wf,
+       "P11.80 the handler is triggered by workflow_run and NOT by push — a push-triggered "
+       "workflow is read from the pushed ref, which is what let a branch delete its own guard",
+       _on[_on.find("\non:"):][:120])
+    ok('workflows: ["automerge trigger"]' in _wf and "types: [completed]" in _wf,
+       "P11.80 and it names the trigger workflow, matched on that workflow's `name:` and "
+       "resolved on the DEFAULT BRANCH")
+    # CODE, NOT COMMENTS. Both files EXPLAIN what they refuse to do, and a substring test over
+    # the raw text reads the explanation as the deed — the same defect as matching the automerge
+    # trailer anywhere in a message instead of as a whole line, and the same fix P11.78's own
+    # test used one file over. `#` at the first non-space column covers YAML comments and the
+    # shell comments inside `run:` blocks alike.
+    def _code(t):
+        return "\n".join(l for l in t.split("\n")
+                          if l.strip() and not l.lstrip().startswith("#"))
+    _wfc = _code(_wf)
+    ok("conclusion" not in _wfc,
+       "P11.80 and it does NOT trust the triggering run's conclusion anywhere — a branch "
+       "controls whether its own trigger succeeds, so reading that verdict would hand the "
+       "decision back to the thing being judged",
+       "\n".join(l for l in _wfc.split("\n") if "conclusion" in l)[:200])
+    ok("github.event.workflow_run.head_sha" in _wf,
+       "P11.80 and the ONE fact it takes from the triggering run is WHICH COMMIT")
+    ok("github.event.head_commit.message" not in _wf
+       and "git log -1 --format=%B refs/automerge/source" in _wf,
+       "P11.80 and the trailer is read off that commit with git, not out of the event payload "
+       "— the message never enters an environment variable or a shell")
+    _i_ck = _wf.find("ref: main")
+    ok(_i_ck != -1 and _i_ck < _i_ship,
+       "P11.80 and the handler checks out main before it verifies anything",
+       f"checkout@{_i_ck} ship@{_i_ship}")
+    ok("- name: shipcheck — does the branch's committed .skill re-derive from its own tree?" in _wf,
+       "P11.80 and shipcheck is its own NAMED STEP, so a refusal is attributable by step name "
+       "in the Actions UI rather than buried in a log group")
+
+    _TRG = os.path.join(HERE, ".github", "workflows", "automerge-trigger.yml")
+    if os.path.exists(_TRG):
+        _trg = open(_TRG).read()
+        ok("name: automerge trigger" in _trg,
+           "P11.80 the trigger's name is the string the handler matches on — rename it on a "
+           "branch and that branch fires nothing, which is fail-closed")
+        ok(_trg.count("branches:") == 1 and "'claude/**'" in _trg and "'proof/**'" in _trg,
+           "P11.80 and the branch filter lives here now: claude/** for passes, proof/** so a "
+           "claim about the gate can be PROVEN by pushing a tampered branch at it")
+        ok("permissions: {}" in _trg,
+           "P11.80 and the trigger — the half a branch CAN rewrite — is granted nothing")
+        _trgc = _code(_trg)
+        # The INVOCATION, not the word: the trigger's step summary NAMES `shipcheck.sh` when it
+        # tells the reader what the handler will do to this push, and banning the word would
+        # make the file unable to describe itself — P11.60's hazard, and the reason the checks
+        # above match forms rather than mentions. `scripts/` is the invocation form and appears
+        # nowhere in it; nor does any git command, nor a checkout.
+        ok("scripts/" not in _trgc and "git " not in _trgc
+           and "actions/checkout" not in _trgc,
+           "P11.80 and the trigger runs NOTHING from the repository — no script, no git command, "
+           "not even a checkout: everything a branch can edit is everything the handler refuses "
+           "to trust",
+           "\n".join(l for l in _trgc.split("\n")
+                     if any(k in l for k in ("scripts/", "git ", "actions/checkout")))[:200])
+    else:
+        ok(False, "P11.80 .github/workflows/automerge-trigger.yml is MISSING — the handler is "
+                  "on: workflow_run of a trigger that does not exist, so nothing merges at all")
 else:
     ok(True, "P11.75 .github/workflows/automerge.yml is not packaged — not readable from an "
              "extracted package, and asserting nothing beats asserting vacuously")

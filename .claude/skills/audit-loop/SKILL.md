@@ -238,6 +238,16 @@ git commit -m "vNN: <the pass headline>" -m "..." -m "Automerge: pass-closed"
 the push, and merges into `main` only after gating the merged tree. It is the pass saying **this
 tree is meant to build** — so write it only once the build in section 6 has actually succeeded.
 
+**Since v72 that file is `on: workflow_run`, not `on: push` (P11.80).** A push workflow is run
+from the PUSHED REF, so the gate used to be the branch's own copy of itself: delete the shipcheck
+step in `automerge.yml` on your branch and your branch merged without shipcheck. The trigger is
+now `automerge-trigger.yml`, which does nothing and is the only half a branch can rewrite; the
+handler runs from the DEFAULT BRANCH, re-reads the trailer off the commit with `git log` rather
+than out of the event payload, re-runs `shipcheck.sh` itself, and does not look at the triggering
+run's conclusion. **Nothing here changes what a pass does** — write the trailer exactly as above.
+What changed is that a branch can no longer edit the thing judging it, and that deleting the
+trigger fires nothing and therefore merges nothing.
+
 **Mid-pass WIP snapshots must NOT carry it.** Snapshot early and often — a finding lost to
 compaction is the failure this project exists to stop — but a mid-pass tree is not supposed to
 build: a fixer lands the test for a defect before the fix that closes it, and `test_regression`
