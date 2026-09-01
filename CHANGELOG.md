@@ -1,6 +1,131 @@
 # v17 — 2026-08-25 — The owner-delivery build (ADBE session; owner-set preferences)
 
 
+## v75 — 2026-09-01 · What the code mandates, the rulebook must name
+
+**Pass 14, lens L5 — prose against code.** The first lens consumed since pass 8; passes 9–13 were
+each scoped by the owner and spent none.
+
+### P11.85 (SERIOUS, FIXED v75) — ten of C5's thirty-nine mandated calls were named nowhere
+
+Rule 217b's mandate is that where the sourcing layer can produce a quantity **it produces it, and
+no other route to that quantity is admissible**. C5 enforces that every mandated function is
+importable **from the package**. **C5 asks about importability and has never asked about mention.**
+So a call can sit on the mandate list, ship in every release, pass C5 every time, and be nameable
+by nobody — because the document a leg actually reads never says it exists.
+
+Measured at v74 against the standard the corpus itself uses — the call carried inside a backticked
+code span, either qualified as `module.func` or as a call `func(` — across `SKILL.md` and all
+eleven `references/` files, **ten were absent in every form**:
+
+```
+sources.is_search_sourced   sources.rejected          sources.price_bearing
+sources.resolve_slug        sources.assert_right_report
+sources.beta_providers      sources.composite_legs    sources.audit_composites
+acceptance.informative      crossrules.check
+```
+
+**The near misses are the tell.** *informative* appears eleven times in `SKILL.md` and every one is
+the English adjective — *"Where both headlines are informative"* — never the call. *crossrules*
+appears twice and both are the filename `crossrules.py`, never `crossrules.check(...)`. A grep for
+the token finds them; a leg looking for the **call** does not.
+
+**What each guards says what it cost.** `price_bearing` decides which pages carry the shell's live
+quote, which is what the price-blind wall applies to. `assert_right_report` and `is_search_sourced`
+are both halves of doctrine 221 — the search SELECTS, the document VERIFIES. `composite_legs` and
+`audit_composites` are C10's reconciliation of the registry against the rulebook's own composition,
+which is the Kenneth-French loss class. `beta_providers` states what the beta construction actually
+has. `rejected` records why a candidate connector was dropped and raises where it was never
+assessed. `informative` decides **which tolerance adjudicates an acceptance pair**. `check` is
+C13's entry point. A leg following the rulebook literally would do that work by hand — the one
+route 217b names as inadmissible.
+
+**This is P1.12 at five times the size, eleven releases later, and the corpus said so itself.**
+217b's last row still reads *"NAMED HERE FOR THE FIRST TIME (v60). Both are on C5's mandate list
+and both are load-bearing, and until now the ONLY place either was named was C5's list itself."*
+That was written for two calls in v60. Ten more were in that state the whole time.
+
+**Closed in two halves, and the second is the point.** Eight new rows in the 217b mandate table, in
+its own quantity/call/never shape, each naming what the call must never be replaced by — because a
+mandate with no named alternative is a preference. Then the structural half:
+`pipeline/test_regression.py` now asserts that **every** C5-mandated call is carried in a backticked
+code span in `SKILL.md` or `references/`. **Backticked spans only, never raw text** — the whole
+defect is that a bare token can be an English word or a filename while the call is absent, so a
+prose match would pass on exactly the two cases the check exists to catch. Same form-versus-mention
+discipline as the whole-line automerge trailer and the column-zero `IN FLIGHT` anchor. A second
+limb requires the mandate list to still hold at least 39 entries, so the check cannot be satisfied
+by shortening the thing it measures — C0's rule, applied to a suite assertion.
+
+**Fails-before/passes-after:** `test_regression` **262/263** with `SKILL.md` at its v74 original,
+the naming check failing and listing all ten in its detail line; **263/263** with the rows in.
+
+### P11.82 (SERIOUS, FIXED v75) — the owner's decision on the pass lock
+
+**The lock is released by an explicit release step in the pass-close procedure, never as a side
+effect of the trailer commit. A pass that lands more than once keeps `IN FLIGHT` set across every
+landing and releases only at close.** The claim is a statement about the **pass**, not about a
+commit.
+
+The old rule — *released in the same commit that carries the trailer* — is sound only while a pass
+closes once. Pass 12 could not: P11.80's fix was a `workflow_run` handler, and `workflow_run` fires
+only for handlers already on the default branch, so the proof runs that were its passes-after
+evidence could not exist until the fix had landed. Obeying the old rule literally would have
+written `IN FLIGHT: none` to `main` while the pass still held v73 — and §6 derives the next version
+from `main`'s `.skill` files, so a second leg starting in that window computes the same `vNN`.
+**That is P11.77, re-opened by the rule written to close it.**
+
+**Four locations changed, and they are the only four in the corpus:** `.claude/skills/audit-loop/
+SKILL.md` §0 (the release sentence in the lock's own definition) and §7 (the release step itself);
+`LOOP-STATE.md`'s preamble; and `pipeline/test_regression.py`, whose P11.77 assertion **encoded the
+old coupling** — it required `IN FLIGHT: none` and `Automerge: pass-closed` to co-occur in §7, so
+the corpus was asserting the very thing this decision removes. It is retargeted, not deleted: it
+now requires the old coupling to be **absent by name** and §7 to carry the multi-landing rule.
+
+**And the first cut of that replacement was itself vacuous, which is recorded rather than quietly
+fixed.** It asked whether the word *explicit* appeared anywhere in §7 — and it did, in P11.81's
+unrelated comment *"`bash` EXPLICITLY"* — so the check passed against the very text it was written
+to reject: 259/260 against the v74 original, one failure where two were owed. It now asserts the
+old coupling's **absence by name**, which cannot pass against the old text by construction.
+Fails-before/passes-after with that fixed: **259/261** → **261/261**.
+
+### P11.84 (SERIOUS, OPEN) — registered, and deliberately not remedied
+
+v74 decides treasury month-file completeness from the file's contents alone, so a month the source
+**genuinely never published through** raises on every run, with no escape. That raise is correct
+and it is also permanent: `treasury_10y(as_of)` cannot return, so the risk-free rate cannot be
+built, so no DCF and neither exit ladder can be produced for any `as_of` inside that month. **The
+name is not analysable as of that date.** The trade is deliberate — a raise is reported (217b) and
+a wrong risk-free rate is not — and this row names its price rather than undoing it.
+
+**The remedy must be an explicit owner-recorded override keyed to a named month and a named
+reason**: a pinned table (a construction under 218z, so it moves only with the owner's answer)
+carrying the `YYYYMM`, the last print the source actually published, the reason, and the date and
+author of the entry. A run whose month matches serves the short file **and states in the memo that
+it did so and why, citing the row**.
+
+**What is forbidden, and the row says so in terms:** any rule of the form *if the file is short and
+a re-fetch returns the same short payload, conclude the source has nothing more and serve it.*
+**That is the mtime mistake in a new costume.** The mtime limb inferred a fact about the SOURCE
+from a fact about the local ARTEFACT; an inferred-outage rule infers a fact about the SOURCE from a
+fact about the FETCH — and it is satisfied by every case the raise exists to catch: an intermediary
+cache serving a stale copy (which the raise's own text already names), a proxy returning a
+truncated body, a partial write, an incident on the wire rather than at the publisher. **The
+override must be testimony, not inference.**
+
+### What L5 swept and found clean
+
+Five mechanical sweeps produced nothing live, and the negative results are the evidence that the
+one finding is the finding: prose naming a callable or attribute the code does not define (the one
+hit, `sources.PRICE_BEARING_PAGES`, is inside a P6.7 note that already marks both halves
+**superseded**); raise codes the prose tells a leg to expect (all resolve — they are emitted through
+each module's `Raise(code)` helper, which prefixes `RAISE`); documented call signatures against real
+ones, 122 checked; the 217b mandate table's own nineteen calls, every one resolving with a
+compatible argument list; and docstrings claiming a raise the body lacks, 54 checked, every flag a
+claim about a helper or a caller rather than about itself.
+
+**Suites: 1,431 checks across eleven files, all green.** Register: 384 tracked · 255 FIXED · 129
+OPEN · 16 BLOCKING.
+
 ## v74 — 2026-09-01 · A filesystem mtime is not evidence about a file's contents
 
 **Pass 13, scoped by the owner: close P11.79.** No lens; pass 14 takes L5.

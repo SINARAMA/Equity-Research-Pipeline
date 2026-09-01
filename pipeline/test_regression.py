@@ -2716,6 +2716,46 @@ else:
     ok(True, "P11.77 LOOP-STATE.md is not packaged — not readable from an extracted package")
 
 
+print("\n-- v75 / P11.85: WHAT THE CODE MANDATES, THE RULEBOOK MUST NAME")
+# C5 asserts that every function rule 217b mandates is IMPORTABLE FROM THE PACKAGE. It has never
+# asked whether the rulebook NAMES it. So a call could sit on the mandate list, ship in every
+# release, pass C5 every time, and be nameable by nobody — the document a leg actually reads never
+# said it existed, and a leg following the rulebook literally would do that work BY HAND, which is
+# the one route 217b calls inadmissible. Measured at v74: TEN of thirty-nine were in that state —
+# sources.{is_search_sourced, rejected, price_bearing, resolve_slug, assert_right_report,
+# beta_providers, composite_legs, audit_composites}, acceptance.informative and crossrules.check.
+# THE NEAR MISSES ARE THE TELL: "informative" appears eleven times in SKILL.md and every one is the
+# English adjective; "crossrules" appears twice and both are the filename. A grep for the token
+# finds them; a leg looking for the CALL does not. That is P1.12 at five times the size, eleven
+# releases later, and this is the check that would have said so.
+import re as _re85, consistency as _C85
+_MDOCS = [os.path.join(HERE, "SKILL.md")] + sorted(glob.glob(os.path.join(HERE, "references", "*.md")))
+if all(os.path.exists(d) for d in _MDOCS) and _MDOCS:
+    # BACKTICKED CODE SPANS ONLY, never the raw text. The whole defect is that a bare token can be
+    # an English word ("informative") or a filename ("crossrules.py") while the CALL is absent, so
+    # matching prose would pass on exactly the cases this exists to catch — the same form-versus-
+    # mention discipline as the whole-line automerge trailer and the column-zero IN FLIGHT anchor.
+    _spans85 = []
+    for _d in _MDOCS:
+        _spans85 += _re85.findall(r"`([^`\n]{1,200})`", open(_d, encoding="utf-8").read())
+    def _named85(mod, fn):
+        pat = _re85.compile(r"(?<![A-Za-z0-9_])" + re.escape(fn) + r"\s*\(")
+        return any(f"{mod}.{fn}" in sp or pat.search(sp) for sp in _spans85)
+    _unnamed85 = [f"{m}.{f}" for m, f in _C85.MANDATED if not _named85(m, f)]
+    ok(not _unnamed85,
+       "P11.85 every function rule 217b mandates is NAMED IN THE RULEBOOK, as a qualified "
+       "`module.call` or as a call `name(`, in at least one backticked code span — C5 proves the "
+       "package can import it and this proves a leg can find it",
+       f"{len(_unnamed85)} unnamed: {_unnamed85}")
+    ok(len(_C85.MANDATED) >= 39,
+       "P11.85 and the mandate list has not shrunk to make the check above easy — a denominator "
+       "that can fall to zero is a check that reports PASS having examined nothing (C0's rule)",
+       f"{len(_C85.MANDATED)} mandated")
+else:
+    ok(True, "P11.85 the rulebook is not readable here — asserting nothing beats asserting "
+             "vacuously")
+
+
 print("\n-- v72 / P11.81: A CHECK THAT DID NOT RUN MAY NOT RETURN THE CLEAN VERDICT")
 # manifest.sh, negative_control.sh and release.sh shipped mode 100644 while passlock.sh and
 # shipcheck.sh shipped 100755, so `scripts/manifest.sh ... > /tmp/new.man` — the form section 7

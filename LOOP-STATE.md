@@ -11,15 +11,15 @@ when it is finished. Releasing at the first landing would write `IN FLIGHT: none
 the pass still held the next number, and §6 derives that number from `main` — which is P11.77
 re-opened by the rule written to close it. **P11.77 · P11.82.**
 
-IN FLIGHT: claude/stock-analysis-pass-12-xx96il | version v75 | claimed 2026-09-01T17:10:05Z | lens L5
+IN FLIGHT: none
 
     the grammar, indented so it is documentation and not a claim:
       IN FLIGHT: <branch> | version <vNN> | claimed <UTC ISO8601> | lens <Ln>
       IN FLIGHT: none
 
     STATUS: RUNNING
-    CURRENT VERSION: v74
-    PASSES COMPLETED: 13 — the row count of the pass table below, which is now the one
+    CURRENT VERSION: v75
+    PASSES COMPLETED: 14 — the row count of the pass table below, which is now the one
                  authoritative table. It read 3 from v63 until pass 11 reconciled it (P11.76);
                  three surfaces carried three answers and none of them was 11.
                  **DECIDED BY THE OWNER IN v72, AND THE PENDING MARKER IS GONE:** pass 5 ran
@@ -33,19 +33,20 @@ IN FLIGHT: claude/stock-analysis-pass-12-xx96il | version v75 | claimed 2026-09-
                  number in this file and in `pipeline/defects.py`'s PART headers one low. So
                  the loop has completed **11** through pass 11, in the numbering both surfaces
                  were already written in, and no renumbering is owed anywhere. This field is the
-                 pass table's row count and reads **13**, pass 13 being the latest.
+                 pass table's row count and reads **14**, pass 14 being the latest.
     CONSECUTIVE CLEAN PASSES: 0
     LENSES USED: L1 (arithmetic and units, pass 5)
                  L2 (failure modes and silent defaults, pass 6)
                  L3 (determinism and the as-of wall, pass 7)
                  L4 (cross-rule contradiction, pass 8)
+                 L5 (prose against code, pass 14)
                  — one lens per line, and each on ONE line, because the check that reads this
                  field matches the lens against the pass that consumed it and a wrap between
                  them is a match that silently stops binding.
                  Passes 9–13 consumed NO lens: the owner fixed each one's scope.
-                 Five passes of thirteen spending no lens is why the cap moved to 40 in v72 — the
+                 Five passes of fourteen spending no lens is why the cap moved to 40 in v72 — the
                  cap counts passes and the terminator counts lenses.
-                 **Unused: L5, L6, L7, L8. The next pass takes L5.**
+                 **Unused: L6, L7, L8. The next pass takes L6.**
 
 Two consecutive CLEAN passes under **different** lenses ends the loop. One is not evidence — a
 pass that finds nothing may simply be a pass that did not look. Hard stop at pass 40 regardless.
@@ -89,12 +90,13 @@ verbatim beneath it, so nothing it said has been dropped.
 `companyfacts` evidence so the gate runs offline, v66 made the gate run in CI. The pass table's
 "version built" column records what each pass shipped, not every release.
 
-## Still open at v74 — computed from `pipeline/defects.py`, never asserted
+## Still open at v75 — computed from `pipeline/defects.py`, never asserted
 
-**382 tracked · 253 FIXED, each naming a test that carries its probe · 129 OPEN · 16 of those
-BLOCKING.** Pass 13 registered one row (P11.83) and closed two — P11.79, which it was scoped to
-close, and P11.83 in the same release: **zero net new OPEN, and the open count went DOWN** (130 →
-129), the first pass in the loop's record to end with fewer open rows than it began with.
+**384 tracked · 255 FIXED, each naming a test that carries its probe · 129 OPEN · 16 of those
+BLOCKING.** Pass 14 registered two rows (P11.84, P11.85) and closed two (P11.85 in the same
+release, P11.82 on the owner's decision): **+1 net new OPEN**, which is P11.84 — registered by the
+owner's instruction with its remedy shape stated and deliberately not built. The open count is
+unchanged at 129 and the BLOCKING count is unchanged at 16.
 
 This section replaces two stale snapshots — "Still open at v64" (19 rows) and "Still open at v66 —
 27 rows" — which disagreed with each other and with the register, and an empty duplicate
@@ -115,7 +117,7 @@ print('open by severity:',dict(Counter(d['severity'] for d in op)))
 print('BLOCKING open:',[d['id'] for d in op if d['severity']=='BLOCKING'])"
 ```
 
-**The 16 BLOCKING open at v74:** P7.3 · P7.10 · P8.19 · P8.21 · P10.22 · P11.1 · P11.18 · P11.19 ·
+**The 16 BLOCKING open at v75:** P7.3 · P7.10 · P8.19 · P8.21 · P10.22 · P11.1 · P11.18 · P11.19 ·
 P11.20 · P11.32 · P11.39 · P11.40 · P11.47 · P11.48 · P11.49 · P11.73. **P11.79 is gone from this
 list**, closed in v74. **Ten of the sixteen are pass 8's**, which registered 72 rows on `main` and landed none of its
 fixes there — see the pass 8 section below, and P11.77. **P11.79 is the one to read first:** it is
@@ -141,7 +143,7 @@ P10.31 and P10.40. Those lists stand where they were written.
 _(append one row per pass: number · lens · found · fixed · carried · CLEAN? · version built ·
 negative control result)_
 
-**Thirteen rows, one per pass, and `PASSES COMPLETED` above is this count.** Passes 1–4 predate the
+**Fourteen rows, one per pass, and `PASSES COMPLETED` above is this count.** Passes 1–4 predate the
 lens rotation, the CLEAN definition and the negative control, so those columns read `—` rather than
 a value invented for them; their notes are kept verbatim below the table.
 
@@ -160,6 +162,7 @@ a value invented for them; their notes are kept verbatim below the table.
 | 11 | — (no lens; owner-scoped) | 2 | 2 | 0 | **NO** (manifest CHANGED) | **v71** | **PASS** |
 | 12 | — (no lens; owner-scoped) | 4 | 2 (P11.81 in v72, P11.80 in v73) | 2 (P11.79 BLOCKING and P11.82, both reserved to pass 13) | **NO** (2 net new OPEN; manifest CHANGED) | **v72**, then **v73** | **PASS** — both planted losses named, against `stock-analysis-v71.skill` |
 | 13 | — (no lens; owner-scoped) | 1 (P11.83) | 2 (P11.79 and P11.83, both in v74) | 0 new; open count fell 130 → 129 | **NO** (manifest CHANGED) | **v74** | **PASS** — both planted losses named, against `stock-analysis-v73.skill` |
+| 14 | **L5 · prose against code** | 2 (P11.84 owner-directed, P11.85 by the lens) | 2 (P11.85 by the lens, P11.82 on the owner's decision) | 1 (P11.84, remedy shape stated, reserved) | **NO** (1 net new OPEN; manifest CHANGED) | **v75** | **PASS** — both planted losses named, against `stock-analysis-v74.skill` |
 
 **What passes 1–4 found, verbatim from the calibration table this replaced:**
 
@@ -794,3 +797,54 @@ both sides. Suites: **1,427 checks across eleven files**, up from 1,420, all gre
 **Carried to pass 14:** **P11.82** (SERIOUS, reserved to the owner) — the lock's release rule
 assumes one landing per pass. **Pass 14 takes L5**, and it is the first pass since 8 to consume a
 lens.
+
+---
+
+## Pass 14 · v74 → v75 · LENS L5 — prose against code
+
+**The first lens consumed since pass 8.** Passes 9–13 were each scoped by the owner and spent none,
+which is why the cap moved to 40 in v72.
+
+**Negative control run FIRST**, against `stock-analysis-v74.skill`: **PASS** — C10 named Kenneth
+French removed from the registry, C14 named OPEN row P6.14 deleted.
+
+### What the lens asked, and what each sweep returned
+
+L5 is *for every callable the rulebook names, read the function*. Six sweeps, five clean — and the
+clean ones are what make the sixth a finding rather than an impression:
+
+| sweep | checked | live findings |
+|---|---|---|
+| prose names a callable or attribute the code does not define | 71 refs | **0** — the one hit, `sources.PRICE_BEARING_PAGES`, sits inside a P6.7 note already marking both halves *superseded* |
+| prose cites a raise code the code never emits | 43 tokens | **0** — all resolve through each module's `Raise(code)` helper, which prefixes `RAISE` |
+| documented call vs real signature | 122 calls | **0** — every flag was the prose convention `func()` meaning *the function*, not a call spec |
+| the 217b mandate table's own calls | 19 calls | **0** — every one resolves, every argument list compatible |
+| docstring claims a raise the body lacks | 54 functions | **0** — every flag was a claim about a helper or a caller, not about itself |
+| **C5-mandated calls named nowhere in the rulebook** | 39 mandated | **10 — P11.85** |
+
+### Found / fixed / carried
+
+**Found 2 · fixed 2 · carried 1.** P11.85 found by the lens and closed in this release; P11.84
+registered on the owner's instruction and carried OPEN with its remedy shape stated; P11.82 closed
+on the owner's decision. The two counts differ because one of the closures was not one of the
+finds.
+
+**Carried, with the next step named so pass 15 does not re-derive it:** **P11.84** — draft the
+pinned override table, the memo sentence and the tests; **populate no row**, because the table is a
+pinned construction under §5 and the first row should be written from a real incident rather than
+invented ahead of one.
+
+### Close
+
+Pass 14 is **NOT CLEAN**, on two conditions of four: **+1 net new OPEN row** (P11.84, registered by
+instruction) and the manifest against v74 says **CHANGED** — three paths, `SKILL.md`,
+`pipeline/defects.py` and `pipeline/test_regression.py`, which is this pass's work and nothing
+else, with both manifests 82 lines and 4,386 bytes rather than 0 (P11.81). `release.sh v75 .`
+succeeded at sha256 `f2be10091a863027` and `shipcheck.sh` passes — 83 files + 9 directories = 92
+entries, identical on both sides. Suites: **1,431 checks across eleven files**, up from 1,427, all
+green.
+
+**THE LOCK IS RELEASED HERE, AS A STEP** — the first pass to close under the rule it just recorded.
+This pass landed once, so the distinction cost nothing; it exists for the pass that does not.
+
+**Next pass takes L6 · the gate auditing itself.**
