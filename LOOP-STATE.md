@@ -8,7 +8,7 @@ broken, and the break is reported. It is released by setting it back to exactly 
 in the same commit that carries the `Automerge: pass-closed` trailer, so a closed pass cannot land
 on `main` still holding it. **P11.77.**
 
-IN FLIGHT: claude/stock-analysis-lock-maintenance-3smwua | version v71 | claimed 2026-09-01T05:59:44Z | lens none
+IN FLIGHT: none
 
     the grammar, indented so it is documentation and not a claim:
       IN FLIGHT: <branch> | version <vNN> | claimed <UTC ISO8601> | lens <Ln>
@@ -482,3 +482,83 @@ CHANGED. `release.sh v70 .` succeeded and `shipcheck.sh` passes, which are the o
 four conditions. Suites: **1,367 checks across eleven files**, up from 1,354, all green.
 
 **Next pass still takes L5** — pass 10 consumed no lens either.
+
+---
+
+## Pass 11 · v70 → v71 · NO LENS — maintenance, scope fixed by the owner
+
+**Found 2 · fixed 2 · carried 0.** Negative control run FIRST and it bit, against
+`stock-analysis-v70.skill`: C10 caught Kenneth French removed from the registry and C14 caught
+OPEN row P6.14 deleted. Scope was the concurrency lock and this file's reconciliation; nothing was
+audited, nothing was ported.
+
+**§0 could not run against `origin/main`, and that is the honest record of this pass's start.**
+`main` predates the block, so `scripts/passlock.sh claim` REFUSES there by design rather than
+reading an absent lock as a free one. The manual equivalent was performed — `origin/main`'s
+`LOOP-STATE.md` was fetched and read, and it carried no `IN FLIGHT` line — and the lock was then
+taken on this branch. **No stale lock was broken.** From v71 forward `main` carries the block and
+§0 runs for real.
+
+**P11.77 (BLOCKING, FIXED v71) — two legs could claim the same version number.** Every pass
+derived its version from `origin/main` at pass start and nothing re-checked it. C7 compares the
+package name to the header, so both legs pass. C8 proves package↔tree identity for whatever
+package it is handed, so both pass. C11 diffs against the predecessor *beside* the package, which
+for each leg is its own tree's. And `shipcheck.sh` compares the committed package to a rebuild from
+HEAD, which **agree** after a bad fast-forward, because the surviving pair is consistent and the
+losing leg's rows are gone with nothing on the tree to name the loss. **It already happened:**
+`claude/stoic-sagan-cwfaen` at `8a676f8f` committed a `stock-analysis-v69.skill` hashing
+`966e3d3b465634f0` with 291 register rows against the landing leg's `8fa3a010146b4377` with 294 —
+and pass 8's 72 rows are on `main` with all 72 still OPEN, because the leg that fixed them never
+merged. Three limbs: the column-zero `IN FLIGHT` claim above, released with the pass-closed
+trailer; §0's stop rule ahead of the negative control; and the version re-derived from
+`origin/main` immediately before `release.sh` and again immediately before this commit.
+
+**Proven end to end against a real remote ref**, on a separate branch, never against `main`: a
+planted fresh claim gave `PASSLOCK: STOP — pass not run — lock held by
+claude/other-leg-holding-the-lock since 2026-09-01T06:00:01Z (0.00h ago…)` at exit 0, and exit 3
+under `--require-free`; the same claim stamped seven hours back gave `PASSLOCK: PROCEED — stale
+lock broken … 7.00h ago, past the 6h threshold`; and the real `origin/main` gave
+`PASSLOCK: REFUSED … carries no line beginning 'IN FLIGHT:'`. The plant was reverted in content;
+the branch's ref could not be deleted, because this environment answers a delete-ref push with
+HTTP 403.
+
+**P11.78 (BLOCKING, FIXED v71) — outside the stated scope, and repaired because the pass could not
+close without it.** `_month_file_covers`' escape — *fetched after the month closed, so it cannot
+grow again* — was applied to the file `_download` had just written, which `os.replace` stamps with
+*now*. So at the post-re-fetch site v66/P9.9 added for exactly that payload, the limb fired for
+every as-of whose month had closed and a re-fetch that came back **still short** was served instead
+of raising. **v70's tree passed `test_datalayer` 243/243 on 2026-08-31 and the same tree failed
+241/243 on 2026-09-01, with no commit between them** — `main` stopped building on a calendar
+rollover, and `release.sh` aborts on a failing suite, so no version could be built on any branch
+through the only sanctioned path. Registered before it was fixed. One parameter at one call site;
+the first call keeps both limbs, because there the mtime is another run's.
+
+**P11.76's values half is closed and its reserved half is not, so the row stays OPEN.** What each
+field was and what it is now:
+
+| field | was | is |
+|---|---|---|
+| `IN FLIGHT` | *absent* | one column-zero line; `none` at rest |
+| `CURRENT VERSION` | `v70` | `v71` |
+| `PASSES COMPLETED` | prose standing in for the `3` it had read since v63 | `11`, the pass table's row count, with the twin-blind question marked **pending owner decision** |
+| `LENSES USED` | L1–L4, but L4 only inside a note saying this line had not recorded it | one lens per line with the pass that consumed it; L5–L8 named unused |
+| pass table | one row (pass 5), plus a second five-row table elsewhere and one-row tables inside the pass 6 and 7 sections | one table, eleven rows, one per pass |
+| pass 8 | **no section at all** | reconstructed from the register and `main`'s history |
+| "Still open at v64" / "at v66" | two stale snapshots, 19 and 27 rows, disagreeing with each other and the register | one section computed from the register; all 44 ids they named verified present first |
+| empty duplicate `## Pass log` | present, between the two snapshots | removed |
+| `<!-- automerge gate verification -->` | two leftover comments | removed |
+
+**Not decided, and it is the owner's:** whether pass 5's twin-blind legs are ONE pass or TWO. One
+gives 11 completed and the table's numbering, which is what this file and `defects.py`'s PART
+headers were written in. Two gives 12, makes every later pass number one low, and would put the
+loop at its own hard stop with §7's "set `STATUS: DONE` at pass 12 regardless" already binding.
+
+Pass 11 is **NOT CLEAN**, on one condition of four: the manifest against v70 says CHANGED — nine
+lines over five paths, `pipeline/defects.py`, `pipeline/test_datalayer.py`,
+`pipeline/test_regression.py`, `scripts/macro.py` and the new `scripts/passlock.sh`, which is this
+pass's work and nothing else. It added **zero net new OPEN rows** (128 before, 128 after; both new
+rows close FIXED), `release.sh v71 .` succeeded at sha256 `dc07f330734a922a`, and `shipcheck.sh`
+passes — 83 files + 9 directories = 92 entries, identical on both sides. Suites: **1,404 checks
+across eleven files**, up from 1,367, all green.
+
+**Next pass still takes L5** — pass 11 consumed no lens either.

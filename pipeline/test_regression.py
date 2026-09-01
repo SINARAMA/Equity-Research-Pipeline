@@ -2559,8 +2559,17 @@ if os.path.exists(_LS):
     ok("L4 (cross-rule contradiction, pass 8)" in _ls,
        "P11.76 and LENSES USED records L4, which pass 9 had to read off defects.py's PART 11 "
        "header because this line had not recorded it")
-    ok("automerge gate verification" not in _ls,
-       "P11.76 and the leftover automerge-verification comments are gone")
+    # THE COMMENTS, not the phrase. The first cut of this banned the substring, and the pass 11
+    # section that records their removal names them — so the file describing the fix failed the
+    # check enforcing it. That is P11.60's hazard (a defect quoted verbatim in the note that
+    # closes it is a live statement of the wrong thing) and the answer is the same one the
+    # column-0 IN FLIGHT anchor and the whole-line automerge trailer both use: match the FORM,
+    # so the corpus stays free to talk about it.
+    _stray = [l for l in _ls.split("\n")
+              if l.lstrip().startswith("<!--") and "automerge gate verification" in l]
+    ok(not _stray,
+       "P11.76 and the leftover automerge-verification comments are gone — as COMMENTS; naming "
+       "them in prose is how a pass records what it removed", str(_stray)[:160])
     # HEADINGS, counted at column 0 — not mentions. The prose above refers to `## Pass log`
     # by name twice, and a substring count would read those references as second sections,
     # which is the same defect the column-0 anchor on the IN FLIGHT line exists to avoid.
