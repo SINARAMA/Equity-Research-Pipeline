@@ -76,8 +76,16 @@ Do not start a pass.
 A gate is only worth what it catches. Prove it still bites before you trust a word it says.
 
 ```bash
-scripts/negative_control.sh
+bash scripts/negative_control.sh          # `bash` explicitly — P11.81, and see below
 ```
+
+**Read the OUTPUT, never the exit code alone (v72 / P11.81).** This script shipped mode 100644,
+so `scripts/negative_control.sh` exited **126 Permission denied** — non-zero, printing nothing,
+having planted nothing and deleted nothing. The criterion below is *the gate MUST FAIL*, so a
+caller testing only for non-zero reads a control that never ran as a control that bit. **A canary
+that looks like evidence and is not is the very thing this step exists to catch, one layer down.**
+The verdict is the line `PASS — the gate caught BOTH planted losses`; anything else, including
+silence, is a control that did not run.
 
 It deletes Kenneth French from `pipeline/sources.py` in a scratch copy — the exact loss the owner
 caught by hand in v53, which passed the entire v59 gate clean — rebuilds, and runs the gate.
@@ -174,14 +182,25 @@ sys.path.insert(0,'pipeline'); import defects as X
 op=[d for d in X.DEFECTS if d['status']=='OPEN']
 print(f"tracked={len(X.DEFECTS)} open={len(op)} blocking_open={sum(1 for d in op if d['severity']=='BLOCKING')}")
 PY
-scripts/manifest.sh stock-analysis-vNN.skill   > /tmp/new.man
-scripts/manifest.sh stock-analysis-vPREV.skill > /tmp/prev.man
-diff /tmp/prev.man /tmp/new.man && echo "MATERIALLY IDENTICAL" || echo "CHANGED"
+# v72 / P11.81. `bash` EXPLICITLY, and the two manifests are PROVEN NON-EMPTY before they are
+# compared. manifest.sh, negative_control.sh and release.sh shipped mode 100644 while passlock.sh
+# and shipcheck.sh shipped 100755, so the form this recipe used to prescribe — `scripts/manifest.sh
+# ... > /tmp/new.man` — exited 126 Permission denied, `>` redirects STDOUT ONLY so both files were
+# created EMPTY, and `diff` of two empty files succeeds: the recipe printed MATERIALLY IDENTICAL,
+# the owner's stop condition, off a comparison that examined zero files. Measured on the v72 build:
+# the prescribed form printed MATERIALLY IDENTICAL from 0 bytes and 0 bytes while the real answer
+# was CHANGED over three paths. That is C10's seven-release PASS (P1.1) arriving in the CLEAN
+# definition. The mode bits are fixed; `bash` and this guard are what make it stay fixed.
+bash scripts/manifest.sh stock-analysis-vNN.skill   > /tmp/new.man
+bash scripts/manifest.sh stock-analysis-vPREV.skill > /tmp/prev.man
+if [ ! -s /tmp/new.man ] || [ ! -s /tmp/prev.man ]; then
+  echo "REFUSED: a manifest is EMPTY, so it did not run — this is NOT MATERIALLY IDENTICAL (220)"
+elif diff /tmp/prev.man /tmp/new.man; then echo "MATERIALLY IDENTICAL"; else echo "CHANGED"; fi
 
 # v69 / P11.74 — DOES THE ARTIFACT YOU JUST COMMITTED MATCH THE TREE YOU JUST COMMITTED?
 # Run this LAST, after release.sh has written the package and after every tree edit is in.
 # It rebuilds the newest committed .skill from the tree at HEAD and compares entry by entry.
-scripts/shipcheck.sh
+bash scripts/shipcheck.sh
 ```
 
 A pass is **CLEAN** when all four hold:

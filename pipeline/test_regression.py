@@ -2663,5 +2663,44 @@ if os.path.exists(_LS):
 else:
     ok(True, "P11.77 LOOP-STATE.md is not packaged — not readable from an extracted package")
 
+
+print("\n-- v72 / P11.81: A CHECK THAT DID NOT RUN MAY NOT RETURN THE CLEAN VERDICT")
+# manifest.sh, negative_control.sh and release.sh shipped mode 100644 while passlock.sh and
+# shipcheck.sh shipped 100755, so `scripts/manifest.sh ... > /tmp/new.man` — the form section 7
+# prescribed — exited 126 Permission denied. `>` redirects STDOUT ONLY, so both manifests were
+# created EMPTY and `diff` of two empty files SUCCEEDS: the recipe printed MATERIALLY IDENTICAL,
+# which is the owner's stop condition, off a comparison of nothing. P1.1's class (C10 printing
+# PASS for seven releases on an empty denominator) arriving in the CLEAN definition itself.
+_MODE_SCRIPTS = ["manifest.sh", "negative_control.sh", "release.sh", "passlock.sh", "shipcheck.sh"]
+_notx = [f for f in _MODE_SCRIPTS
+         if os.path.exists(os.path.join(HERE, "scripts", f))
+         and not (os.stat(os.path.join(HERE, "scripts", f)).st_mode & 0o111)]
+ok(not _notx,
+   "P11.81 every script in scripts/ is EXECUTABLE — three of the five were not, so the "
+   "invocation form every prose surface prescribes exited 126 and the manifest comparison "
+   "returned MATERIALLY IDENTICAL from two empty files", str(_notx))
+
+# THE RECIPE MUST DEFEND ITSELF, because a mode bit does not survive every checkout, copy or
+# archive and the CLEAN verdict may not depend on one. `bash` makes the invocation
+# mode-independent; the emptiness guard makes a manifest that produced nothing a REFUSAL rather
+# than an agreement. Both, not either: this is the same doctrine as sources.failed() raising.
+if os.path.exists(_AL):
+    _al81 = open(_AL, encoding="utf-8").read()
+    ok("bash scripts/manifest.sh" in _al81 and "bash scripts/negative_control.sh" in _al81
+       and "bash scripts/shipcheck.sh" in _al81,
+       "P11.81 and every script the loop prescribes is invoked through `bash`, so the recipe no "
+       "longer depends on a file mode at all")
+    ok('[ ! -s /tmp/new.man ] || [ ! -s /tmp/prev.man ]' in _al81
+       and "did not run" in _al81,
+       "P11.81 a manifest that did not run is not MATERIALLY IDENTICAL — the recipe REFUSES an "
+       "empty manifest instead of agreeing with it (220)")
+    ok("Read the OUTPUT, never the exit code alone" in _al81,
+       "P11.81 and section 1 says how to read the negative control: its criterion is THE GATE "
+       "MUST FAIL, so a 126 that planted nothing reads as the control biting to any caller "
+       "testing only for non-zero")
+else:
+    ok(True, "P11.81 .claude/skills/audit-loop/SKILL.md is not packaged — not readable from an "
+             "extracted package, and asserting nothing beats asserting vacuously")
+
 print(f"\n  test_regression: {P}/{P+F}")
 sys.exit(1 if F else 0)

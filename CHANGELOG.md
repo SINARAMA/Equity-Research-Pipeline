@@ -1,6 +1,165 @@
 # v17 — 2026-08-25 — The owner-delivery build (ADBE session; owner-set preferences)
 
 
+## v72 — 2026-09-01 · The merge gate was run from the branch it was gating
+
+**Pass 12, maintenance — the last maintenance pass. Scope fixed by the owner:** record two
+decisions that are his, determine whether P11.78 was scoped too narrowly, and close the hole where
+the merge gate gates itself. No lens; pass 13 takes L5 and resumes auditing the skill.
+
+**P11.79 (BLOCKING, OPEN) — P11.78 was scoped as a build fix and the same escape is live one call
+site up, where it is silent instead of loud.** `_month_file_covers`' second limb reads *fetched
+after the month closed, so it cannot grow again*, which is evidence only about a file some
+EARLIER run wrote. v71 established that `_download`'s `os.replace()` stamps the file with *now*
+and disarmed the limb at `treasury_series`' post-re-fetch `still` site. **But the write
+persists.** The mtime it left is read by the NEXT run at the FIRST site — the cache gate before
+`_download` — where the limb is still armed, and there a short payload is not merely served
+without a re-test: it is served **with no re-fetch and no raise at all**.
+
+Reproduced in this clone on 2026-09-01, curl stubbed to return the same short body, cache
+`ust_202608.xml` stopping 2026-08-04 stamped 2026-08-05:
+
+```
+run 1: RAISED MacroRaise code=macro.treasury_cache_stale   fetches=1  mtime=2026-09-01
+run 2: RETURNED ('2026-08-04', 4.21)                       fetches=1  mtime=2026-09-01
+run 3: RETURNED ('2026-08-04', 4.21)                       fetches=1  mtime=2026-09-01
+```
+
+**The raise's own remediation text is the trigger.** It says *"Either treasury.gov has not
+published through that date yet (re-run after it does)"* — and the re-run is the run that reads
+the file the raise left behind as final and serves it silently. So v71 did not eliminate the
+escape; it moved it from run 1 to run 2 and took the raise off it.
+
+**It is the live analysis path, not the harness.** `_month_file_covers` ← `treasury_series` (both
+sites, unconditionally once the cache exists) ← `treasury_10y(as_of)` at `macro.py:351`, and again
+at `:353` for the prior-month fallback ← the `risk_free` field pinned in `pipeline/sources.py:275`
+to provider `treasury`, phase `pre_lock` ← `data-sources.md` row 14, *CORE (auto-fetched, no user
+action)* ← `valuation.md` §5's Ke build-up ← `f1_engine.py:195`
+`ke = rf + beta*erp + crp + size + illiq` ← every DCF and both exit ladders. **An incomplete month
+of macro data can reach a valuation**, on every run after the first, with no raise for
+`interventions.Handler` to route and nothing in the memo to say a stale print date was used —
+the up-to-79bp of risk-free rate that P8.72 and P9.9 both price.
+
+**Registered and NOT fixed, deliberately.** The owner's instruction was to fix it here only if the
+repair is the same one-parameter change already made at the other site. It is not, on three
+counts: passing `mtime_is_evidence=False` at the first site would leave the flag with no caller
+passing `True`, making the limb unreachable and the parameter a deletion wearing a parameter's
+clothes; it would contradict a green assertion in `pipeline/test_datalayer.py` that plants a
+COMPLETE August file stamped 2026-09-02 with every fetch failing and requires the cached answer;
+and it would reverse a decision recorded in P11.78's own note — *narrowing it everywhere would
+re-fetch a complete backtest month forever, which is the limb's whole purpose*. The real repair is
+a different shape: the mtime is being asked to carry provenance it does not have. The row names
+three candidate routes and says none of them is one parameter.
+
+**P11.80 (BLOCKING, FIXED v73) — `automerge.yml` gated itself.** For `push` events GitHub runs the
+workflow file **from the pushed ref**, so a branch that edited or deleted the `shipcheck` step in
+its own copy merged without it. The guard could be removed by the thing it guards. Nothing else
+watched the file: it is not packaged, so C8, C11 and C14 never see it, and the suite checks
+asserting its content skip when run from an extracted package. Same class as P11.75, one level up.
+
+**Closed with `workflow_run`, which runs the workflow file from the DEFAULT BRANCH.** The file is
+split in two:
+
+* `.github/workflows/automerge-trigger.yml` — `on: push` to `claude/**` and `proof/**`. It does
+  as little as it is possible to do, because everything it does is attacker-controlled. It has
+  `permissions: {}`, runs nothing from the repository, and does not check the tree out.
+* `.github/workflows/automerge.yml` — `on: workflow_run` of that trigger, `types: [completed]`.
+  It performs **all** verification itself and **does not trust the triggering run's conclusion**:
+  it checks out `main`, fetches `github.event.workflow_run.head_sha`, verifies the
+  `Automerge: pass-closed` trailer with the existing whole-line `grep -qxF` (now read off the
+  commit with `git log` rather than out of the event payload, so the message never enters a shell
+  or an environment variable), runs `shipcheck.sh` against that branch tree as its own **named
+  step**, and only then merges. The `automerge-to-main` concurrency group and the post-merge
+  verification limb on `main` are unchanged.
+
+**It is fail-closed.** `workflow_run` fires on RUNS of the named workflow. A branch that deletes
+`automerge-trigger.yml` creates no such run, so the handler is never woken and nothing is merged;
+a branch that renames it is the same case, because `workflows:` matches on the workflow's `name:`
+as resolved on the default branch. The only power a branch has over its own trigger is to refuse
+itself a merge.
+
+**This pass necessarily landed v72 through the OLD path.** `workflow_run` fires only for handlers
+already present on the default branch, so the handler gates everything from the NEXT push onward,
+not the push that installs it. That is why P11.80 closes in **v73** and not here: the row could
+not be flipped to FIXED until the tampering proof had actually run against `main`'s handler, and
+that proof could not run until v72 had landed. v72 ships the split with the row still OPEN; v73
+ships the flip with the two run URLs as its passes-after evidence. **No version number is
+reused** — §7 refuses that, and rebuilding v72 twice with different contents is P11.77's own
+failure mode taken sequentially.
+
+**Two owner decisions recorded, and neither taken here.**
+
+* **Pass 5's twin-blind pair counts as ONE pass, so `PASSES COMPLETED` is 11.** One lens consumed
+  (L1) and one release attempted. Two legs over one lens is one pass run twice for agreement,
+  which is what twin-blind is; counting it as two would spend a lens the audit never spent and
+  make every later pass number in `LOOP-STATE.md` and in `pipeline/defects.py`'s PART headers one
+  low. The pending marker is removed and nothing renumbers.
+* **The pass cap is raised from 12 to 40.** The terminator is unchanged and is not the cap: two
+  consecutive CLEAN passes under different lenses. The cap is counted in passes while the
+  terminator is counted in lenses, so every pass that spends no lens walks the cap toward its stop
+  without moving the terminator — four of the first twelve were exactly that, so 12 could have
+  ended the audit with four of the eight lenses never run.
+
+**P11.81 (BLOCKING, FIXED v72) — the third of the four CLEAN conditions returned the CLEAN
+verdict when its script did not run at all.** Found by running §7 rather than by reading it: this
+pass ran its own manifest step, got `MATERIALLY IDENTICAL`, and the number was wrong.
+
+`manifest.sh`, `negative_control.sh` and `release.sh` ship mode `100644` in git while
+`passlock.sh` and `shipcheck.sh` ship `100755`. So the invocation form every prose surface
+prescribes — `scripts/manifest.sh …` — exits **126 Permission denied**. §7's recipe redirects
+with `>`, which redirects **stdout only**, so the diagnostic goes to the terminal and *both
+manifests are created empty*; `diff` of two empty files succeeds; the recipe prints
+**MATERIALLY IDENTICAL**. Measured on the v72 build:
+
+```
+prescribed form : new.man 0 bytes, prev.man 0 bytes  ->  MATERIALLY IDENTICAL
+actually run    : 82 lines each                      ->  CHANGED
+                  SKILL.md · pipeline/defects.py · pipeline/test_regression.py
+```
+
+That is P1.1's class exactly — C10 printed PASS for seven releases because its denominator was
+empty and nobody asked whether it had run — arriving in **the owner's own stop condition**, whose
+whole purpose is to say *we fixed nothing in this version; it is the same as the previous one*. A
+pass could be declared CLEAN on a comparison that examined zero files. The negative control fails
+the same way and is worse for it: §1's criterion is *the gate MUST FAIL*, so a 126 that planted
+nothing, deleted nothing and printed nothing reads, to any caller testing only for non-zero, as
+the control biting. **CI was never affected** — `.github/workflows/automerge.yml` already invokes
+all three as `bash scripts/…`, which is why eleven releases of green said nothing about this.
+
+**Fixed in two limbs, because a mode bit is not a repair on its own** — it does not survive every
+checkout, copy or archive, and the CLEAN verdict may not depend on one. The three scripts go
+`100644 → 100755`; and §§1, 6 and 7 invoke every script through `bash`, §7's manifest step
+**REFUSES an empty manifest** instead of diffing two of them and agreeing, and §1 gains the
+reading rule for the negative control: the verdict is the line *PASS — the gate caught BOTH
+planted losses*, never the exit code alone.
+
+**Suites: 1,419 checks across eleven files, up from 1,404, all green.** Fails-before/passes-after
+on P11.80: `test_regression` **240/247** with both workflow files at their v71 state, **246/247**
+with the handler split in and the trigger still absent — the fail-closed assertion firing by name
+— and **250/250** with both in place. On P11.81, one limb at a time: **250/254** with the modes
+back at `100644` and §7's recipe at its original, **251/254** with the modes fixed and the recipe
+still original, **254/254** with both.
+
+**P11.82 (SERIOUS, OPEN, reserved to the owner) — the lock's release rule assumes one landing
+per pass.** §0 releases the `IN FLIGHT` claim in the same commit that carries the trailer, which
+is sound while a pass closes once. P11.80's fix is a `workflow_run` handler, and `workflow_run`
+fires only for handlers already on the default branch, so its proof runs cannot exist until it has
+landed and its row cannot be flipped until a second landing. Obeying §0 literally would put
+`IN FLIGHT: none` on `main` while this pass still holds v73 — and `passlock.sh version` derives the
+next free version from `main`'s `.skill` files, so a second leg starting in that window computes
+the same `vNN`. **That is P11.77, re-opened by the rule written to close it.** What this pass did:
+the v72 commit carries the trailer *and* an advanced claim (`version v73`), because a truthful
+claim is the safer failure and a claim left standing by a dead session is broken after six hours
+by §0's own threshold; the v73 commit carries `IN FLIGHT: none`. **The repair is a rule change and
+therefore the owner's** — either §0 releases on the pass's *last* trailer commit and says how a
+reader knows which that is, or a pass may land only once and this class of fix must be split
+across two passes. Both are defensible and the corpus gives no measured cost to break the tie,
+which is §5's own test for a decision a pass may not take.
+
+**The manifest verdict for v72 is CHANGED**, over `SKILL.md`, `pipeline/defects.py` and
+`pipeline/test_regression.py` — this pass's work and nothing else. **Register: 381 tracked · 250
+FIXED · 131 OPEN · 18 BLOCKING.**
+
 ## v71 — 2026-09-01 · Two legs could claim the same version number
 
 **Pass 11, maintenance. Scope fixed by the owner:** the concurrency lock and the LOOP-STATE

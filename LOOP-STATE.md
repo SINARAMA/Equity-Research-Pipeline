@@ -8,15 +8,15 @@ broken, and the break is reported. It is released by setting it back to exactly 
 in the same commit that carries the `Automerge: pass-closed` trailer, so a closed pass cannot land
 on `main` still holding it. **P11.77.**
 
-IN FLIGHT: none
+IN FLIGHT: claude/stock-analysis-pass-12-xx96il | version v73 | claimed 2026-09-01T07:12:37Z | lens none
 
     the grammar, indented so it is documentation and not a claim:
       IN FLIGHT: <branch> | version <vNN> | claimed <UTC ISO8601> | lens <Ln>
       IN FLIGHT: none
 
     STATUS: RUNNING
-    CURRENT VERSION: v71
-    PASSES COMPLETED: 11 — the row count of the pass table below, which is now the one
+    CURRENT VERSION: v72
+    PASSES COMPLETED: 12 — the row count of the pass table below, which is now the one
                  authoritative table. It read 3 from v63 until pass 11 reconciled it (P11.76);
                  three surfaces carried three answers and none of them was 11.
                  **DECIDED BY THE OWNER IN v72, AND THE PENDING MARKER IS GONE:** pass 5 ran
@@ -28,8 +28,9 @@ IN FLIGHT: none
                  that was run twice for agreement, which is what twin-blind IS; counting it as
                  two would spend a lens the audit never spent and would make every later pass
                  number in this file and in `pipeline/defects.py`'s PART headers one low. So
-                 the loop has completed **11**, in the numbering both surfaces were already
-                 written in, and no renumbering is owed anywhere.
+                 the loop has completed **11** through pass 11, in the numbering both surfaces
+                 were already written in, and no renumbering is owed anywhere. This field is the
+                 pass table's row count and now reads **12**, pass 12 being this one.
     CONSECUTIVE CLEAN PASSES: 0
     LENSES USED: L1 (arithmetic and units, pass 5)
                  L2 (failure modes and silent defaults, pass 6)
@@ -38,7 +39,9 @@ IN FLIGHT: none
                  — one lens per line, and each on ONE line, because the check that reads this
                  field matches the lens against the pass that consumed it and a wrap between
                  them is a match that silently stops binding.
-                 Passes 9, 10 and 11 consumed NO lens: the owner fixed each one's scope.
+                 Passes 9, 10, 11 and 12 consumed NO lens: the owner fixed each one's scope.
+                 Four passes of twelve spending no lens is why the cap moved to 40 in v72 — the
+                 cap counts passes and the terminator counts lenses.
                  **Unused: L5, L6, L7, L8. The next pass takes L5.**
 
 Two consecutive CLEAN passes under **different** lenses ends the loop. One is not evidence — a
@@ -83,11 +86,12 @@ verbatim beneath it, so nothing it said has been dropped.
 `companyfacts` evidence so the gate runs offline, v66 made the gate run in CI. The pass table's
 "version built" column records what each pass shipped, not every release.
 
-## Still open at v71 — computed from `pipeline/defects.py`, never asserted
+## Still open at v72 — computed from `pipeline/defects.py`, never asserted
 
-**377 tracked · 249 FIXED, each naming a test that carries its probe · 128 OPEN · 16 of those
-BLOCKING** — the same 128 and the same 16 the pass opened with, because both of its new rows
-close FIXED in the same release.
+**381 tracked · 250 FIXED, each naming a test that carries its probe · 131 OPEN · 18 of those
+BLOCKING.** Pass 12 registered four rows and closed one in v72: **+3 net new OPEN**, which is
+why it is not CLEAN. P11.80 closes in **v73**, because its passes-after evidence is two CI runs
+that could not exist until v72 had landed.
 
 This section replaces two stale snapshots — "Still open at v64" (19 rows) and "Still open at v66 —
 27 rows" — which disagreed with each other and with the register, and an empty duplicate
@@ -108,10 +112,12 @@ print('open by severity:',dict(Counter(d['severity'] for d in op)))
 print('BLOCKING open:',[d['id'] for d in op if d['severity']=='BLOCKING'])"
 ```
 
-**The 16 BLOCKING open at v71:** P7.3 · P7.10 · P8.19 · P8.21 · P10.22 · P11.1 · P11.18 · P11.19 ·
-P11.20 · P11.32 · P11.39 · P11.40 · P11.47 · P11.48 · P11.49 · P11.73. **Ten of the sixteen are
-pass 8's**, which registered 72 rows on `main` and landed none of its fixes there — see the pass 8
-section below, and P11.77.
+**The 18 BLOCKING open at v72:** P7.3 · P7.10 · P8.19 · P8.21 · P10.22 · P11.1 · P11.18 · P11.19 ·
+P11.20 · P11.32 · P11.39 · P11.40 · P11.47 · P11.48 · P11.49 · P11.73 · **P11.79** · **P11.80**.
+**Ten of the eighteen are pass 8's**, which registered 72 rows on `main` and landed none of its
+fixes there — see the pass 8 section below, and P11.77. **P11.79 is the one to read first:** it is
+a live data-correctness escape on the risk-free rate, it is not fixed, and pass 13 inherits it
+with the reproduction already measured.
 
 **Reserved to the owner, not decided here:** P6.14 (the 52-week diagnostic), P7.3, P7.10,
 P8.65 (V4's half-a-tick-total against V5's half-a-tick-per-field — and note its motivating
@@ -132,7 +138,7 @@ P10.31 and P10.40. Those lists stand where they were written.
 _(append one row per pass: number · lens · found · fixed · carried · CLEAN? · version built ·
 negative control result)_
 
-**Eleven rows, one per pass, and `PASSES COMPLETED` above is this count.** Passes 1–4 predate the
+**Twelve rows, one per pass, and `PASSES COMPLETED` above is this count.** Passes 1–4 predate the
 lens rotation, the CLEAN definition and the negative control, so those columns read `—` rather than
 a value invented for them; their notes are kept verbatim below the table.
 
@@ -149,6 +155,7 @@ a value invented for them; their notes are kept verbatim below the table.
 | 9 | — (no lens; owner-scoped) | 1 | 1 | 0 | **NO** (manifest CHANGED) | **v69** | **PASS** |
 | 10 | — (no lens; owner-scoped) | 2 | 1 | 1 (P11.76) | **NO** (manifest CHANGED) | **v70** | **PASS** |
 | 11 | — (no lens; owner-scoped) | 2 | 2 | 0 | **NO** (manifest CHANGED) | **v71** | **PASS** |
+| 12 | — (no lens; owner-scoped) | 4 | 1 in v72 (P11.81) + 1 in v73 (P11.80) | 2 (P11.79 BLOCKING and P11.82, both reserved to pass 13) | **NO** (3 net new OPEN; manifest CHANGED) | **v72**, then **v73** for P11.80's proof | **PASS** — both planted losses named, against `stock-analysis-v71.skill` |
 
 **What passes 1–4 found, verbatim from the calibration table this replaced:**
 
@@ -576,3 +583,87 @@ passes — 83 files + 9 directories = 92 entries, identical on both sides. Suite
 across eleven files**, up from 1,367, all green.
 
 **Next pass still takes L5** — pass 11 consumed no lens either.
+
+---
+
+## Pass 12 · v71 → v72 (→ v73) · NO LENS — maintenance, scope fixed by the owner
+
+**The last maintenance pass.** Pass 13 takes **L5** and resumes auditing the skill itself. Scope:
+record two decisions that are the owner's, determine whether P11.78 was scoped too narrowly, and
+close the hole where the merge gate gates itself.
+
+**Negative control run FIRST, before anything was audited or edited**, against
+`stock-analysis-v71.skill`: **PASS** — C10 named Kenneth French removed from the registry and C14
+named OPEN row P6.14 deleted. Both planted losses caught by name.
+
+### The two owner decisions — carried out, not taken
+
+**Pass 5's twin-blind pair is ONE pass. `PASSES COMPLETED` stays 11 through pass 11.** The reason
+is what a pass *consumes* and what it *produces*: one lens consumed (L1, arithmetic and units —
+both legs read the same corpus under it) and one release attempted. Two legs over one lens is one
+pass run twice for agreement, which is what twin-blind is. Counting it as two would spend a lens
+the audit never spent and make every later pass number in this file and in `pipeline/defects.py`'s
+PART headers one low. The pending marker is removed; nothing renumbers.
+
+**The pass cap is raised 12 → 40.** The terminator is unchanged and is not the cap: two
+consecutive CLEAN passes under different lenses. **Every location changed, and there is no check
+anywhere that reads the cap** — it is prose on two surfaces only:
+
+| where | what it said | what it says |
+|---|---|---|
+| `.claude/skills/audit-loop/SKILL.md` §7 | "Set `STATUS: DONE` also at pass 12 regardless… The cap is 12" | 40, with the reason stated: the cap counts passes, the terminator counts lenses |
+| `LOOP-STATE.md` header, terminator paragraph | "Hard stop at pass 12 regardless." | "Hard stop at pass 40 regardless." |
+| `LOOP-STATE.md` header, "the cap was 8" paragraph | "12 gives all eight room to run at least once" | the v72 raise and its reason |
+| `LOOP-STATE.md` header, `PASSES COMPLETED` | the twin-blind question, marked pending, naming the pass-12 stop | the owner's ruling, no marker |
+| `LOOP-STATE.md` pass 7 section | "the hard stop is pass 12" | kept as pass 7's own words, annotated: raised to 40 in v72, header carries the live value |
+| `LOOP-STATE.md` pass 11 section | "Not decided, and it is the owner's" | decided in v72, both rulings recorded |
+| `LOOP-STATE.md` reconciliation table | `PASSES COMPLETED` "marked pending owner decision" | settled in v72 — one pass |
+| `pipeline/defects.py` P11.76 `note` | the reserved half, stated as open | the owner's ruling appended |
+
+`pipeline/defects.py`'s P11.76 **claim** still reads "a hard stop at pass 12" and is left
+**verbatim**: it records the state the defect was found in, and a register that edits its own
+findings to match today cannot be read backwards. Nothing else in the corpus expresses the cap —
+no suite, no C-check, no script.
+
+### P11.79 — P11.78 was scoped too narrowly, and this is the finding of the pass
+
+Registered **BLOCKING, OPEN, and deliberately not fixed.** The full reproduction, the call chain
+and the reason the one-parameter fix does not apply are in the register row and in `CHANGELOG.md`
+§v72. In one line: `_download`'s write **persists**, so the mtime P11.78 disarmed at the
+post-re-fetch site is read by the *next* run at the *first* site, where the limb is still armed
+and where a short payload is served with **no re-fetch and no raise at all** — and the raise's own
+remediation text, *re-run after it does*, is what triggers it.
+
+### P11.80 — the merge gate was run from the branch it was gating
+
+Registered **BLOCKING, OPEN, before any fix**, in the owner's own words. Closed by splitting
+`.github/workflows/automerge.yml` into a `on: push` trigger that does nothing and an
+`on: workflow_run` handler that GitHub always runs from the **default branch**. **Fail-closed:**
+`workflow_run` fires on runs of the named workflow, so a branch that deletes or renames its
+trigger creates no run, wakes no handler and merges nothing.
+
+**v72 necessarily lands through the OLD path.** `workflow_run` fires only for handlers already on
+the default branch, so the handler gates everything from the *next* push onward, not the push that
+installs it. P11.80 therefore closes in **v73**, whose passes-after evidence is the two proof runs
+against `main`'s handler — they could not exist until v72 had landed. **No version number is
+reused:** rebuilding v72 twice with different contents is P11.77's failure mode taken
+sequentially, and §7 refuses it.
+
+### P11.81 — found by running §7, not by reading it
+
+The manifest step returned `MATERIALLY IDENTICAL` and the number was wrong: three of the five
+scripts shipped mode `100644`, so the prescribed invocation exited 126 and `>` created both
+manifests **empty**. Registered BLOCKING before the fix, closed in v72 in two limbs — the mode
+bits, and recipes that go through `bash` and **REFUSE an empty manifest**. Full account in
+`CHANGELOG.md` §v72.
+
+### Close
+
+Pass 12 is **NOT CLEAN**, on two conditions of four: **+3 net new OPEN rows** (128 → 131) and the
+manifest against v71 says **CHANGED** — three lines over three paths, `SKILL.md`,
+`pipeline/defects.py` and `pipeline/test_regression.py`, which is this pass's work and nothing
+else. `release.sh v72 .` succeeded at sha256 `06ba8c1e361bbfba` and `shipcheck.sh` passes — 83
+files + 9 directories = 92 entries, identical on both sides. Suites: **1,419 checks across eleven
+files**, up from 1,404, all green.
+
+**Next pass takes L5** — pass 12 consumed no lens either, and it is the last that will not.
