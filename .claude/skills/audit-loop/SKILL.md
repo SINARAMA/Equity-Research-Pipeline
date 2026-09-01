@@ -46,10 +46,21 @@ free: an absent, missing or malformed `IN FLIGHT` block **REFUSES** with exit 2 
 IN FLIGHT: <branch> | version <vNN> | claimed <UTC ISO8601> | lens <Ln>
 ```
 
-Exactly that grammar, or exactly `IN FLIGHT: none`. **It is released by setting it back to
-`IN FLIGHT: none` in the same commit that carries the `Automerge: pass-closed` trailer** — the
-same commit, so a closed pass cannot land while still holding the lock, and a pass that dies
-mid-flight leaves the claim standing until the 6-hour break clears it.
+Exactly that grammar, or exactly `IN FLIGHT: none`. **It is released by §7's EXPLICIT RELEASE
+STEP, at the close of the pass — never as a side effect of the trailer commit** (v75 / P11.82,
+the owner's decision). A pass that lands more than once **keeps `IN FLIGHT` set across every
+landing** and releases only when it is actually finished. A pass that dies mid-flight leaves the
+claim standing until the 6-hour break clears it.
+
+**Why the rule changed.** It used to read *released in the same commit that carries the trailer*,
+which is sound only while a pass closes once. Pass 12 could not: P11.80's fix was a
+`workflow_run` handler, and `workflow_run` fires only for handlers already on the default branch,
+so the proof runs that were its passes-after evidence could not exist until the fix had landed and
+the row could not be flipped until a **second** landing. Obeying the old rule literally would have
+written `IN FLIGHT: none` to `main` while the pass still held the next version number — and
+`scripts/passlock.sh version` derives that number from `main`'s `.skill` files, so a second leg
+starting in that window computes the SAME `vNN`. **That is P11.77, re-opened by the rule written
+to close it.** The release is now a step you perform, not a property of a commit.
 
 **The lock alone cannot prevent the collision, which is why §6 and §7 re-check the number.** A
 leg cannot write `IN FLIGHT` to `main` until it merges, so between two legs' pass starts the
@@ -237,10 +248,20 @@ the losing leg's rows are gone with nothing on the tree to name the loss. Merge 
 **rebuild at the next free number against the merged tree, re-run the gate and
 `scripts/shipcheck.sh`, then commit.**
 
-**Release the lock in the same commit that closes the pass.** Set `LOOP-STATE.md`'s block back to
-exactly `IN FLIGHT: none` in the commit carrying the `Automerge: pass-closed` trailer — the same
-commit, so a closed pass cannot land on `main` still holding the lock, and a pass that dies
-mid-flight leaves its claim standing until §0's 6-hour break clears it.
+**RELEASE THE LOCK — an explicit step, and the last thing the pass does to `LOOP-STATE.md`.**
+Set the block back to exactly `IN FLIGHT: none`. Do it **only when the pass is finished** — every
+landing done, every row flipped, every proof in hand — and put it in the closing commit as an act,
+not as a rule about which commit that is.
+
+**A pass that lands more than once keeps `IN FLIGHT` SET ACROSS EVERY LANDING** (v75 / P11.82).
+The intermediate landings carry the trailer too — they must, or they do not merge — and each one
+advances the claim to the version still to come rather than releasing it. Releasing at the first
+landing writes `IN FLIGHT: none` to `main` while this pass still holds the next number, and §6
+derives that number from `main`: a second leg starting in that window computes the same `vNN`,
+which is P11.77 exactly. **The claim is a statement about the pass, not about the commit.**
+
+A pass that dies mid-flight leaves its claim standing until §0's 6-hour break clears it, which is
+the case that rule was designed for and is unchanged.
 
 Append the pass to `LOOP-STATE.md`: number, lens, found, fixed, carried, CLEAN or NOT, version
 built, negative-control result. Commit everything, including `pipeline/defects.py` and

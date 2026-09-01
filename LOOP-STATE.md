@@ -4,11 +4,14 @@
 reads it with `grep -m1 '^IN FLIGHT:'`, so every statement of the grammar in this file is indented
 and can never be read as a claim. §0 of `.claude/skills/audit-loop/SKILL.md` runs before anything
 else in a pass and STOPS on another leg's claim under 6 hours old; a claim older than 6 hours is
-broken, and the break is reported. It is released by setting it back to exactly `IN FLIGHT: none`
-in the same commit that carries the `Automerge: pass-closed` trailer, so a closed pass cannot land
-on `main` still holding it. **P11.77.**
+broken, and the break is reported. It is released by §7's **explicit release step at the close of
+the pass**, never as a side effect of the trailer commit: a pass that lands more than once keeps
+this line SET across every landing, advancing it to the version still to come, and releases only
+when it is finished. Releasing at the first landing would write `IN FLIGHT: none` to `main` while
+the pass still held the next number, and §6 derives that number from `main` — which is P11.77
+re-opened by the rule written to close it. **P11.77 · P11.82.**
 
-IN FLIGHT: none
+IN FLIGHT: claude/stock-analysis-pass-12-xx96il | version v75 | claimed 2026-09-01T17:10:05Z | lens L5
 
     the grammar, indented so it is documentation and not a claim:
       IN FLIGHT: <branch> | version <vNN> | claimed <UTC ISO8601> | lens <Ln>

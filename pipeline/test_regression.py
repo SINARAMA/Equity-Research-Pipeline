@@ -2640,9 +2640,29 @@ if os.path.exists(_AL):
     ok(_i7 != -1 and "passlock.sh verify" in _al[_i7:],
        "P11.77 and section 7 re-checks it once more immediately before the final commit — the "
        "build takes minutes and another leg can land inside them")
-    ok("IN FLIGHT: none" in _al[_i7:] and "Automerge: pass-closed" in _al[_i7:],
-       "P11.77 and the lock is RELEASED in the same commit that carries the pass-closed trailer, "
-       "so a closed pass cannot land on main still holding it")
+    # v75 / P11.82, the owner's decision. This asserted the OLD rule — released in the same
+    # commit as the trailer — which is sound only while a pass closes once. Pass 12 landed twice
+    # (P11.80's workflow_run handler cannot be merged by itself, so its proof runs could not
+    # exist until it had landed), and obeying the old rule would have put `IN FLIGHT: none` on
+    # main while the pass still held v73, with §6 deriving the next number from main: P11.77,
+    # re-opened by the rule written to close it. The release is now an explicit step.
+    # THE OLD RULE'S ABSENCE, not a word's presence. The first cut of this asked whether
+    # "explicit" appeared anywhere in section 7 — and it did, in P11.81's unrelated "`bash`
+    # EXPLICITLY", so the check passed against the very text it was written to reject. That is
+    # this file's own recurring defect (match the FORM, never a mention) caught in the check
+    # written to close P11.82. The coupling is named exactly and must be GONE.
+    _OLD82 = "in the same commit that carries the `Automerge: pass-closed` trailer"
+    ok(_OLD82 not in _al,
+       "P11.82 the lock is released by an EXPLICIT STEP at the close of the pass — the old "
+       "coupling, releasing it in the commit that carries the trailer, appears nowhere in the "
+       "procedure any more", _al[_al.find(_OLD82) - 80:_al.find(_OLD82) + 80] if _OLD82 in _al else "")
+    ok("IN FLIGHT: none" in _al[_i7:],
+       "P11.82 and section 7 still names the value the release writes — an explicit step with no "
+       "stated target is a step a reader cannot perform")
+    ok("keeps `IN FLIGHT` SET ACROSS EVERY LANDING" in _al[_i7:],
+       "P11.82 and a pass that lands more than once KEEPS the claim across every landing — "
+       "releasing at the first one writes `none` to main while the pass still holds the next "
+       "version number, which is P11.77 exactly")
 else:
     ok(True, "P11.77 .claude/skills/audit-loop/SKILL.md is not packaged — not readable from an "
              "extracted package, and asserting nothing beats asserting vacuously")
