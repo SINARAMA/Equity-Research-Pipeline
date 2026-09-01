@@ -77,9 +77,9 @@ verbatim beneath it, so nothing it said has been dropped.
 
 ## Still open at v71 — computed from `pipeline/defects.py`, never asserted
 
-**376 tracked · 248 FIXED, each naming a test that carries its probe · 128 OPEN · 16 of those
-BLOCKING** — the same 128 and the same 16 the pass opened with, because its one new row closes
-FIXED in the same release.
+**377 tracked · 249 FIXED, each naming a test that carries its probe · 128 OPEN · 16 of those
+BLOCKING** — the same 128 and the same 16 the pass opened with, because both of its new rows
+close FIXED in the same release.
 
 This section replaces two stale snapshots — "Still open at v64" (19 rows) and "Still open at v66 —
 27 rows" — which disagreed with each other and with the register, and an empty duplicate
@@ -140,7 +140,7 @@ a value invented for them; their notes are kept verbatim below the table.
 | 8 | **L4 · cross-rule contradiction** | 72 registered on `main` (PART 11–11g) | **0 on `main`** | **72, all still OPEN** | **NO** | **v69 on `claude/stoic-sagan-cwfaen` — NEVER MERGED** | not recorded on `main` |
 | 9 | — (no lens; owner-scoped) | 1 | 1 | 0 | **NO** (manifest CHANGED) | **v69** | **PASS** |
 | 10 | — (no lens; owner-scoped) | 2 | 1 | 1 (P11.76) | **NO** (manifest CHANGED) | **v70** | **PASS** |
-| 11 | — (no lens; owner-scoped) | 1 | 1 | 0 | **NO** (manifest CHANGED) | **v71** | **PASS** |
+| 11 | — (no lens; owner-scoped) | 2 | 2 | 0 | **NO** (manifest CHANGED) | **v71** | **PASS** |
 
 **What passes 1–4 found, verbatim from the calibration table this replaced:**
 

@@ -73,9 +73,33 @@ twin-blind legs count as one pass or two. One gives eleven completed; two gives 
 every later pass number one low, and would put the loop at its own hard stop. Both readings are
 stated and the field is marked pending.
 
-**Weights unchanged: 0.70E + 0.30Q.** Register: 376 tracked · 248 FIXED, each naming a test that
-carries its probe · 128 OPEN, sixteen of them BLOCKING — the same counts the pass opened with, its
-one new row closing in the same release.
+**P11.78 (BLOCKING) — a clock bomb in the build, found by running it, and outside this pass's
+stated scope.** `_month_file_covers`' second limb reads *fetched after the month closed, so it
+cannot grow again* — evidence only when an earlier run set the mtime. `_download` writes a `.part`
+and `os.replace()`s it in, stamping the file with *now*, so at `treasury_series`' post-re-fetch
+`still` site — added by v66/P9.9 for exactly that payload — the limb fired for every as-of whose
+month had closed, and a re-fetch that came back **still short** was served instead of raising.
+**It had already gone off:** v70's tree passed `test_datalayer` **243/243** on 2026-08-31 and the
+*same tree* failed **241/243** on 2026-09-01, both P9.9 rows, with no commit between them. `main`
+stopped building on a calendar rollover, and `release.sh` aborts on a failing suite, so no version
+could be built on any branch through the only sanctioned path. The runtime cost is the one P9.9
+prices: `treasury_10y('2026-08-28')` back to `('2026-08-04', 4.21)`, a print 24 days before as-of,
+up to 79bp of risk-free rate into Ke and every DCF — and the raise's own text names the case the
+escape swallowed, *"the feed is being served from an intermediary cache"*.
+
+**The fix is one parameter at one call site.** `_month_file_covers` gains `mtime_is_evidence=True`
+and `treasury_series` passes `False` at the `still` site only. The first call keeps both limbs:
+there the mtime is another run's and does prove the cached file cannot grow again, and narrowing it
+everywhere would re-fetch a complete backtest month forever, which is what the limb exists for. No
+served value changes; the only behavioural difference is that a short payload now raises where it
+was returned, which is the direction 220 requires. Both new checks pin the fixture's mtimes
+explicitly, so they say the same thing on any date — the defect being that the old ones did not.
+Fails-before/passes-after: `test_datalayer` **244/248** with `scripts/macro.py` at its v70
+original, **248/248** with the fix.
+
+**Weights unchanged: 0.70E + 0.30Q.** Register: 377 tracked · 249 FIXED, each naming a test that
+carries its probe · 128 OPEN, sixteen of them BLOCKING — the same open counts the pass began with,
+both of its new rows closing in the same release.
 
 
 ## v70 — 2026-08-31 · A guard fitted to some of the entry points

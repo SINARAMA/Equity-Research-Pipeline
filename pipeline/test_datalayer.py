@@ -2327,5 +2327,62 @@ ok("A window that does not fit is not a short window" in (DD.return_windows.__do
    "follow it", (DD._sigma3.__doc__ or "")[-120:])
 
 
+# ---------------------------------------------------------------- P11.78 · the escape that proved nothing
+print("\n-- v71 / P11.78 · a file this call just downloaded may not vouch for itself by its mtime")
+# _month_file_covers' second limb reads "fetched after the month closed, so it cannot grow again".
+# That is evidence only when some EARLIER run set the mtime. _download writes a .part and
+# os.replace()s it in, stamping NOW — so at treasury_series' post-re-fetch `still` site the limb
+# fired for every as_of whose month had closed, and the re-test P9.9 added for exactly that
+# payload could never raise again. A CLOCK BOMB, and it went off between two releases with no
+# commit in between: v70's tree passed this suite 243/243 on 2026-08-31 and failed 241/243 on
+# 2026-09-01, both P9.9 rows, so `main` stopped building on a calendar rollover.
+_U78 = tempfile.mkdtemp(prefix="test_ust78_")
+_P78 = os.path.join(_U78, "ust_202608.xml")
+open(_P78, "w", encoding="utf-8").write(_ust([("2026-08-03", 4.10), ("2026-08-04", 4.21)]))
+_A78 = M._as_of_date("2026-08-28", "t")
+_END78 = M._month_end("202608")
+
+# THE CLOCK IS PINNED BY THE FIXTURE, NOT BY THE BOX. Both mtimes are set explicitly, so this
+# assertion says the same thing on 2026-08-31 and on any later date — which is the whole defect.
+def _covers78(**kw):
+    """_month_file_covers, with an absent parameter reported as a FAILED CHECK, not a crash.
+    The v70 original has no `mtime_is_evidence`, and a TypeError out of here would abort the
+    suite mid-file and print no count — which is not evidence in either direction. Same
+    doctrine as test_regression's `_before`: a missing token is a failed assertion."""
+    try:
+        return M._month_file_covers(_P78, _A78, "202608", **kw)
+    except TypeError as e:
+        return f"PARAMETER ABSENT: {e}"
+
+os.utime(_P78, (dt.datetime(2026, 9, 1).timestamp(),) * 2)      # "fetched after the month closed"
+ok(_covers78(mtime_is_evidence=False) is not None
+   and not str(_covers78(mtime_is_evidence=False)).startswith("PARAMETER ABSENT"),
+   "P11.78 a just-re-fetched file may not use its own mtime as evidence of completeness — with "
+   "the mtime limb dropped, a payload stopping 2026-08-04 against a deadline of 2026-08-24 is "
+   "SHORT no matter what date the box thinks it is",
+   repr(_covers78(mtime_is_evidence=False))[:140])
+ok(_covers78() is None,
+   "P11.78 and the FIRST call keeps both limbs — there the mtime is another run's and does say "
+   "the cached file cannot grow again; narrowing it everywhere would re-fetch a complete "
+   "backtest month forever, which is what the limb was added for")
+os.utime(_P78, (dt.datetime(2026, 8, 5).timestamp(),) * 2)      # cached mid-month, as P9.9 plants it
+ok(_covers78() is not None,
+   "P11.78 and a file cached WHILE the month was still growing is short under both limbs, which "
+   "is the state P9.9's first verdict is computed in and is unchanged by this fix")
+
+_src78 = inspect.getsource(M.treasury_series)
+ok("mtime_is_evidence=False" in _src78,
+   "P11.78 and treasury_series passes mtime_is_evidence=False at the post-re-fetch `still` site "
+   "— the one caller whose file's mtime it set itself, one line below P9.9's own fix")
+# CODE, not comments: the comment explaining the flag naturally names it, and a substring test
+# over the raw source would read the explanation as the call — the same defect as matching the
+# automerge trailer anywhere in a message instead of as a whole line.
+_code78 = "\n".join(l for l in _src78.split("\n") if l.strip() and not l.lstrip().startswith("#"))
+ok("mtime_is_evidence" not in _code78.split("still =")[0],
+   "P11.78 and it does NOT pass it on the first call: the cache gate before _download is judging "
+   "a file this run did not write, and both limbs are evidence there",
+   _code78.split("still =")[0][-160:])
+
+
 print(f"\n  test_datalayer: {P}/{P+F}")
 sys.exit(1 if F else 0)

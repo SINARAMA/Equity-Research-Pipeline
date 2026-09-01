@@ -207,7 +207,7 @@ def _coverage_deadline(as_of, month):
     return None if deadline < dt.date(int(month[:4]), int(month[4:6]), 1) else deadline
 
 
-def _month_file_covers(path, as_of, month):
+def _month_file_covers(path, as_of, month, mtime_is_evidence=True):
     """None if the cached ust_YYYYMM.xml can answer for `as_of`; else why it cannot.
 
     v64 / P8.72. _fetch re-used ust_YYYYMM.xml whenever the `expect` marker matched, and the
@@ -227,6 +227,20 @@ def _month_file_covers(path, as_of, month):
         mtime is the fetch time, not a guess about it.
     Anything else re-fetches. A re-fetch that cannot happen RAISES in _fetch — it does not serve
     the short file, because a truncated series reads exactly like a complete one.
+
+    v71 / P11.78. `mtime_is_evidence=False` DROPS THE SECOND LIMB, and the caller that needs it
+    is the one this function's second limb had quietly disarmed. The mtime limb reads "this file
+    was fetched after the month closed, so it cannot grow again" — which is evidence only when
+    the mtime was set by some EARLIER run. `_download` writes a `.part` and `os.replace()`s it
+    in, stamping the file with NOW, so at treasury_series's post-re-fetch `still` site the limb
+    fired for EVERY as_of whose month had closed and a payload that came back STILL SHORT was
+    served instead of raising. It was a clock bomb and it went off: v70's tree passed
+    test_datalayer 243/243 on 2026-08-31 and the SAME tree failed 241/243 on 2026-09-01, both
+    P9.9 rows, with no commit in between — so `main` stopped building on a calendar rollover.
+    The runtime cost is the one P9.9 prices: treasury_10y('2026-08-28') back to ('2026-08-04',
+    4.21), a print 24 days before as_of, up to 79bp of risk-free rate into Ke and every DCF —
+    and the raise's own text names the case the escape swallowed, "the feed is being served from
+    an intermediary cache". The first call keeps both limbs: there the mtime IS another run's.
     """
     deadline = _coverage_deadline(as_of, month)
     end = _month_end(month)
@@ -236,7 +250,7 @@ def _month_file_covers(path, as_of, month):
     latest = max(prints) if prints else None
     if latest is not None and latest >= deadline.isoformat():
         return None
-    if dt.date.fromtimestamp(os.path.getmtime(path)) > end:
+    if mtime_is_evidence and dt.date.fromtimestamp(os.path.getmtime(path)) > end:
         return None                            # fetched after the month closed: it cannot grow again
     return (f"its latest <d:NEW_DATE> is {latest or 'absent'} but this call needs coverage through "
             f"{deadline.isoformat()}, and the {month} file was still growing when it was cached")
@@ -290,7 +304,13 @@ def treasury_series(as_of, month=None):
         # returned ('2026-08-04', 4.2) with no raise, having first computed the correct verdict and
         # then discarded it. A FIXED row whose defect is still reachable is worse than an OPEN one
         # (P8.75's standard), so the re-fetched file is re-tested and the SAME coded raise fires.
-        still = _month_file_covers(p, a, month)
+        # v71 / P11.78: `mtime_is_evidence=False`. The file being tested here is the one
+        # _download wrote a moment ago and os.replace() stamped with NOW, so the mtime limb —
+        # "fetched after the month closed, therefore final" — was true of every re-fetch and
+        # false as evidence about any of them. Once the as_of month had closed it fired here
+        # unconditionally and this re-test, added by P9.9 for exactly this payload, could never
+        # raise again. Only the COVERAGE limb can speak about bytes that just arrived.
+        still = _month_file_covers(p, a, month, mtime_is_evidence=False)
         if still:
             raise MacroRaise(
                 f"treasury_series({month}): the cached {name} was STALE for as_of {a} ({stale}), the "
