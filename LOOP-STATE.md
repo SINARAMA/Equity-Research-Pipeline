@@ -8,7 +8,7 @@ broken, and the break is reported. It is released by setting it back to exactly 
 in the same commit that carries the `Automerge: pass-closed` trailer, so a closed pass cannot land
 on `main` still holding it. **P11.77.**
 
-IN FLIGHT: none
+IN FLIGHT: claude/stock-analysis-pass-12-xx96il | version v74 | claimed 2026-09-01T07:50:18Z | lens none
 
     the grammar, indented so it is documentation and not a claim:
       IN FLIGHT: <branch> | version <vNN> | claimed <UTC ISO8601> | lens <Ln>
