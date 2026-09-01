@@ -32,6 +32,12 @@ step in its own copy merged without it** — the guard was removable by the thin
 Deleting or renaming the trigger on a branch fires no run at all, so that branch merges nothing:
 **fail-closed.**
 
+**Proven, not asserted.** `proof/gate-tamper` deleted the shipcheck step from its own copy of the
+handler *and* left its committed `.skill` one commit stale; run
+[33482017319](https://github.com/SINARAMA/Stock-analysis/actions/runs/33482017319) — read from
+`main`, not from that branch — failed at step 6, *shipcheck — does the branch's committed `.skill`
+re-derive from its own tree?*, skipped the merge step, and `main` did not move.
+
 The gate merges every `claude/**` branch with no human merge step, but **only when a pass
 closes** — the head commit of the push must carry the trailer `Automerge: pass-closed` on its own
 line. Mid-pass WIP snapshots do not carry it and are a silent no-op in CI, because a mid-pass
