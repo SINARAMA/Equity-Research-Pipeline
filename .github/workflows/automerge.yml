@@ -416,6 +416,50 @@ jobs:
 
             if git push origin main; then
               echo "pushed main ${BEFORE:0:12} -> ${AFTER:0:12} (${MODE}), gated"
+
+              # ------------------------------------------------- v74 · DELETE THE MERGED BRANCH
+              # The session that opens these branches cannot delete them: its `git push origin
+              # --delete` goes through a sandbox proxy that answers `Everything up-to-date` and
+              # leaves the ref standing (pass 12 measured that on three refs; pass 11 saw the same
+              # thing as an HTTP 403). This job has no such proxy, so the cleanup belongs to
+              # whoever can actually do it. Twenty-one dead branches had accumulated by v73.
+              #
+              # ONLY AFTER A SUCCESSFUL PUSH, and never on a failure: a branch that was refused is
+              # the only copy of work that has not landed, and this is exactly the kind of step
+              # that must not be reachable from an error path. It sits inside the `git push`
+              # success arm, after main has actually moved.
+              #
+              # THREE GUARDS, because a delete is not undoable:
+              #   * the ref must still point at the SHA that was merged. Another push may have
+              #     landed on this branch while the gate ran; that work is NOT merged and deleting
+              #     it would destroy the only copy.
+              #   * the name must match what the trigger accepts. `main` cannot match it.
+              #   * a delete that fails does NOT fail the run. The merge happened; the branch is
+              #     litter, not correctness. But it is never assumed either — see below.
+              case "${SRC_REF}" in
+                claude/*|proof/*) DELETABLE=yes ;;
+                *)                DELETABLE=no  ;;
+              esac
+              REMOTE_NOW="$(git ls-remote origin "refs/heads/${SRC_REF}" | cut -f1)"
+              if [ "$DELETABLE" != yes ]; then
+                echo "not deleting ${SRC_REF}: only claude/** and proof/** are deletable here"
+              elif [ -z "$REMOTE_NOW" ]; then
+                echo "not deleting ${SRC_REF}: the ref is already gone"
+              elif [ "$REMOTE_NOW" != "$SRC_SHA" ]; then
+                echo "::warning title=automerge: ${SRC_REF} moved during the gate::the ref is now ${REMOTE_NOW:0:12}, not the ${SRC_SHA:0:12} this run merged, so it carries work that has NOT landed. NOT deleted."
+              else
+                git push origin --delete "${SRC_REF}" || true
+                # VERIFIED, NOT ASSUMED. `git push --delete` can report success and leave the ref
+                # standing — that is precisely how pass 12's cleanup silently did nothing, and
+                # P11.81 is the same lesson one layer over: read the state, never the exit code.
+                if [ -z "$(git ls-remote origin "refs/heads/${SRC_REF}" | cut -f1)" ]; then
+                  echo "deleted ${SRC_REF} (merged as ${SRC_SHA:0:12})"
+                  BRANCH_NOTE="| branch | \`${SRC_REF}\` deleted |"
+                else
+                  echo "::warning title=automerge: could not delete ${SRC_REF}::the merge landed and the branch is still there. Delete it by hand; nothing about main is affected."
+                  BRANCH_NOTE="| branch | \`${SRC_REF}\` **still present** — delete by hand |"
+                fi
+              fi
               {
                 echo "## :white_check_mark: automerge — \`${SRC_REF}\` is on \`main\`, and it builds"
                 echo
@@ -425,6 +469,7 @@ jobs:
                 echo "| how | ${MODE} |"
                 echo "| main | \`${BEFORE:0:12}\` → \`${AFTER:0:12}\` |"
                 echo "| attempt | ${attempt} of 5 |"
+                [ -n "${BRANCH_NOTE:-}" ] && echo "${BRANCH_NOTE}"
                 echo
                 echo "Gated before pushing, against this exact tree: **eleven suites**,"
                 echo "**scripts/negative_control.sh**, and **scripts/release.sh**. Nothing was"

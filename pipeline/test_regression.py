@@ -2448,6 +2448,28 @@ if os.path.exists(_WF):
        "P11.80 and the v72 bootstrap gate is GONE — a second, push-triggered merge path on main "
        "is the hole itself, whatever it is called, and the row could not close while one existed")
 
+    # v74 · THE HANDLER DELETES THE BRANCH IT MERGED, because the session that opened it cannot:
+    # its `git push origin --delete` goes through a sandbox proxy that answers "Everything
+    # up-to-date" and leaves the ref standing. Twenty-one dead branches by v73. These checks are
+    # about WHERE the delete sits and what guards it, not that it exists — a delete on an error
+    # path would destroy the only copy of work that did not land.
+    _i_push74 = _wf.find("if git push origin main; then")
+    _i_del74 = _wf.find('git push origin --delete "${SRC_REF}"')
+    ok(_i_del74 != -1 and _i_push74 != -1 and _i_push74 < _i_del74,
+       "P11.79/v74 the branch delete is INSIDE the successful-push arm — a branch that was "
+       "refused is the only copy of work that has not landed, so the delete must be unreachable "
+       "from every error path", f"push@{_i_push74} delete@{_i_del74}")
+    ok('[ "$REMOTE_NOW" != "$SRC_SHA" ]' in _wf and "moved during the gate" in _wf,
+       "v74 and it refuses to delete a ref that MOVED during the gate — another push may have "
+       "landed on that branch while the job ran, and that work is not merged")
+    ok("claude/*|proof/*) DELETABLE=yes" in _wf,
+       "v74 and only claude/** and proof/** are deletable — the same names the trigger accepts, "
+       "so `main` cannot match")
+    ok(_wf.find('git ls-remote origin "refs/heads/${SRC_REF}"', _i_del74) > _i_del74,
+       "v74 and the deletion is VERIFIED by re-reading the ref, never assumed from the exit code "
+       "— `git push --delete` reporting success and leaving the ref standing is exactly how pass "
+       "12's cleanup silently did nothing (P11.81's lesson, one layer over)")
+
     _TRG = os.path.join(HERE, ".github", "workflows", "automerge-trigger.yml")
     if os.path.exists(_TRG):
         _trg = open(_TRG).read()

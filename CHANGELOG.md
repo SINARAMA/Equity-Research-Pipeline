@@ -1,6 +1,122 @@
 # v17 — 2026-08-25 — The owner-delivery build (ADBE session; owner-set preferences)
 
 
+## v74 — 2026-09-01 · A filesystem mtime is not evidence about a file's contents
+
+**Pass 13, scoped by the owner: close P11.79.** No lens; pass 14 takes L5.
+
+**The principle is the owner's and was not reopened here.** A filesystem mtime is not evidence
+about a file's contents. Any repair leaving mtime in the completeness decision is rejected.
+Completeness is decided from what the file *contains*, or from an explicit recorded verdict about
+what the source published — never from when the file was written. Where the two conflict, prefer a
+spurious raise over a silently wrong rate: **a raise is reported (217b) and a wrong risk-free rate
+is not.**
+
+### P11.79 (BLOCKING, FIXED v74) — the three routes, and why the repair is a deletion
+
+| route | decides completeness from | month-end federal holiday | needs | how it fails |
+|---|---|---|---|---|
+| **(a) sidecar** — record what the last fetch returned | an explicit recorded verdict | irrelevant; the verdict is about the payload | no calendar, no extra fetch | goes stale, is deleted, or disagrees with the file beside it; adds a file, a format and a trust question |
+| **(b) in-process memo** — this run may not read its own write | mtime, for anything the memo does not cover | irrelevant; never reaches the case | no calendar, no extra fetch | **does not reach the defect at all** — the reproduction's runs 2 and 3 are separate processes |
+| **(c) preserve the pre-fetch mtime** across `os.replace()` | mtime, by construction | irrelevant; never reaches the case | no calendar, no extra fetch | silently, on every path that does not go through `_download` — a restore, a copy, a container image, a `git checkout` |
+
+**(b) and (c) are rejected by the principle outright**, and (b) does not even reach the defect.
+**(a) is the only survivor — and measuring it collapses it to its zero state.** Ask what verdict a
+sidecar would record and the answer is *whether the payload reached the coverage deadline*, which
+is a function of the payload. The file already contains it. Re-deriving it from the bytes on every
+call is strictly better than caching it beside them, because a cached verdict can disagree with
+the file it describes and a derived one cannot. So the repair is the **first** basis the principle
+names — decide from what the file contains — and the implementation is a **deletion**:
+`_month_file_covers` loses `mtime_is_evidence` and its `os.path.getmtime` limb, and
+`treasury_series` passes no flag at either call site.
+
+**The limb was never protecting anything.** It is reached *only after* the coverage limb has
+failed — only for a file whose last print is before `min(as_of, month end)` less
+`_UST_LAG_DAYS` — and for a closed month a complete file never is. Measured over the **252 months
+from 2015 to 2035**, against the federal-holiday calendar with the observed-day rule:
+
+```
+largest gap between a month end and the last publishing day
+   3 days   2032-05-31 (Mon)  ->  2032-05-28 (Fri)     Memorial Day
+   3 days   2027-05-31 (Mon)  ->  2027-05-28 (Fri)     Memorial Day
+   3 days   2021-05-31 (Mon)  ->  2021-05-28 (Fri)     Memorial Day
+   2 days   2035-09-30 (Sun)  ->  2035-09-28 (Fri)
+allowance _UST_LAG_DAYS = 4        margin = 1 day
+```
+
+So the "complete backtest month" the limb was said to protect was already being served by the
+coverage limb, on its contents. The limb only ever fired on a file that was **genuinely short** —
+the one case where serving it is wrong. **A month the source truly never published through now
+raises on every run instead of being served.** That is the direction the principle requires.
+
+**The reproduction, before and after.** Cache stopping 2026-08-04, stamped mid-month; the feed
+returns the same short body; `as_of` 2026-08-28, deadline 2026-08-24.
+
+```
+BEFORE                                                          AFTER
+run 1: RAISED macro.treasury_cache_stale     fetches=1 (+1)     run 1: RAISED   fetches=1 (+1)
+run 2: RETURNED ('2026-08-04', 4.21)         fetches=1 (+0)     run 2: RAISED   fetches=2 (+1)
+run 3: RETURNED ('2026-08-04', 4.21)         fetches=1 (+0)     run 3: RAISED   fetches=3 (+1)
+```
+
+**The raise's own remediation text was the trigger** — *"Either treasury.gov has not published
+through that date yet (re-run after it does)"* — and the re-run was the run that read the file the
+raise left behind as final. Nothing that was served has stopped being served: a **complete**
+August file stamped **mid-month**, with the network refused entirely, returns
+`('2026-08-27', 4.99)` on all three runs with `fetches=0` — the state the deleted limb could never
+have rescued, served on contents alone.
+
+### P11.83 (SERIOUS, FIXED v74) — the assertion that credited a limb it never executed
+
+`pipeline/test_datalayer.py`'s third P8.72 check planted the **complete** August fixture, stamped
+it 2026-09-02 under the comment *"fetched AFTER the month closed"*, failed every fetch, and read
+*"a month file fetched after its month CLOSED is still served from cache — it cannot grow again"*.
+**The mtime was never read.** The fixture's last print is 2026-08-27 against a deadline of
+2026-08-24, so `_month_file_covers` returned `None` from the **coverage** limb two lines earlier.
+Proved by replacing `os.path.getmtime` with a function that raises: that fixture passes untouched,
+the short fixture reaches the limb and raises.
+
+So the mtime limb had **no test in the corpus at all, in either direction**, while the one
+assertion that appeared to cover it was passing for a different reason — P1.1's class (C10
+printing PASS for seven releases on an empty denominator) arriving in a suite assertion. **The
+cost is measured:** pass 12 read that message, believed the limb was protected by a green test,
+recorded that belief in P11.79's note as one of three reasons the repair was not the small one,
+and a BLOCKING defect on the risk-free rate was deferred a whole pass on it. That note is now
+corrected in place.
+
+The one assertion is three. It keeps its 2026-09-02 stamp deliberately, so the mtime's
+irrelevance is **asserted** rather than merely arranged: a complete file is served *because its
+last print clears the deadline*; the **same bytes stamped mid-month** are served identically with
+the network refused; and — the statement the old message was making and never tested — **a short
+file is never served, however recently it was written.** Against the v73 tree that third check
+returns `('2026-08-04', 4.21)`.
+
+### The handler deletes the branch it merged
+
+The session that opens these branches cannot: its `git push origin --delete` goes through a
+sandbox proxy that answers *Everything up-to-date* and leaves the ref standing. Twenty-one dead
+branches had accumulated by v73. The delete sits **inside the successful-push arm** and is
+unreachable from every error path — a branch that was refused is the only copy of work that has
+not landed. It refuses a ref that **moved during the gate**, accepts only `claude/**` and
+`proof/**`, and **verifies the deletion by re-reading the ref** instead of trusting an exit code,
+which is P11.81's lesson one layer over.
+
+### Evidence
+
+Fails-before/passes-after, one file at a time. `test_datalayer`: **245/251** with
+`scripts/macro.py` at its v73 original, **246/248** with `pipeline/test_datalayer.py` at its v73
+original — the two failures being v71's own assertions, which encoded the decision this pass
+reverses — and **251/251** with both. `test_regression`: **255/259** with
+`.github/workflows/automerge.yml` at its v73 original, **259/259** with the deletion step in.
+
+**P11.78 is annotated with the reversal and P11.79 with what P11.78 got wrong**, so neither row
+can be read alone and reach the old conclusion. P11.78's fix is not deleted: its probe still names
+its test, whose assertion now sweeps five mtimes spanning mid-month, month end, the day after and
+four months later, and requires the same verdict at every one.
+
+**Suites: 1,427 checks across eleven files, all green.** Register: 382 tracked · 253 FIXED · 129
+OPEN · 16 BLOCKING.
+
 ## v73 — 2026-09-01 · The old merge path is out, and the handler refused a tampered branch
 
 **Pass 12's second landing.** v72 added the `workflow_run` handler; v73 deletes the push-triggered

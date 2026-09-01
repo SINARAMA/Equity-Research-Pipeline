@@ -8,15 +8,15 @@ broken, and the break is reported. It is released by setting it back to exactly 
 in the same commit that carries the `Automerge: pass-closed` trailer, so a closed pass cannot land
 on `main` still holding it. **P11.77.**
 
-IN FLIGHT: claude/stock-analysis-pass-12-xx96il | version v74 | claimed 2026-09-01T07:50:18Z | lens none
+IN FLIGHT: none
 
     the grammar, indented so it is documentation and not a claim:
       IN FLIGHT: <branch> | version <vNN> | claimed <UTC ISO8601> | lens <Ln>
       IN FLIGHT: none
 
     STATUS: RUNNING
-    CURRENT VERSION: v73
-    PASSES COMPLETED: 12 — the row count of the pass table below, which is now the one
+    CURRENT VERSION: v74
+    PASSES COMPLETED: 13 — the row count of the pass table below, which is now the one
                  authoritative table. It read 3 from v63 until pass 11 reconciled it (P11.76);
                  three surfaces carried three answers and none of them was 11.
                  **DECIDED BY THE OWNER IN v72, AND THE PENDING MARKER IS GONE:** pass 5 ran
@@ -30,7 +30,7 @@ IN FLIGHT: claude/stock-analysis-pass-12-xx96il | version v74 | claimed 2026-09-
                  number in this file and in `pipeline/defects.py`'s PART headers one low. So
                  the loop has completed **11** through pass 11, in the numbering both surfaces
                  were already written in, and no renumbering is owed anywhere. This field is the
-                 pass table's row count and now reads **12**, pass 12 being this one.
+                 pass table's row count and reads **13**, pass 13 being the latest.
     CONSECUTIVE CLEAN PASSES: 0
     LENSES USED: L1 (arithmetic and units, pass 5)
                  L2 (failure modes and silent defaults, pass 6)
@@ -39,8 +39,8 @@ IN FLIGHT: claude/stock-analysis-pass-12-xx96il | version v74 | claimed 2026-09-
                  — one lens per line, and each on ONE line, because the check that reads this
                  field matches the lens against the pass that consumed it and a wrap between
                  them is a match that silently stops binding.
-                 Passes 9, 10, 11 and 12 consumed NO lens: the owner fixed each one's scope.
-                 Four passes of twelve spending no lens is why the cap moved to 40 in v72 — the
+                 Passes 9–13 consumed NO lens: the owner fixed each one's scope.
+                 Five passes of thirteen spending no lens is why the cap moved to 40 in v72 — the
                  cap counts passes and the terminator counts lenses.
                  **Unused: L5, L6, L7, L8. The next pass takes L5.**
 
@@ -86,13 +86,12 @@ verbatim beneath it, so nothing it said has been dropped.
 `companyfacts` evidence so the gate runs offline, v66 made the gate run in CI. The pass table's
 "version built" column records what each pass shipped, not every release.
 
-## Still open at v73 — computed from `pipeline/defects.py`, never asserted
+## Still open at v74 — computed from `pipeline/defects.py`, never asserted
 
-**381 tracked · 251 FIXED, each naming a test that carries its probe · 130 OPEN · 17 of those
-BLOCKING.** Pass 12 registered four rows and closed two — P11.81 in v72, P11.80 in v73: **+2 net
-new OPEN** (128 → 130), which is why it is not CLEAN. P11.80 could not close in v72 because its
-passes-after evidence is two CI runs that could not exist until the handler was on `main`, and
-because v72 still carried the bootstrap gate beside it.
+**382 tracked · 253 FIXED, each naming a test that carries its probe · 129 OPEN · 16 of those
+BLOCKING.** Pass 13 registered one row (P11.83) and closed two — P11.79, which it was scoped to
+close, and P11.83 in the same release: **zero net new OPEN, and the open count went DOWN** (130 →
+129), the first pass in the loop's record to end with fewer open rows than it began with.
 
 This section replaces two stale snapshots — "Still open at v64" (19 rows) and "Still open at v66 —
 27 rows" — which disagreed with each other and with the register, and an empty duplicate
@@ -113,9 +112,9 @@ print('open by severity:',dict(Counter(d['severity'] for d in op)))
 print('BLOCKING open:',[d['id'] for d in op if d['severity']=='BLOCKING'])"
 ```
 
-**The 17 BLOCKING open at v73:** P7.3 · P7.10 · P8.19 · P8.21 · P10.22 · P11.1 · P11.18 · P11.19 ·
-P11.20 · P11.32 · P11.39 · P11.40 · P11.47 · P11.48 · P11.49 · P11.73 · **P11.79**.
-**Ten of the seventeen are pass 8's**, which registered 72 rows on `main` and landed none of its
+**The 16 BLOCKING open at v74:** P7.3 · P7.10 · P8.19 · P8.21 · P10.22 · P11.1 · P11.18 · P11.19 ·
+P11.20 · P11.32 · P11.39 · P11.40 · P11.47 · P11.48 · P11.49 · P11.73. **P11.79 is gone from this
+list**, closed in v74. **Ten of the sixteen are pass 8's**, which registered 72 rows on `main` and landed none of its
 fixes there — see the pass 8 section below, and P11.77. **P11.79 is the one to read first:** it is
 a live data-correctness escape on the risk-free rate, it is not fixed, and pass 13 inherits it
 with the reproduction already measured.
@@ -139,7 +138,7 @@ P10.31 and P10.40. Those lists stand where they were written.
 _(append one row per pass: number · lens · found · fixed · carried · CLEAN? · version built ·
 negative control result)_
 
-**Twelve rows, one per pass, and `PASSES COMPLETED` above is this count.** Passes 1–4 predate the
+**Thirteen rows, one per pass, and `PASSES COMPLETED` above is this count.** Passes 1–4 predate the
 lens rotation, the CLEAN definition and the negative control, so those columns read `—` rather than
 a value invented for them; their notes are kept verbatim below the table.
 
@@ -157,6 +156,7 @@ a value invented for them; their notes are kept verbatim below the table.
 | 10 | — (no lens; owner-scoped) | 2 | 1 | 1 (P11.76) | **NO** (manifest CHANGED) | **v70** | **PASS** |
 | 11 | — (no lens; owner-scoped) | 2 | 2 | 0 | **NO** (manifest CHANGED) | **v71** | **PASS** |
 | 12 | — (no lens; owner-scoped) | 4 | 2 (P11.81 in v72, P11.80 in v73) | 2 (P11.79 BLOCKING and P11.82, both reserved to pass 13) | **NO** (2 net new OPEN; manifest CHANGED) | **v72**, then **v73** | **PASS** — both planted losses named, against `stock-analysis-v71.skill` |
+| 13 | — (no lens; owner-scoped) | 1 (P11.83) | 2 (P11.79 and P11.83, both in v74) | 0 new; open count fell 130 → 129 | **NO** (manifest CHANGED) | **v74** | **PASS** — both planted losses named, against `stock-analysis-v73.skill` |
 
 **What passes 1–4 found, verbatim from the calibration table this replaced:**
 
@@ -716,3 +716,78 @@ it again — and **P11.82** (SERIOUS, reserved to the owner) — the lock's rele
 landing per pass.
 
 **Next pass takes L5** — pass 12 consumed no lens either, and it is the last that will not.
+
+---
+
+## Pass 13 · v73 → v74 · NO LENS — scoped by the owner to closing P11.79
+
+**Negative control run FIRST**, against `stock-analysis-v73.skill`: **PASS** — C10 named Kenneth
+French removed from the registry, C14 named OPEN row P6.14 deleted. Both planted losses caught by
+name.
+
+**The principle is the owner's and was not reopened.** A filesystem mtime is not evidence about a
+file's contents; any repair leaving mtime in the completeness decision is rejected; completeness
+is decided from what the file contains or from an explicit recorded verdict about what the source
+published; and where a spurious raise and a silently wrong rate conflict, the raise wins — a raise
+is REPORTED (217b) and a wrong risk-free rate is not.
+
+### The three routes
+
+| route | decides from | month-end holiday | needs | how it fails |
+|---|---|---|---|---|
+| (a) sidecar | an explicit recorded verdict | irrelevant | no calendar, no fetch | stales, is deleted, or disagrees with the file beside it |
+| (b) in-process memo | **mtime**, outside what it covers | irrelevant | no calendar, no fetch | **never reaches the defect** — runs 2 and 3 are separate processes |
+| (c) preserved pre-fetch mtime | **mtime**, by construction | irrelevant | no calendar, no fetch | silently, on any path that is not `_download` |
+
+(b) and (c) are rejected by §1 outright. **(a) survives the principle and then collapses to its
+zero state**: the verdict it would record is a function of the payload, the file already contains
+it, and a cached verdict can disagree with the file it describes while a derived one cannot. So
+the repair is the first basis the principle names and the implementation is a **deletion** — the
+limb and its parameter are gone.
+
+**It was never protecting anything.** Measured over the 252 months from 2015 to 2035 against the
+federal-holiday calendar with the observed-day rule, the largest month-end-to-last-publishing-day
+gap is **3 days** (May 2021, 2027, 2032 — Memorial Day on the 31st) against `_UST_LAG_DAYS` of
+**4**. One day of margin, and no complete closed-month file in that span fails the coverage limb.
+
+### What was found on the way, and registered
+
+**P11.83 (SERIOUS, FIXED v74).** The `test_datalayer` assertion that appeared to protect the mtime
+limb never executed it — its fixture clears the deadline, so the coverage limb answers first.
+Proved by replacing `os.path.getmtime` with a function that raises. The limb had **zero coverage
+in either direction**, and pass 12 deferred a BLOCKING fix for a whole pass on the strength of
+that message. The row was registered **before** the assertion was touched.
+
+**A second instance of the same class, inside this pass's own tooling.** The source-inspection
+helper written for P11.79's checks stripped `#` lines and `"""` delimiters but left the docstring
+*prose* in — and `macro.py`'s docstring explains the deleted limb at length — so the check
+asserting "no mtime in the executable body" failed on its own apparatus, reading the explanation
+as the deed. It now parses with `ast` and drops the docstring node. Recorded in P11.83's note
+rather than fixed silently.
+
+### Step 7 · was any pass ever declared CLEAN on the vacuous manifest verdict?
+
+**No.** Computed from the pass table, which is the one authoritative surface: passes 1–4 predate
+the CLEAN definition and read `—`; passes 5–12 all read **NO**; `CONSECUTIVE CLEAN PASSES` is
+**0**. Passes 9, 10 and 11 each recorded `manifest CHANGED` **with a path count** — nine lines over
+five paths for pass 11 — which can only come from real output, so those three ran it for real. The
+vacuous `MATERIALLY IDENTICAL` was produced exactly **once**, by pass 12, and pass 12 caught it in
+the same session and registered it as P11.81. **No release has ever claimed a MATERIALLY IDENTICAL
+verdict as a result**: the five occurrences in `CHANGELOG.md` and the one here are definitional or
+are P11.81's own account of the defect. The hazard existed from `manifest.sh`'s first commit
+(mode `100644` at `ad64ed9`) until v72, and nothing was ever concluded on it.
+
+### Close
+
+Pass 13 is **NOT CLEAN**, on one condition of four: the manifest against v73 says **CHANGED** —
+five paths, `SKILL.md`, `pipeline/defects.py`, `pipeline/test_datalayer.py`,
+`pipeline/test_regression.py` and `scripts/macro.py`, which is this pass's work and nothing else,
+and this time both manifests were 82 lines and 4,386 bytes rather than 0 (P11.81). It added **zero
+net new OPEN rows** and the open count **fell**, 130 → 129 — the first pass in the record to end
+with fewer open rows than it began with. `release.sh v74 .` succeeded at sha256
+`abc4465a05371253` and `shipcheck.sh` passes — 83 files + 9 directories = 92 entries, identical on
+both sides. Suites: **1,427 checks across eleven files**, up from 1,420, all green.
+
+**Carried to pass 14:** **P11.82** (SERIOUS, reserved to the owner) — the lock's release rule
+assumes one landing per pass. **Pass 14 takes L5**, and it is the first pass since 8 to consume a
+lens.
