@@ -2389,5 +2389,190 @@ else:
     ok(True, "P11.75 .github/workflows/automerge.yml is not packaged — not readable from an "
              "extracted package, and asserting nothing beats asserting vacuously")
 
+print("\n-- v71 / P11.77: TWO LEGS MAY NOT CLAIM THE SAME VERSION NUMBER")
+# Every pass derived its version from origin/main AT PASS START and nothing re-checked it, so two
+# legs starting before either merged both built the same vNN from different trees. Nothing in the
+# gate could see it: C7 checks the package NAME against the header, so both legs pass — each is
+# internally consistent; C8 proves package<->tree identity for whatever package it is handed, so
+# both pass; C11 diffs against the highest-versioned predecessor BESIDE the package, which for
+# each leg is its own tree's vNN-1, never the other leg's vNN; and shipcheck compares the
+# committed package to a rebuild from HEAD, which AGREE after a bad fast-forward, because the
+# pair that survives is consistent and the loser's rows are simply gone with nothing on the tree
+# to name the loss. Measured: claude/stoic-sagan-cwfaen at 8a676f8f committed
+# stock-analysis-v69.skill hashing 966e3d3b465634f0 with 291 register rows while main's v69
+# hashed 8fa3a010146b4377 with 294. Two packages, one version number.
+#
+# The lock is three limbs and all three are asserted here. The DECISION limb is exercised BY
+# EXECUTION, not by reading the script: a stop rule that has never been run is a stop rule
+# nobody has seen stop.
+import subprocess as _sp77, datetime as _dt77
+_PL = os.path.join(HERE, "scripts", "passlock.sh")
+
+def _decide(line, self_branch="claude/this-leg", extra=None):
+    """Run passlock.sh's decision over one IN FLIGHT line. Returns (rc, stdout)."""
+    cmd = ["bash", _PL, "decide", self_branch] + (extra or [])
+    r = _sp77.run(cmd, input=line, capture_output=True, text=True, timeout=60)
+    return r.returncode, (r.stdout + r.stderr)
+
+def _stamp(hours_ago):
+    t = _dt77.datetime.now(_dt77.timezone.utc) - _dt77.timedelta(hours=hours_ago)
+    return t.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+if os.path.exists(_PL):
+    _pl = open(_PL, encoding="utf-8").read()
+
+    # ---- limb (b), the stop rule, BY EXECUTION -------------------------------------------
+    _rc, _out = _decide("IN FLIGHT: none\n")
+    ok(_rc == 0 and "PASSLOCK: PROCEED" in _out,
+       "P11.77 the pass reads the lock off origin/main before anything else — an unheld lock "
+       "(exactly 'IN FLIGHT: none') PROCEEDS", _out.strip()[:160])
+
+    _fresh = "IN FLIGHT: claude/other-leg | version v71 | claimed %s | lens L5\n" % _stamp(0)
+    _rc, _out = _decide(_fresh)
+    ok(_rc == 0 and "PASSLOCK: STOP" in _out and "pass not run — lock held by claude/other-leg" in _out,
+       "P11.77 and ANOTHER leg's claim under 6 hours old STOPS the pass, reporting 'pass not run "
+       "— lock held by <branch> since <T>' and exiting ZERO: a held lock is not a failure of "
+       "anything, and a non-zero exit here would read as a broken build", _out.strip()[:160])
+    _rc, _out = _decide(_fresh, extra=["--require-free"])
+    ok(_rc == 3 and "PASSLOCK: STOP" in _out,
+       "P11.77 and the same verdict is available as a non-zero exit (--require-free), so a "
+       "caller that can only test $? is not forced to parse prose — P11.75's class, answered "
+       "in the same release rather than left for the next pass", _out.strip()[:160])
+
+    _rc, _out = _decide("IN FLIGHT: claude/other-leg | version v71 | claimed %s | lens L5\n" % _stamp(7))
+    ok(_rc == 0 and "PASSLOCK: PROCEED" in _out and "stale lock broken" in _out,
+       "P11.77 and a claim OLDER than 6 hours is BROKEN and the break is named — a leg that dies "
+       "mid-pass must not wedge the loop forever", _out.strip()[:160])
+    _rc, _out = _decide("IN FLIGHT: claude/other-leg | version v71 | claimed %s | lens L5\n" % _stamp(5.9))
+    ok(_rc == 0 and "PASSLOCK: STOP" in _out,
+       "P11.77 and the threshold binds at 6 hours, not near it: 5.9h still STOPS",
+       _out.strip()[:160])
+
+    _rc, _out = _decide("IN FLIGHT: claude/this-leg | version v71 | claimed %s | lens L5\n" % _stamp(0),
+                        self_branch="origin/claude/this-leg")
+    ok(_rc == 0 and "already held by this branch" in _out,
+       "P11.77 and a leg re-reading its OWN claim is not blocked by it — section 0 runs again on "
+       "a resumed pass, and a lock that stops its own holder cannot be released. The comparison "
+       "normalises refs/heads/, refs/remotes/<x>/ and origin/ off both sides",
+       _out.strip()[:160])
+
+    # ---- THE FAILURE DIRECTION. Doctrine 220: a lock that cannot be READ is not a lock that
+    # is free. This is the whole reason the block is machine-readable rather than prose.
+    for _bad, _why in (
+        ("", "no LOOP-STATE.md at the ref at all"),
+        ("# LOOP STATE\n    STATUS: RUNNING\n", "a LOOP-STATE.md with no IN FLIGHT line"),
+        ("IN FLIGHT: something-odd\n", "an IN FLIGHT line that does not parse"),
+        ("IN FLIGHT: claude/o | version v71 | claimed 2026-09-01T05:00:00 | lens L5\n",
+         "a timestamp with no timezone, which would be read in the box's own zone"),
+        ("IN FLIGHT: claude/o | version v71 | claimed yesterday | lens L5\n",
+         "a claim whose age cannot be computed"),
+    ):
+        _rc, _out = _decide(_bad)
+        ok(_rc == 2 and "PASSLOCK: REFUSED" in _out,
+           f"P11.77 and {_why} REFUSES with exit 2 rather than reading as an unheld lock (220)",
+           _out.strip()[:160])
+
+    # A line that is INDENTED is documentation, not a claim. LOOP-STATE.md states the grammar in
+    # its own header, and a substring match would read that statement as a live claim — the same
+    # defect as matching the automerge trailer as a substring instead of a whole line.
+    _rc, _out = _decide("    IN FLIGHT: claude/other | version v71 | claimed %s | lens L5\n"
+                        "IN FLIGHT: none\n" % _stamp(0))
+    ok(_rc == 0 and "PROCEED" in _out,
+       "P11.77 and the block is anchored at COLUMN 0 — an indented statement of the grammar is "
+       "documentation and can never be read as a claim", _out.strip()[:160])
+
+    # ---- limb (c), the version re-check ---------------------------------------------------
+    ok('git -C "$TREE" ls-tree --name-only "$REF"' in _pl and "REF=\"${1:-origin/main}\"" in _pl,
+       "P11.77 the next version is derived from what is SHIPPED AT THE REF, never from this "
+       "tree — a local tree carrying vNN says nothing about whether another leg has taken vNN")
+    ok(_pl.count('fetch --no-tags origin') >= 3,
+       "P11.77 and claim, version and verify each RE-FETCH before answering: judging the lock "
+       "or the version from a stale local ref is the exact state the collision is made in")
+    ok("LC_ALL=C sort -g" in _pl,
+       "P11.77 and the version sort is pinned to byte order — `sort -g` reads the locale's "
+       "decimal separator, which is P10.19, measured reporting 14 changed lines on an UNCHANGED "
+       "package")
+    ok("PASSLOCK: TAKEN" in _pl and "Do NOT force and" in _pl,
+       "P11.77 and `verify vNN` REFUSES the overwrite by name: overwriting is the half of this "
+       "defect that leaves no trace, because the surviving package and tree stay consistent and "
+       "shipcheck passes over the loss")
+    for _sub in ("claim", "decide", "version", "verify"):
+        ok(f"  {_sub})" in _pl, f"P11.77 and `passlock.sh {_sub}` exists")
+else:
+    ok(False, "P11.77 scripts/passlock.sh is absent — the pass lock is unverifiable, and this "
+              "file is PACKAGED, so absence here is a real loss and not an unreadable surface")
+
+# ---- limb (b) in the skill, and limb (a) in LOOP-STATE.md. NEITHER IS PACKAGED, so a suite run
+# from an extracted package cannot see them and says so instead of asserting vacuously — the same
+# construction P11.75 uses for .github/workflows/automerge.yml.
+_AL = os.path.join(HERE, ".claude", "skills", "audit-loop", "SKILL.md")
+if os.path.exists(_AL):
+    _al = open(_AL, encoding="utf-8").read()
+    _i0 = _al.find("## 0 · THE PASS LOCK")
+    _i1 = _al.find("## 1 · THE NEGATIVE CONTROL")
+    _i6 = _al.find("## 6 · BUILD")
+    _i7 = _al.find("## 7 · CLOSE THE PASS")
+    ok(_i0 != -1 and _i1 != -1 and _i0 < _i1,
+       "P11.77 section 0's stop rule is the FIRST action of a pass, ahead of the negative "
+       "control — a pass that audits, fixes and builds before discovering another leg holds the "
+       "lock has already done the work twice", f"lock@{_i0} negctl@{_i1}")
+    ok("passlock.sh claim" in _al[_i0:_i1],
+       "P11.77 and section 0 names the check that makes the decision, rather than describing it "
+       "for a reader to perform — P11.75's finding, applied to the rule written to answer it")
+    ok("pass not run — lock held by" in _al[_i0:_i1] and "exit zero" in _al[_i0:_i1],
+       "P11.77 and it states the STOP verdict and that the pass exits zero on it")
+    ok(_i6 != -1 and "passlock.sh version" in _al[_i6:_i7],
+       "P11.77 and section 6 RE-DERIVES the version immediately before release.sh — the lock "
+       "alone cannot prevent the collision, because a leg cannot write IN FLIGHT to main until "
+       "it merges, so between two pass starts the block on main reads none for both")
+    ok(_i7 != -1 and "passlock.sh verify" in _al[_i7:],
+       "P11.77 and section 7 re-checks it once more immediately before the final commit — the "
+       "build takes minutes and another leg can land inside them")
+    ok("IN FLIGHT: none" in _al[_i7:] and "Automerge: pass-closed" in _al[_i7:],
+       "P11.77 and the lock is RELEASED in the same commit that carries the pass-closed trailer, "
+       "so a closed pass cannot land on main still holding it")
+else:
+    ok(True, "P11.77 .claude/skills/audit-loop/SKILL.md is not packaged — not readable from an "
+             "extracted package, and asserting nothing beats asserting vacuously")
+
+_LS = os.path.join(HERE, "LOOP-STATE.md")
+if os.path.exists(_LS):
+    _ls = open(_LS, encoding="utf-8").read()
+    _claims = [l for l in _ls.split("\n") if l.startswith("IN FLIGHT:")]
+    ok(len(_claims) == 1,
+       "P11.77 LOOP-STATE.md carries EXACTLY ONE column-0 IN FLIGHT line — two would be two "
+       "answers to the question the lock exists to answer", str(_claims))
+    if _claims:
+        _rc, _out = _decide(_claims[0] + "\n", self_branch="claude/some-other-leg")
+        ok(_rc != 2,
+           "P11.77 and the line this repository actually carries PARSES under the same decision "
+           "the stop rule makes — a lock file that only its author can read is not a lock",
+           _out.strip()[:160])
+    # v71 / P11.76, the values half: the counter and the table may not disagree again.
+    _rows = [l for l in _ls.split("\n")
+             if l.startswith("| ") and l.split("|")[1].strip().isdigit()]
+    _pc = [l for l in _ls.split("\n") if l.strip().startswith("PASSES COMPLETED:")]
+    ok(len(_pc) == 1 and len(_rows) > 0 and f"PASSES COMPLETED: {len(_rows)}" in _ls,
+       "P11.76 PASSES COMPLETED equals the pass table's row count — three bookkeeping surfaces "
+       "gave three different answers and both fields are operands of the loop's terminator",
+       f"rows={len(_rows)} field={_pc[0].strip()[:60] if _pc else 'absent'}")
+    ok("L4 (cross-rule contradiction, pass 8)" in _ls,
+       "P11.76 and LENSES USED records L4, which pass 9 had to read off defects.py's PART 11 "
+       "header because this line had not recorded it")
+    ok("automerge gate verification" not in _ls,
+       "P11.76 and the leftover automerge-verification comments are gone")
+    # HEADINGS, counted at column 0 — not mentions. The prose above refers to `## Pass log`
+    # by name twice, and a substring count would read those references as second sections,
+    # which is the same defect the column-0 anchor on the IN FLIGHT line exists to avoid.
+    _heads = [l for l in _ls.split("\n") if l.startswith("## ")]
+    _nso = sum(1 for l in _heads if l.startswith("## Still open at"))
+    _npl = sum(1 for l in _heads if l.startswith("## Pass log"))
+    ok(_nso == 1 and _npl == 1,
+       "P11.76 and there is ONE still-open section and ONE pass log — the duplicates were two "
+       "stale snapshots of a register that is recomputable, and an empty heading between them",
+       f"stillopen={_nso} passlog={_npl}")
+else:
+    ok(True, "P11.77 LOOP-STATE.md is not packaged — not readable from an extracted package")
+
 print(f"\n  test_regression: {P}/{P+F}")
 sys.exit(1 if F else 0)

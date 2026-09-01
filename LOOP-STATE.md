@@ -28,10 +28,15 @@ IN FLIGHT: claude/stock-analysis-lock-maintenance-3smwua | version v71 | claimed
                  written in the first numbering because that is the numbering the record was
                  made in; it is not a ruling on the question.
     CONSECUTIVE CLEAN PASSES: 0
-    LENSES USED: L1 (arithmetic and units, pass 5) · L2 (failure modes and silent defaults,
-                 pass 6) · L3 (determinism and the as-of wall, pass 7) · L4 (cross-rule
-                 contradiction, pass 8). Passes 9, 10 and 11 consumed NO lens — the owner fixed
-                 each one's scope. **Unused: L5, L6, L7, L8. The next pass takes L5.**
+    LENSES USED: L1 (arithmetic and units, pass 5)
+                 L2 (failure modes and silent defaults, pass 6)
+                 L3 (determinism and the as-of wall, pass 7)
+                 L4 (cross-rule contradiction, pass 8)
+                 — one lens per line, and each on ONE line, because the check that reads this
+                 field matches the lens against the pass that consumed it and a wrap between
+                 them is a match that silently stops binding.
+                 Passes 9, 10 and 11 consumed NO lens: the owner fixed each one's scope.
+                 **Unused: L5, L6, L7, L8. The next pass takes L5.**
 
 Two consecutive CLEAN passes under **different** lenses ends the loop. One is not evidence — a
 pass that finds nothing may simply be a pass that did not look. Hard stop at pass 12 regardless.
@@ -72,10 +77,13 @@ verbatim beneath it, so nothing it said has been dropped.
 
 ## Still open at v71 — computed from `pipeline/defects.py`, never asserted
 
-**376 tracked · 247 FIXED, each naming a test that carries its probe · 129 OPEN · 17 of those
-BLOCKING.** This section replaces two stale snapshots — "Still open at v64" (19 rows) and "Still
-open at v66 — 27 rows" — which disagreed with each other and with the register, and an empty
-duplicate `## Pass log` heading that sat between them. Every one of the 44 ids those two sections
+**376 tracked · 248 FIXED, each naming a test that carries its probe · 128 OPEN · 16 of those
+BLOCKING** — the same 128 and the same 16 the pass opened with, because its one new row closes
+FIXED in the same release.
+
+This section replaces two stale snapshots — "Still open at v64" (19 rows) and "Still open at v66 —
+27 rows" — which disagreed with each other and with the register, and an empty duplicate
+`## Pass log` heading that sat between them. Every one of the 44 ids those two sections
 named was checked against `pipeline/defects.py` before they were removed and **all 44 are carried
 there**; the register is the surface C11 and C14 defend, and a hand-maintained copy of it in this
 file is a second answer waiting to go stale, which is what it did.
@@ -92,9 +100,10 @@ print('open by severity:',dict(Counter(d['severity'] for d in op)))
 print('BLOCKING open:',[d['id'] for d in op if d['severity']=='BLOCKING'])"
 ```
 
-**The 17 BLOCKING open at v71:** P7.3 · P7.10 · P8.19 · P8.21 · P10.22 · P11.1 · P11.18 · P11.19 ·
-P11.20 · P11.32 · P11.39 · P11.40 · P11.47 · P11.48 · P11.49 · P11.73 · P11.77. Sixteen of the
-seventeen are pass 8's and earlier; **P11.77 is this pass's own row and closes FIXED below.**
+**The 16 BLOCKING open at v71:** P7.3 · P7.10 · P8.19 · P8.21 · P10.22 · P11.1 · P11.18 · P11.19 ·
+P11.20 · P11.32 · P11.39 · P11.40 · P11.47 · P11.48 · P11.49 · P11.73. **Ten of the sixteen are
+pass 8's**, which registered 72 rows on `main` and landed none of its fixes there — see the pass 8
+section below, and P11.77.
 
 **Reserved to the owner, not decided here:** P6.14 (the 52-week diagnostic), P7.3, P7.10,
 P8.65 (V4's half-a-tick-total against V5's half-a-tick-per-field — and note its motivating

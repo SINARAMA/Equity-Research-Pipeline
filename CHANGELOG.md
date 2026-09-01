@@ -1,6 +1,83 @@
 # v17 — 2026-08-25 — The owner-delivery build (ADBE session; owner-set preferences)
 
 
+## v71 — 2026-09-01 · Two legs could claim the same version number
+
+**Pass 11, maintenance. Scope fixed by the owner:** the concurrency lock and the LOOP-STATE
+reconciliation. No lens, no new-defect audit, nothing ported from another branch.
+
+**P11.77 (BLOCKING) — two legs can claim the same version number, and nothing in the gate can
+see it.** Every pass derived its version from `origin/main` at pass start and nothing re-checked
+it, so two legs starting before either merged both built the same `vNN` from different trees; the
+second merge either conflicts or fast-forwards over the first. C7 compares the package name to the
+header, so both legs pass — each is internally consistent. C8 proves package↔tree identity for
+whatever package it is handed, so both pass. C11 diffs against the highest-versioned predecessor
+*beside* the package, which for each leg is its own tree's predecessor and never the other leg's.
+And `shipcheck.sh` compares the committed package to a rebuild from HEAD, which **agree** after a
+bad fast-forward, because the surviving pair is consistent and the losing leg's rows are simply
+gone with nothing on the tree to name the loss — P11.74's failure mode reached from the other side.
+
+**It already happened.** On the v69 pass `claude/stoic-sagan-cwfaen` at `8a676f8f` committed a
+`stock-analysis-v69.skill` hashing `966e3d3b465634f0` and carrying 291 register rows, while the
+landing leg's v69 hashed `8fa3a010146b4377` and carried 294. Two packages, one version number,
+harmless only because that leg's gate failed and its branch never reached the automerge decision.
+Its 72 pass-8 rows are on `main` and **all 72 are still OPEN**, because the leg that fixed them
+never merged. The workflow's `concurrency` group serialises the two *runs*; it does not stop the
+two legs choosing the same number hours earlier, which is where the collision is made.
+
+**The lock is three limbs, and none of them is prose a reader must remember.**
+
+1. **`LOOP-STATE.md` carries one machine-readable claim, at column zero** —
+   `IN FLIGHT: <branch> | version <vNN> | claimed <UTC ISO8601> | lens <Ln>`, or exactly
+   `IN FLIGHT: none`. Column zero is load-bearing: every statement of the grammar in that file is
+   indented, so documentation can never be read as a claim — the automerge trailer's whole-line
+   lesson, one file over. It is released by setting it back to `none` in the same commit that
+   carries the `Automerge: pass-closed` trailer, so a closed pass cannot land still holding it.
+2. **The audit loop gains a §0 stop rule, ahead of the negative control.** It fetches
+   `origin/main`, reads its `LOOP-STATE.md`, and STOPS on another branch's claim under six hours
+   old — registering nothing, fixing nothing, building nothing, and reporting `pass not run — lock
+   held by <branch> since <T>`. An older claim is broken and the break is named in the report.
+3. **The version is re-derived from `origin/main` twice more,** because limb 1 cannot prevent the
+   collision on its own: a leg cannot write its claim to `main` until it merges, so between two
+   pass starts the block reads `none` for both. §6 recomputes the next version immediately before
+   `release.sh`; §7 re-verifies immediately before the closing commit, where a number another leg
+   has taken is a refusal to force and a rebuild at the next free one against the merged tree —
+   never an overwrite.
+
+**`scripts/passlock.sh` makes the decision, and §0 runs it rather than describing it** — P11.75's
+finding applied to the rule written to answer it. A held lock exits zero deliberately, because a
+pass that did not run is not a failed build; the verdict is on stdout and `--require-free` gives
+the same answer as an exit code, for a caller that can only test one. **What is never permitted is
+reading a lock it could not read as a lock that is free:** an absent, missing or malformed claim
+REFUSES with exit 2 (doctrine 220).
+
+**Proven end to end against a real remote ref, not by reading the script.** A separate branch
+carried a planted claim: a fresh one printed `PASSLOCK: STOP — pass not run — lock held by …` at
+exit 0 and exit 3 under `--require-free`; the same claim stamped seven hours back printed
+`PASSLOCK: PROCEED — stale lock broken … 7.00h ago, past the 6h threshold`; and the real
+`origin/main`, which predates the block, was REFUSED rather than read as unlocked. The plant was
+reverted. Fails-before/passes-after, one stash per file: `test_regression` **219/220** with
+`scripts/passlock.sh` absent as it was at v70, **233/239** with `.claude/skills/audit-loop/`
+`SKILL.md` at its v70 original, **233/238** with `LOOP-STATE.md` at its v70 original, and
+**239/239** with all three in place.
+
+**P11.76's values half is reconciled; its reserved half is not, and the row stays OPEN.**
+`PASSES COMPLETED` read 3 against a table of five rows and register PART headers for three more
+passes; `LENSES USED` recorded L4 only inside a note saying it had not; two stale still-open
+snapshots disagreed with each other and with the register, with an empty duplicate `## Pass log`
+heading between them; two leftover automerge-verification comments remained; and **pass 8 had no
+section at all.** There is one pass table now, eleven rows, one per pass, and the counter is that
+count, asserted at run time rather than as a literal. Every id the removed snapshots named was
+verified present in `pipeline/defects.py` first. **What is left to the owner:** whether pass 5's
+twin-blind legs count as one pass or two. One gives eleven completed; two gives twelve, makes
+every later pass number one low, and would put the loop at its own hard stop. Both readings are
+stated and the field is marked pending.
+
+**Weights unchanged: 0.70E + 0.30Q.** Register: 376 tracked · 248 FIXED, each naming a test that
+carries its probe · 128 OPEN, sixteen of them BLOCKING — the same counts the pass opened with, its
+one new row closing in the same release.
+
+
 ## v70 — 2026-08-31 · A guard fitted to some of the entry points
 
 **Pass 10, maintenance. Scope fixed by the owner:** make shipcheck structural rather than
