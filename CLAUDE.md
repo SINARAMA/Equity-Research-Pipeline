@@ -32,6 +32,12 @@ step in its own copy merged without it** — the guard was removable by the thin
 Deleting or renaming the trigger on a branch fires no run at all, so that branch merges nothing:
 **fail-closed.**
 
+**The handler deletes the branch it merged (v74).** Inside the successful-push arm only — a branch
+that was refused is the only copy of work that has not landed — refusing a ref that moved during
+the gate, accepting only `claude/**` and `proof/**`, and **verifying the deletion by re-reading
+the ref**, because `git push --delete` from a sandboxed session answers `Everything up-to-date`
+and can leave the ref standing.
+
 **Proven, not asserted.** `proof/gate-tamper` deleted the shipcheck step from its own copy of the
 handler *and* left its committed `.skill` one commit stale; run
 [33482017319](https://github.com/SINARAMA/Stock-analysis/actions/runs/33482017319) — read from
