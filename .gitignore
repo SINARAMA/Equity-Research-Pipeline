@@ -4,3 +4,11 @@
 # artifact contains. Untracked-but-unignored, it also made every audit pass start dirty.
 __pycache__/
 *.pyc
+
+# v77. Isolated worktrees the fixer subagents run in. Section 4 of the audit-loop skill fans the
+# fixing out over disjoint file sets in isolated copies that are merged back, and the copy lives
+# here while it is live: a whole second checkout of this repository, nested inside it. Untracked
+# and unignored, it made every pass that used a fixer stop with "untracked files" and invited
+# committing a nested copy of the tree into the tree -- which is not a thing any package, any
+# manifest or any shipcheck could then re-derive.
+.claude/worktrees/
