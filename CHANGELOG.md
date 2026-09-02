@@ -1,6 +1,157 @@
 # v17 — 2026-08-25 — The owner-delivery build (ADBE session; owner-set preferences)
 
 
+## v77 — 2026-09-02 · The last fix is the most likely defect, and it was — twice
+
+**Pass 16, lens L7 — adversarial replay of the last pass.** The lens says to take the previous
+pass's diff and attack only that. Pass 15's diff was 501 lines over nine files. It returned
+**26 confirmed defects**, every one reproduced by execution before it was written down, and the
+two that matter most are the two the lens predicts by name: a fix that reintroduced the bug it
+was one layer above, and a test written from the fix's behaviour rather than from the rule.
+
+**Negative control run FIRST**, against `stock-analysis-v76.skill`: **PASS** — C10 named Kenneth
+French removed from the registry, C14 named OPEN row P6.14 deleted. Both planted losses caught by
+name.
+
+### P11.88 (BLOCKING, FIXED v77) — the limb that closed P11.86 reintroduced P8.82
+
+v76 gave C11 a file-inventory limb, and it handed `_excused` a **raw path** where all seven
+sibling classes hand it a `NAMERS`-built naming regex. `_excused`'s own docstring states the
+contract — *`naming` is a regex that matches the token only in a form that names it* — and
+`"shipped file"` was the only class with no `NAMERS` entry at all. So any ordinary sentence
+mentioning a path within 120 characters of a deletion-marker word excused that file's real
+deletion, and C11 printed an affirmative `DECLARED FILE REMOVAL` receipt for a removal nobody
+declared.
+
+That is **P8.82 verbatim, one layer down**: C11 excusing a real deletion — the second F1
+implementation, gone since v49 — on a sentence about Alpha Vantage call budgets that merely
+contained the word *total*. *(Naming that callable in call form would re-animate it for C13,
+which requires every call form the corpus writes to resolve in the package. The gate caught this
+line being written, which is the second time in this release that the sentence describing a
+defect re-created it — see P11.91's note on the words "a rule 951".)* Reproduced by construction on P11.86's own named victim, with one ordinary
+sentence appended to `references/research.md`: `DECLARED FILE REMOVAL 1:
+harvest/companyfacts/CIK0000018230.json`, `0 gone` on all seven token classes, `PROBLEMS: []`,
+and `release.sh` printing *PASS nothing vanished without an explicit deletion marker* at exit 0.
+
+**Measured on the shipped corpus with no construction at all**, which is what makes it BLOCKING
+rather than theoretical: **5 of the 83 paths in `stock-analysis-v76.skill` were already excused**
+— `SKILL.md`, the rulebook itself, by `references/scoring.md`'s sentence *"SUPERSEDED v33 by the
+adequacy test, SKILL.md rule 209."* — and the exposed surface **grows with the register**, which
+grows every release: 4 of 81 at v66, 5 of 83 at v75 and v76. **Two independent reproductions, by
+two auditors over disjoint file groups who did not see each other's work.**
+
+Closed by giving the class a `NAMERS` entry like every sibling: the path `re.escape`d inside a
+**backticked code span**. The form was verified against the corpus rather than assumed — every
+deletion marker in v76 was grepped and the 18 path-shaped tokens inside the window pulled out,
+and **not one is a declaration about a file**; they are register rows quoting a path in *single*
+quotes, which is why single quotes are not admitted. Backticks name rather than mention precisely
+because they are rare: 133 of 1,573 path occurrences. **Residual: 5 of 83 → 0 of 83 on v76, 4 of
+81 → 0 of 81 on v66.** `re.escape` alone fixes nothing — the bare escaped path is still 5 of 83 —
+so the naming form is the whole repair and the escaping is P11.89. The excuse is **narrowed, not
+closed**: the same deletion declared as a backticked path beside a marker still ships.
+
+### P11.92 (BLOCKING, FIXED v77) — the cleanup job could delete unlanded work and call it merged
+
+v76's new `branch-cleanup.yml` took its merged-only snapshot at the top of the job and deleted by
+name with **no old-value check**, so a branch receiving an unmerged push while the job ran was
+deleted and reported as merged. The v74 handler already carries exactly this guard, with the
+comment *"Another push may have landed on this branch while the gate ran; that work is NOT merged
+and deleting it would destroy the only copy."* Reproduced by lifting the step's `run:` body out
+of the YAML and executing it against a real bare `origin` with `git` shimmed: `deleted=1`, the
+unlanded WIP commit **destroyed**, receipt `merged into main`. A branch pointing exactly *at*
+`main` — a freshly created in-flight branch — was deleted too.
+
+And its deletion "verification" read an unreadable `ls-remote` as *gone* rather than *could not
+ask* (**P11.93**): with a 403 on the delete and an unreachable host on the read, `deleted=3
+skipped=2 failed=0`, exit 0, step summary *3 deleted*, **all six refs still standing**. A read
+that failed is a **third outcome**, not the clean one — P11.81's lesson one notch finer.
+
+Both fixed, with the whole group measured **287/298 against the stashed original → 298/298**.
+Also closed: **P11.94**, the job now refuses unless it is running as the default branch's own
+copy, because `workflow_dispatch` runs the workflow file **as it exists at the dispatched ref** —
+which made this the only workflow holding `contents: write` whose body a `claude/**` branch could
+rewrite, the property v72/P11.80 was written to remove; **P11.95**, a dry run reported
+`deleted=N`; **P11.96**, the default-branch refusal was unreachable dead code whose condition
+`[ A ] || [ B ] && [ A ]` reduces to `A`, and `main` was printed in no receipt at all.
+
+### Four mutants survived pass 15's own fixtures
+
+The lens was applied to the tests by **mutation**, not by reading: seven mutations of the new C11
+limb, **three killed and four survived**. Each survivor is a row. **P11.106** — the assertion
+whose message says the limb counted the *previous* release asserted `>= 60`, which both 83 and 82
+satisfy, so `counts = (len(ninv), …)` survived; and that operand is C11's **vacuity floor**, so
+P9.41 was reintroducible with the suite green. **P11.107** — the must-fire fixture used one victim
+in one root, so filtering `pipeline/state/` out of the previous inventory survived and made
+P11.86's second named payload invisible again. **P11.108** — the excuse branch was asserted
+nowhere, so `unexplained = list(gone_files)` survived, under which any *intended* removal blocks
+the build forever (P1.10). **P11.111** — a floor receipt named seven classes where `FLOORS` holds
+eight, and three of its seven typed figures were wrong.
+
+### P11.91 (SERIOUS, FIXED v77) — the sixth turn of the P7.7 family, caught at its own build
+
+Pass 15 wrote its own measurement into the shipped header as `Of **951** suite assertions` —
+exactly the form `_RULE_HEADING` reads as a rule **definition**, so the number cited *itself* and
+rule 951, which has never existed, entered the corpus. The next release to touch that sentence
+loses the token and C11 aborts on it; and removing the number *without* a deletion marker is
+itself the loss, so the trap contains its own defusal. Closed at the source, with the removal
+declared on the same line. The detector added for it was **measured for noise across all thirteen
+shipped packages v64–v76 before it was asserted**: every one returns the empty set except v76,
+which returns exactly `['951']`. **285/286 against v76's `SKILL.md`, 286/286 after.**
+
+*Caught while fixing it, and worth saying plainly:* the first draft of the correcting sentence
+contained the words *a rule 951* — the citation form `_RULE_CITED` matches — so the sentence
+explaining that 951 is not a rule was re-minting it as one.
+
+### P11.112 (SERIOUS, FIXED v77) — the fixture proving a declared deletion lands was one
+
+The P9.39 block wrote the qualified Kenneth-French pin, backticked, eight characters from
+`is DELETED`, as **one source literal** — and this suite ships **inside** the package, where
+`_all_text` reads every `.py`. So the fixture was a live declaration in the shipped corpus:
+`REGISTRY.beta_industry` measured **1 of 146 registry keys excusable** at v75 and v76, on that
+line and nothing else. The canary would still have fired, because it deletes the row from
+`pipeline/sources.py` where C10 sees it too; what was compromised is **C11's independent limb**,
+one of the two checks that exist because of this exact provider. The string is assembled now.
+
+### Seven of pass 15's published numbers did not reproduce
+
+Corrected on every surface, with the **claims left verbatim** — a register that edits its own
+findings to match today cannot be read backwards. The load-bearing one is **P11.98**: P11.86 says
+a shipped file can vanish and *every check passes*, and then narrows the class to the data
+payloads, stating that the re-measurement *narrows the class rather than widening it*. Swept all
+83 files one at a time against the v75 gate: **37 of 83 already failed**, through C4, C14 and
+C3b — and the invisible 46 contains the **entire build-and-gate toolchain**:
+`scripts/f1_engine.py`, the module doctrine 217 says every published number must reproduce
+through, and `scripts/release.sh`, the only sanctioned build path. **The class is wider, not
+narrower.** Also **P11.99** — the one failing deletion is attributed to C1's and C3's document
+floors, which *pass* at 11 against a floor of 5; the real failures are C3b and C14, and C14's
+`os.path.exists` is already a per-file existence check on a shipped path. **P11.101**, 33 of 83
+and not 40, with C6 counting 11 of them. **P11.102**, the `ok(True)` denominator is 963 and not
+956, nine stand-downs and three helper branches and not eleven and one — the row whose subject is
+the honesty of a published denominator published a wrong one, and disagreed with itself inside one
+field. **P11.103**, **P11.104**, **P11.109**.
+
+### P11.100 (SERIOUS, FIXED v77) — a carry that is only prose is a carry that is lost
+
+Pass 15 carried C8's converse inside the **note of a row marked FIXED**, where the loop's own
+authoritative computation cannot see it. Measured: 129 OPEN rows and none of them the carry; then
+the 889 characters of carried text were deleted from the register and the package rebuilt, and
+**the whole gate stayed green** — C14 PASS, CONSISTENCY GATE PASS, C11 zero problems — where
+deleting an OPEN row fails C14 by construction. C8's converse is **P11.105** now, an OPEN row the
+loop can see, and a FIXED row claiming a carry must name the OPEN row that carries it.
+
+### Carried, and both are visible to the loop
+
+**P11.105** — C8's converse, the within-one-build case: closing it needs the shipped roots
+*derived from* `release.sh`'s own `build_package` rather than re-typed, which is the drift that
+produced P8.6, P8.55 and P9.13. **P11.113** — P9.39's residual ratchet is pinned to the v66
+corpus and the function class now measures **14 of 223 against a standing bound of 13**, with 13
+of the 14 caused by the phrase *no longer* in ordinary English. Re-pointing the bound or narrowing
+the marker are both changes C0 must be told about in the same breath, so the decision is stated
+rather than taken.
+
+**Weights unchanged: 0.70E + 0.30Q.**
+
+
 ## v76 — 2026-09-01 · A shipped file could vanish and every check passed
 
 **Pass 15, lens L6 — the gate auditing itself.**
