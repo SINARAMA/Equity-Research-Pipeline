@@ -894,8 +894,14 @@ six paths, `SKILL.md`, `pipeline/defects.py`, `pipeline/regression.py`, `pipelin
 else, with both manifests 82 lines and 4,386 bytes rather than 0 (P11.81). It added **zero net new
 OPEN rows** — both findings were registered and closed in the same release. `release.sh v76 .`
 succeeded at sha256 `b83417fb87d9ba02` and `shipcheck.sh` passes — 83 files + 9 directories = 92
-entries, identical on both sides. Suites: **1,440 checks across eleven files**, up from 1,427 at
-v74 and down two from the assertions P11.87 folded away, all green.
+entries, identical on both sides. Suites: **1,440 checks across eleven files**, up from ~~1,427 at
+v74~~ **1,431 at v75** and down two from the assertions P11.87 folded away, all green.
+*(**Corrected in v77, P11.103.** The line reached back past its own predecessor: 1,440 reproduces,
+and so does 1,431 on the v75 tree at `ef1509e`, which pass 14's close two sections above already
+states. Stated against v74 the published delta reads **+13** where the release-over-release delta
+is **+9** — one quantity, two surfaces, two answers, which is P11.76's shape in the file whose
+fields are operands of the loop's own terminator. The standing repair is a check that a close's
+"up from N" equals the previous close's stated total.)*
 
 **Next pass takes L7 · adversarial replay of the last pass.** It has an obvious target: this pass
 changed `pipeline/regression.py`, which is C11 itself.

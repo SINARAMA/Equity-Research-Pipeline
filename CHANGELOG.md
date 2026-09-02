@@ -62,7 +62,13 @@ own comment says it does, and the ordering is now load-bearing.
 is a reported loss where every existing class printed `0 gone`; against the real v74 predecessor it
 reports 83 files, 0 gone, and says nothing. **Fails-before/passes-after:** `test_regression`
 **264/268** with `regression.py` at its v75 original, all four new checks failing; **268/268** with
-the limb in.
+the limb in. *(**Corrected in v77, P11.109.** That pair was taken at a mid-pass tree and published
+as the release's. Re-measured against the tree that actually shipped: **270/274** with
+`regression.py` at its v75 original and **274/274** with the limb in. The delta — four failing
+checks, and which four — reproduces exactly; the denominator does not, because the six executed
+assertions of the branch-cleanup block landed in the same commit and after the receipt was taken.
+The fails-before/passes-after pair is this project's currency of proof, so a receipt that does not
+reproduce from the shipped tree is the claim-without-a-repair the register exists to refuse.)*
 
 **Carried, with the next step named.** **C8's converse is still missing** — it does not enumerate
 the tree's shippable set and report a file present there and absent from the package. That is a
@@ -96,6 +102,16 @@ P11.81's lesson, one layer over.
 **Simulated against the real remote at v75: 8 of 16 candidates merged, 8 carrying unmerged
 commits** — among them `claude/stoic-sagan-cwfaen`, which P11.77's row names as holding pass 8's
 fixes that never landed. The merged-only guard is not theoretical protection here.
+*(**Corrected in v77, P11.104.** Re-measured with the job's own predicate,
+`git merge-base --is-ancestor <tip> origin/main` at `ef1509e`: the candidate set of **16**
+reproduces and the split does not — it is **5 merged and 11 carrying unmerged commits**, not 8 and
+8. `main` is linear between `ef1509e` and `c5363fc` and the job shipped dry-run only, so nothing
+consumed a merged branch in between and this is not drift. The error is in the safe direction — the
+job would have deleted five, not eight — and it is corrected anyway, because it is the number a
+reader would use to sanity-check a real run of a tool that destroys refs, and because v77's P11.92
+has since measured that this job can delete a branch that is **not** merged. A live-remote
+measurement has no artefact and no test can re-derive it, so the standing repair is to paste the
+job's own dry-run output rather than restate it.)*
 
 ### What L6 examined
 
