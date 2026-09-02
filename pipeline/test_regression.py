@@ -3578,5 +3578,88 @@ ok(_leak == [],
    "P11.112 the declaration is ASSEMBLED, so this fixture is not itself a live deletion note in "
    "the shipped corpus", str(_leak))
 
+
+print("\n-- v77 / P11.100: a FIXED row may not carry unlanded work in its NOTE")
+# PASS 15 CARRIED C8's CONVERSE INSIDE THE NOTE OF A ROW MARKED FIXED, and the loop's own
+# authoritative computation — [d for d in DEFECTS if d['status'] == 'OPEN'] — could not see it.
+# Measured at v76: 129 OPEN rows and none of them was the carry; then the 889 characters of
+# carried text were deleted from the register and the package rebuilt, and THE WHOLE GATE STAYED
+# GREEN — C14 PASS, CONSISTENCY GATE PASS, C11 zero problems — where deleting an OPEN row fails
+# C14 by construction. That is the register satisfying the letter of "Lose nothing" and none of
+# its machinery: a note field is prose that happens to live inside a .py file, and a finding that
+# lives only in prose is the loss this project was built around.
+#
+# C14 cannot see it, because C14 reads status, test and probe. So the check lives here: a FIXED
+# row whose note says it is carrying something must NAME THE OPEN ROW that carries it. The
+# carried item itself is P11.105 now, which is what makes P11.86's note legal.
+import defects as _DEF
+_CARRY = ("is CARRIED", "are CARRIED", "CARRIED, not fixed", "carried, not fixed",
+          "is carried here", "left to the next pass")
+_ids = {d["id"] for d in _DEF.DEFECTS}
+_open_ids = {d["id"] for d in _DEF.DEFECTS if d["status"] == "OPEN"}
+_carriers = []
+for _d in _DEF.DEFECTS:
+    if _d["status"] != "FIXED" or not _d.get("note"):
+        continue
+    if not any(_c in _d["note"] for _c in _CARRY):
+        continue
+    # It claims a carry. It is legal only if it names a row that is actually OPEN.
+    if not any(_o in _d["note"] for _o in _open_ids):
+        _carriers.append(_d["id"])
+ok(_carriers == [],
+   "P11.100 a FIXED row that says it is CARRYING something names the OPEN row carrying it — the "
+   "loop computes its backlog from status, so a carry that is only prose is a carry that is lost",
+   str(_carriers))
+ok("P11.105" in _open_ids and any("P11.105" in (d.get("note") or "") for d in _DEF.DEFECTS
+                                  if d["id"] == "P11.86"),
+   "P11.100 and C8's converse is an OPEN row in its own right, pointed at from the note that "
+   "used to be the only place it lived", str(sorted(_open_ids)[-4:]))
+
+print("\n-- v77: the four pass-15 figures that did not reproduce are CORRECTED on every surface")
+# P11.98/99/101/102/103/104/109. A register row is what the NEXT pass scopes itself from, so a
+# row that misdescribes its own blast radius scopes the next pass to the wrong set — which is
+# why these are corrections to the corpus and not merely notes in a report. The claims are left
+# VERBATIM and the corrections appended, because a register that edits its findings to match
+# today cannot be read backwards (the rule pass 12 wrote for P11.76's own claim).
+_reg = open(os.path.join(HERE, "pipeline", "defects.py"), encoding="utf-8").read()
+for _tag, _needle in (
+        ("P11.98 the invisible set is 46 of 83 and contains the build toolchain",
+         "scripts/f1_engine.py, scripts/release.sh, scripts/shipcheck.sh"),
+        ("P11.99 the backtesting.md deletion failed through C3b and C14, not a document floor",
+         "C1's and C3's document floors, and those floors PASS at 11 against a floor of 5"),
+        ("P11.102 the ok(True) denominator is 963 in the shipped tree, not 956",
+         "THE DENOMINATOR IS 963")):
+    ok(_needle in _reg, _tag, _needle[:60])
+# P11.101 is asserted by MEASUREMENT rather than by grepping the correction, because the number
+# is cheap to compute and a test that greps a sentence passes on a sentence that is wrong in a
+# new way. P11.86 published "40 of the package's 83 files" for the two payload roots and copied
+# the same figure into pipeline/regression.py's comment; the package holds 33, and C6 counts 11
+# of them with a hard floor, so "no check counts them" was wrong about a third of the set.
+_pk101 = sorted(glob.glob(os.path.join(HERE, "stock-analysis-v*.skill")))
+if _pk101:
+    with zipfile.ZipFile(_pk101[-1]) as _z101:
+        _f101 = [n for n in _z101.namelist() if not n.endswith("/")]
+        _pay = [n for n in _f101 if "/harvest/" in n or "/pipeline/state/consensus_cache/" in n]
+        _fix = [n for n in _f101 if "/harvest/out/" in n and n.endswith(".json")]
+    ok(len(_pay) == 33 and len(_f101) == 83 and len(_fix) == 11,
+       "P11.101 the two payload roots are 33 of the package's 83 files, not 40, and 11 of the 33 "
+       "are the harvest/out fixtures C6 counts under a floor",
+       f"payload={len(_pay)} total={len(_f101)} c6fixtures={len(_fix)}")
+else:
+    ok(True, "P11.101 no package beside this tree — asserting nothing beats asserting vacuously")
+
+_chg = open(os.path.join(HERE, "CHANGELOG.md"), encoding="utf-8").read()
+ok("**270/274**" in _chg and "P11.109" in _chg,
+   "P11.109 the fails-before/passes-after receipt is corrected to the tree that actually shipped")
+ok("5 merged and 11 carrying unmerged commits" in _chg,
+   "P11.104 the branch-cleanup blast-radius simulation is corrected to what the job's own "
+   "predicate returns")
+_loop = os.path.join(HERE, "LOOP-STATE.md")
+if os.path.exists(_loop):
+    ok("**1,431 at v75**" in open(_loop, encoding="utf-8").read(),
+       "P11.103 pass 15's suite delta is stated against its own predecessor")
+else:
+    ok(True, "P11.103 LOOP-STATE.md is not packaged — asserting nothing beats asserting vacuously")
+
 print(f"\n  test_regression: {P}/{P+F}")
 sys.exit(1 if F else 0)
