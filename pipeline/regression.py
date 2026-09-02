@@ -178,6 +178,28 @@ NAMERS = {
     # `` `pipeline/regression.py` ``, and `regression`, `sources` and `consensus` are ordinary
     # words in this rulebook.
     "module ref":    lambda g: r"(?:pipeline|scripts)/" + re.escape(g) + r"\.py",
+    # v77 / P11.88. THE FILE CLASS WAS THE ONE CLASS WITH NO ENTRY HERE, AND IT SHOWED. The
+    # inventory limb P11.86 added handed `_excused` THE RAW PATH where every sibling hands it a
+    # naming regex, so any prose that merely MENTIONED a path within 120 characters of a
+    # deletion-marker word excused a real loss — and C11 printed the affirmative
+    # `DECLARED FILE REMOVAL` receipt while it did. That is P8.82's defect one layer down,
+    # reintroduced by the limb written to close P11.86. Measured on the shipped v76: 5 of 83
+    # paths were ALREADY excusable — SKILL.md among them, on a sentence in references/scoring.md
+    # about the adequacy test that names the file only in passing — and a v76 built minus
+    # harvest/companyfacts/CIK0000018230.json with one ordinary sentence appended to
+    # references/research.md returned PROBLEMS: [].
+    #
+    # A path is NAMED in this corpus in the code-span form and in no other: 0 of 83 are
+    # excusable on a backticked path against 5 on a bare one, and of the 18 path-shaped tokens
+    # standing beside a marker in v76 not one is a declaration ABOUT A FILE — they are register
+    # rows quoting a path in single quotes, which is why the single-quoted form is not admitted
+    # here. Backticks cost a declaration two characters (only 133 of 1,573 path mentions in v76
+    # wear them, which is exactly what makes them a naming form rather than a mention), and the
+    # problem text below spells the required shape out so an intended removal can still ship.
+    # The path is `re.escape`d, which is P11.89: a shipped filename carrying a regex
+    # metacharacter was compiled AS A PATTERN, and `references/notes(1.md` took `re.error` out
+    # of compare() as an exception with no `.code` for `interventions.Handler` to route (217b).
+    "shipped file":  lambda g: r"`" + re.escape(g) + r"`",
 }
 
 
@@ -650,22 +672,35 @@ def compare(new_pkg, prev_pkg, verbose=True):
         # them. The excuse mechanism is the one this module already uses for every other class:
         # an explicit deletion marker naming the path, so an intended removal is DECLARED and an
         # accidental one is a problem.
+        # v77 / P11.88: "the one this module already uses for every other class" was the claim
+        # and not the code — this limb alone passed a bare path where the others pass a NAMERS
+        # regex, which is P8.82's own claim ("the other limbs are safe, their tokens are
+        # qualified") failing a third time in the same file. It is true as written now.
         ninv = _inventory(nroot)
         pinv = _inventory(proot)
         gone_files = sorted(pinv - ninv)
         counts["shipped file"] = (len(pinv), len(gone_files))
         if gone_files:
             spans = _marker_spans(nall)
-            unexplained = [f for f in gone_files if not _excused(nall, spans, f)]
+            # v77 / P11.88: this passed the BARE PATH as the naming regex — the only class that
+            # did — so a MENTION excused a deletion where every other limb requires a NAMING.
+            # It goes through NAMERS exactly like its seven siblings now.
+            unexplained = [f for f in gone_files
+                           if not _excused(nall, spans, NAMERS["shipped file"](f))]
             if unexplained:
+                # v77 / P11.88: the instruction below read "by naming the path", which was the
+                # whole ambiguity — a bare mention counted as a naming and excused the loss. It
+                # states the form the excuse actually requires now, because a gate that refuses
+                # without saying what it wants is a gate people route around.
                 problems.append(
                     f"{len(unexplained)} shipped FILE(s) in the previous release are gone from "
                     f"this one with no deletion marker naming them: "
                     + ", ".join(unexplained[:8])
                     + (" …" if len(unexplained) > 8 else "")
                     + ". A file that leaves the package leaves the offline gate, the suites and "
-                      "the negative control with it. Declare the removal by naming the path, or "
-                      "restore the file.")
+                      "the negative control with it. Declare the removal by naming the path in "
+                      "a BACKTICKED code span beside a deletion marker (see DELETION_MARKERS), "
+                      "or restore the file.")
             elif verbose:
                 print(f"  DECLARED FILE REMOVAL  {len(gone_files)}: {', '.join(gone_files[:4])}")
 

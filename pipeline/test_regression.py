@@ -1059,11 +1059,22 @@ if os.path.exists(_V66):
         # THE EXCUSE PATH MUST STILL WORK. A marker that names the pin in the form the pin is
         # written — `REGISTRY['beta_industry']` — still ships the deletion. The fix is a
         # narrower match, not a limb that can no longer be satisfied (P8.82's standard).
+        # v77, FOUND WHILE MEASURING P11.88 AND FIXED HERE BECAUSE IT IS IN THIS FILE. The
+        # declaration below used to stand in the source AS ONE LITERAL — the qualified pin, a
+        # backtick each side, a deletion marker eight characters later — and this suite ships
+        # inside the package, where `_all_text` reads every .py. So the fixture that proves a
+        # declared deletion still lands was itself a LIVE DECLARATION in the shipped corpus:
+        # measured on stock-analysis-v76.skill, REGISTRY.beta_industry — the Kenneth-French pin
+        # this whole module exists for — was 1 of 146 keys excusable, on this line and nothing
+        # else, while the same measurement on v66 read 0. It is ASSEMBLED now: the runtime string
+        # is byte-identical and the source carries no contiguous naming form, which is the same
+        # discipline regression.py's own v66/P8.84 comment states for its bold-number form.
+        _PIN939 = "sources.REGISTRY[" + "'beta_industry']"
         def _cut_and_declare(root):
             _cut_entry(os.path.join(root, "pipeline", "sources.py"), '"beta_industry": (')
             sk = os.path.join(root, "SKILL.md")
             open(sk, "a", encoding="utf-8").write(
-                "\n\n`sources.REGISTRY['beta_industry']` is DELETED — the composite is sourced "
+                "\n\n`" + _PIN939 + "` is DELETED — the composite is sourced "
                 "from its two legs directly (fixture).\n")
         _declared = _variant(_t939, "stock-analysis-v66", _cut_and_declare)
         _pd939, _ = R.compare(_declared, _V66, verbose=False)
@@ -1088,9 +1099,22 @@ else:
 # live tokens WOULD be excused if they vanished. Before this fix: 19/56 numbered rules (202d,
 # 209, 217b, 220 among them), 5/22 C-clauses (C1, C8, C14), 13/88 registry keys
 # (REGISTRY.beta_industry, PROVIDERS.edgar) and 18/213 python functions AFTER P8.82.
+#
+# v77 / P11.90: THIS SWEEP DID NOT COVER THE CLASS THAT SHIPPED THE NEXT DEFECT. It is the
+# standing measurement of how much of the corpus a coincidental marker could excuse, and pass 15
+# added an EIGHTH class — the package file inventory, P11.86 — and added NO TERM HERE. So P11.88
+# passed this line green while 4 of v66's 81 paths and 5 of v76's 83 were already excusable on a
+# bare mention, SKILL.md among them. The file class is measured here now, held to ZERO like the
+# clause and key classes rather than to an allowance, and again on the LATEST shipped package in
+# the P11.88 block below — so a ninth class arriving with no namer fails this line rather than
+# shipping behind it.
 _SPANS, _EXC, _NRULE, _NCL, _NKEY, _NFN = _has(
     R, "_marker_spans", "_excused", "_names_rule", "_names_clause", "_names_registry_key",
     "_names_func")
+# INDEXED BEHIND A MEMBERSHIP TEST, never a defaulted lookup: an absent namer is the defect this
+# term exists to catch, and it must read as a FAILED ASSERTION rather than as a KeyError that
+# aborts the file and leaves every later fixture unrun (_has's rule, one line up).
+_NFILE = R.NAMERS["shipped file"] if "shipped file" in R.NAMERS else None
 if os.path.exists(_V66) and all(x is not None for x in
                                 (_SPANS, _EXC, _NRULE, _NCL, _NKEY, _NFN)):
     _r939, _tt939 = R._open(_V66)
@@ -1115,6 +1139,23 @@ if os.path.exists(_V66) and all(x is not None for x in
            f"is left is carried by the marker 'no longer', which is ordinary English standing "
            f"beside a genuine code span, and narrowing the MARKER vocabulary is a different "
            f"change from narrowing the MATCH", str(_res))
+        # v77 / P11.90: the eighth term. The shipped-file class was added in v76 and swept by
+        # nothing, which is how a limb that handed `_excused` a RAW PATH — a mention, not a
+        # naming — passed every measurement this suite makes.
+        _inv939 = sorted(R._inventory(_r939))
+        if _NFILE is None:
+            ok(False,
+               "P11.90 C11 has NO NAMER FOR THE SHIPPED-FILE CLASS, so the residual cannot be "
+               "measured: the limb passed the bare path to the excuse, and a bare path is a "
+               "mention. Give `shipped file` a NAMERS entry like its seven siblings",
+               str(sorted(R.NAMERS)))
+        else:
+            _resf = _resid(_inv939, _NFILE)
+            ok(_resf == 0,
+               f"P11.90 residual on the SHIPPED file inventory: {_resf}/{len(_inv939)} paths are "
+               f"excusable, against 4/81 measured on this same package when the raw path was the "
+               f"excuse — the eighth class is held to the same ZERO as the clauses and the pins, "
+               f"not to an allowance", str(_resf))
     finally:
         shutil.rmtree(_tt939, ignore_errors=True)
 else:
@@ -1122,6 +1163,7 @@ else:
               "naming test to measure — the excuse was a bare proximity match over 500 "
               "characters of a paragraph-length line")
     ok(False, "P9.39 residual on rules and functions unmeasured for the same reason")
+    ok(False, "P11.90 residual on the shipped file inventory unmeasured for the same reason")
 
 
 print("\n-- v66 / P8.84 FOURTH TURN: a register count of EITHER package is not a rule in the other")
@@ -2802,10 +2844,14 @@ if os.path.exists(_v76):
                "P11.86 and it FIRES: a package built as v75 minus one data payload is a reported "
                "loss, where before this limb every class printed '0 gone' and the gate printed "
                "PASS", f"{len(_pr)} problem(s): {[x[:60] for x in _pr][:2]}")
-            ok(_c.get("shipped file", (0, 0))[0] >= 60,
+            # v77: this read `_c.get("shipped file", (0, 0))`, and a defaulted lookup of a limb
+            # that must exist is the shape rule 220 forbids everywhere else — a MISSING limb
+            # would have been read as a limb reporting nothing rather than as the defect it is.
+            # Indexed now, like regression.py's own FLOORS loop.
+            ok(_c["shipped file"][0] >= 60,
                "P11.86 and the count it examined is the PREVIOUS release's file total, not the "
                "new one's — a limb that counted the shrunken side could never see a shrink",
-               str(_c.get("shipped file")))
+               str(_c["shipped file"]))
             _pr2, _ = R.compare(_v76, _v76, verbose=False)
             ok(not any("shipped FILE" in x for x in _pr2),
                "P11.86 and it is SILENT on an unchanged inventory — a limb that fires on every "
@@ -2816,6 +2862,185 @@ if os.path.exists(_v76):
         shutil.rmtree(_t86, ignore_errors=True)
 else:
     ok(True, "P11.86 no package beside the tree — asserting nothing beats asserting vacuously")
+
+
+print("\n-- v77 / P11.88: THE FILE LIMB'S EXCUSE MUST NAME THE PATH, NOT MERELY MENTION IT")
+# P11.86's limb handed `_excused` THE RAW PATH. Every other class hands it a NAMERS regex, and
+# `_excused`'s own docstring states the contract — "a regex that matches the token only in a form
+# that names it". The file class was the one class with no NAMERS entry, so any prose that
+# MENTIONED a path within 120 characters of a deletion-marker word excused a real loss, and C11
+# printed the affirmative DECLARED FILE REMOVAL receipt while it did. That is P8.82 reintroduced
+# one layer down by the limb that closed P11.86, and it is the third time in this file that "the
+# other limbs are safe, their tokens are qualified" has turned out to be a claim rather than the
+# code (P8.82's note, P9.39's note, this).
+#
+# MEASURED, NOT ARGUED. On stock-analysis-v76.skill: 5 of 83 shipped paths were already excusable
+# on a bare mention — SKILL.md among them, on references/scoring.md's sentence about the adequacy
+# test naming a rule in SKILL.md — and 0 of 83 under the code-span form. The form is the corpus's
+# and not an invention: of the 18 path-shaped tokens standing beside a marker in v76, not one is a
+# declaration about a file; they are register rows quoting a path in single quotes, which is why
+# the single-quoted form buys nothing here. Backticks are a naming rather than a mention exactly
+# because they are rare — 133 of 1,573 path occurrences in v76 wear them.
+_TICK = "`"          # NEVER a backticked path literal in this file: see the assembly note below
+if "shipped file" not in R.NAMERS:
+    ok(False, "P11.88 C11 has no NAMERS entry for the shipped-file class — the raw path is being "
+              "compiled as the naming regex, so a MENTION excuses a deletion and a path carrying "
+              "a regex metacharacter takes re.error out of compare() (P11.89)",
+       str(sorted(R.NAMERS)))
+    ok(False, "P11.88 the file-inventory limb does not route its excuse through NAMERS")
+    ok(False, "P11.88 residual on the shipped inventory unmeasurable without a namer")
+else:
+    _N88 = R.NAMERS["shipped file"]
+    _P88 = _N88("harvest/companyfacts/CIK0000018230.json")
+    ok(re.search(_P88, "the payload harvest/companyfacts/CIK0000018230.json is gone") is None
+       and re.search(_P88, "the payload " + _TICK + "harvest/companyfacts/CIK0000018230.json"
+                     + _TICK + " is gone") is not None,
+       "P11.88 the shipped-file namer matches the path ONLY in the form that NAMES it — a bare "
+       "mention in running prose is not a naming, a code span is",
+       _P88)
+    # COMMENTS STRIPPED BEFORE THE GREP. This file's own voice explains a defect by quoting the
+    # code that caused it, so a checker reading raw source can be satisfied by the note ABOUT the
+    # repair instead of by the repair — the C13-on-its-own-comment mistake regression.py records
+    # at v60. Only executable text is searched.
+    _src88 = "\n".join(l.split("#")[0] for l in inspect.getsource(R.compare).splitlines())
+    ok("NAMERS[\"shipped file\"]" in _src88 or "NAMERS['shipped file']" in _src88,
+       "P11.88 and the limb ROUTES ITS EXCUSE THROUGH NAMERS like its seven siblings, rather "
+       "than passing the raw path — one mechanism, not a parallel one",
+       "raw path still passed to _excused")
+    # THE RESIDUAL ON THE LATEST SHIPPED PACKAGE, which is the corpus the next release is
+    # compared against. The P9.39 sweep above measures v66; this class was not in v66's world.
+    _v88 = pkg("v76")
+    if os.path.exists(_v88):
+        _r88, _t88x = R._open(_v88)
+        try:
+            _a88 = R._all_text(_r88)
+            _m88 = R._marker_spans(_a88)
+            _i88 = sorted(R._inventory(_r88))
+            _bare88 = sum(1 for f in _i88 if R._excused(_a88, _m88, re.escape(f)))
+            _named88 = sum(1 for f in _i88 if R._excused(_a88, _m88, _N88(f)))
+            ok(_named88 == 0,
+               f"P11.88 residual on stock-analysis-v76.skill: {_named88} of {len(_i88)} shipped "
+               f"paths are excusable by a coincidental marker, against {_bare88} of {len(_i88)} "
+               f"when the raw path was the excuse — the measurement P11.90 now keeps",
+               f"{_named88} still excusable")
+        finally:
+            shutil.rmtree(_t88x, ignore_errors=True)
+    else:
+        ok(False, "P11.88 stock-analysis-v76.skill is not in this tree, so the residual could "
+                  "not be measured on the corpus the defect was found in — put it back")
+
+# IT MUST FIRE ON THE REAL PACKAGE, AND THE DECLARED REMOVAL MUST STILL SHIP. P11.86's fixture
+# tested the true positive (a file gone, corpus untouched) and the true negative (a package
+# against itself) and had no FALSE-EXCUSE case at all — which is the case that shipped. Both
+# halves are here: the same deletion with unrelated prose mentioning the path beside a marker
+# word, and the same deletion DECLARED in the code-span form.
+_V88 = pkg("v76")
+if os.path.exists(_V88):
+    _t88 = tempfile.mkdtemp(prefix="p1188_")
+    try:
+        _vic88 = "harvest/companyfacts/CIK0000018230.json"
+        # ASSEMBLED, NEVER WRITTEN AS ONE LITERAL. This suite ships inside the package and
+        # `_all_text` reads every .py in it, so a backticked path standing beside a marker word
+        # in THIS FILE would be a live excuse for that path in every release that carries the
+        # suite — the fixture would have disarmed the check it exists to prove.
+        _decl88 = ("\n\n" + _TICK + _vic88 + _TICK + " was REMOVED — the drawdown worked example "
+                   "reads a different issuer now (fixture).\n")
+        # The FALSE excuse: ordinary prose that MENTIONS the path near a marker word and declares
+        # nothing. This is P11.88's reproduction verbatim.
+        _false88 = ("\n\nThe Ford companyfacts payload " + _vic88 + " is no longer the only "
+                    "fixture the drawdown worked example reads.\n")
+
+        def _drop(root):
+            os.remove(os.path.join(root, _vic88))
+
+        def _drop_false(root):
+            _drop(root)
+            open(os.path.join(root, "references", "research.md"), "a",
+                 encoding="utf-8").write(_false88)
+
+        def _drop_declared(root):
+            _drop(root)
+            open(os.path.join(root, "references", "research.md"), "a",
+                 encoding="utf-8").write(_decl88)
+
+        _mf = _variant(_t88, "stock-analysis-v98", _drop_false, src=_V88)
+        _pf, _cf = R.compare(_mf, _V88, verbose=False)
+        ok(any("shipped FILE" in x and _vic88 in x for x in _pf),
+           "P11.88 A REAL DELETION WITH ONE SENTENCE OF UNRELATED PROSE BESIDE IT IS STILL A "
+           "PROBLEM: v76 minus one companyfacts payload, with a line appended to "
+           "references/research.md that merely mentions the path, returned PROBLEMS: [] and the "
+           "affirmative DECLARED FILE REMOVAL receipt before this fix",
+           f"{len(_pf)} problem(s): {[x[:70] for x in _pf][:2]}")
+        # INDEXED, never a defaulted lookup (regression.py's own rule at the FLOORS loop): a
+        # missing limb is a defect, and (0, 0) would read as a clean comparison.
+        ok(_cf["shipped file"] == (83, 1),
+           "P11.88 and the receipt is unchanged by the fix — 83 files in the previous release, "
+           "1 gone. What moved is the VERDICT on that one, not the count",
+           str(_cf["shipped file"]))
+        _md = _variant(_t88, "stock-analysis-v97", _drop_declared, src=_V88)
+        _pd, _ = R.compare(_md, _V88, verbose=False)
+        ok(not any("shipped FILE" in x for x in _pd),
+           "P11.88 and the SAME deletion, declared in the form the corpus names a path in, still "
+           "ships — a stricter excuse that no intended removal could satisfy would be a gate "
+           "people route around (P8.82's standard)",
+           str([x[:70] for x in _pd])[:200])
+    finally:
+        shutil.rmtree(_t88, ignore_errors=True)
+else:
+    ok(False, "P11.88 stock-analysis-v76.skill is not in this tree, so the false-excuse "
+              "reproduction could not be run — put it back or gate against a package that is here")
+    ok(False, "P11.88 the receipt count could not be read for the same reason")
+    ok(False, "P11.88 the declared-removal path could not be exercised for the same reason")
+
+# v77 / P11.89: THE OTHER HALF OF THE SAME CALL. The raw path was COMPILED AS A REGEX, so `.` was
+# a wildcard and any shipped filename carrying a metacharacter took `re.error` out of compare() —
+# an unclassified exception with no `.code`, which `interventions.Handler` cannot route (217b),
+# from a check whose whole job is to report. `re.escape` in the namer closes it. Exercised at
+# both levels: the namer itself, and a package pair where such a file actually vanishes.
+_META88 = ["references/notes(1.md", "harvest/a[b.json", "pipeline/x+y.py"]
+if "shipped file" in R.NAMERS:
+    _raised = []
+    for _p in _META88:
+        try:
+            R._excused("nothing here", [], R.NAMERS["shipped file"](_p))
+        except Exception as _e:                       # noqa: BLE001 — the point is WHICH class
+            _raised.append(f"{_p}: {type(_e).__name__}")
+    ok(not _raised,
+       "P11.89 a shipped path carrying a regex metacharacter is ESCAPED, not compiled — "
+       "`references/notes(1.md` took re.error out of compare() with no .code for the Handler to "
+       "route", str(_raised))
+else:
+    ok(False, "P11.89 no namer, so the path is still compiled raw — re.error out of compare()")
+
+_t89 = tempfile.mkdtemp(prefix="p1189_")
+try:
+    def _mk89(name, with_meta):
+        root = os.path.join(_t89, name, "stock-analysis")
+        os.makedirs(os.path.join(root, "references"), exist_ok=True)
+        open(os.path.join(root, "SKILL.md"), "w", encoding="utf-8").write(
+            "**197.** anchor rule\nC21 clause\nsources: damodaran.com\n")
+        if with_meta:
+            open(os.path.join(root, "references", "notes(1.md"), "w",
+                 encoding="utf-8").write("a shipped file whose NAME is a regex metacharacter\n")
+        z = os.path.join(_t89, name + ".skill")
+        with zipfile.ZipFile(z, "w") as zf:
+            for r, _, fs in os.walk(os.path.join(_t89, name)):
+                for f in fs:
+                    q = os.path.join(r, f)
+                    zf.write(q, os.path.relpath(q, os.path.join(_t89, name)))
+        return z
+    _prev89, _new89 = _mk89("prev89", True), _mk89("new89", False)
+    try:
+        _p89, _c89 = R.compare(_new89, _prev89, verbose=False)
+        ok(any("notes(1.md" in x for x in _p89),
+           "P11.89 and the WHOLE LIMB survives it: a package that lost `references/notes(1.md` "
+           "is a REPORTED loss, where compare() used to die inside re.compile before any verdict "
+           "was reached", str([x[:70] for x in _p89])[:200])
+    except Exception as _e89:
+        ok(False, "P11.89 compare() RAISED on a shipped path carrying a regex metacharacter "
+                  "instead of reporting the loss", f"{type(_e89).__name__}: {_e89}")
+finally:
+    shutil.rmtree(_t89, ignore_errors=True)
 
 
 print("\n-- v75 / P11.85: WHAT THE CODE MANDATES, THE RULEBOOK MUST NAME")
@@ -2895,6 +3120,76 @@ if os.path.exists(_AL):
 else:
     ok(True, "P11.81 .claude/skills/audit-loop/SKILL.md is not packaged — not readable from an "
              "extracted package, and asserting nothing beats asserting vacuously")
+
+
+print("\n-- v77 / P11.91: a bolded MEASUREMENT in the version header must not read as a RULE")
+# THE SIXTH TURN OF P7.7 / P8.55 / P8.84 / P9.76 / P9.77, and the first caught at its own build
+# rather than at the next one. `_rule_tokens` keeps a bolded number only if the corpus CITES it
+# as a rule, and `**951**` cited ITSELF: `_RULE_HEADING` reads a bolded number closed by `**` as
+# a rule DEFINITION, so a measurement written in that form is its own attestation. The v76 header
+# wrote "Of **951** suite assertions" and rule 951 -- which has never existed -- entered the
+# shipped corpus; the next release to touch that sentence loses the token and C11 aborts the
+# build on it, with removing the number WITHOUT a deletion marker being itself the loss.
+#
+# The discriminator here is neither a unit list (P7.7's, which went stale) nor a negative match:
+# a real rule is attested somewhere OUTSIDE the version-header block, or is cited in an explicit
+# citation form (`rule NNN`, `per NNN`, `§NNN`). A measurement that only ever appeared inside one
+# header paragraph is neither. MEASURED FOR NOISE BEFORE IT WAS ASSERTED, across all thirteen
+# shipped packages v64..v76 and the tree: every one returns the empty set except v76, which
+# returns exactly ['951']. `126` and `209b` are header-only in all four recent releases and are
+# real rules carried by the citation limb, which is why the citation limb is there.
+_HDR = "> **Version v"
+def _rule_offenders(skill_text, refs_dir):
+    whole = skill_text + "\n"
+    for _f in sorted(os.listdir(refs_dir)):
+        if _f.endswith(".md"):
+            whole += open(os.path.join(refs_dir, _f), encoding="utf-8").read() + "\n"
+    bare = "\n".join(l for l in whole.split("\n") if not l.startswith(_HDR))
+    header_only = R._rule_tokens(whole) - R._rule_tokens(bare)
+    cited = set(R._RULE_CITED.findall(whole))
+    return sorted(t for t in header_only if t not in cited)
+
+_REFS = os.path.join(HERE, "references")
+if os.path.isdir(_REFS) and os.path.exists(os.path.join(HERE, "SKILL.md")):
+    _sk77 = open(os.path.join(HERE, "SKILL.md"), encoding="utf-8").read()
+    _off77 = _rule_offenders(_sk77, _REFS)
+    ok(_off77 == [],
+       "P11.91 no bare bolded measurement in the version header can be read as a rule — every "
+       "rule token this corpus carries is attested outside the header block or cited in an "
+       "explicit citation form", str(_off77))
+    # THE FAILING DIRECTION, against the package that actually shipped the defect. Without it
+    # this is a check that passes because the corpus is clean today, which is the shape P11.87
+    # registered and P11.90 found again: an assertion that cannot fail proves nothing.
+    _v76p = os.path.join(HERE, "stock-analysis-v76.skill")
+    if os.path.exists(_v76p):
+        with zipfile.ZipFile(_v76p) as _z:
+            _sk76 = _z.read("stock-analysis/SKILL.md").decode("utf-8")
+        ok(_rule_offenders(_sk76, _REFS) == ["951"],
+           "P11.91 and the same check against stock-analysis-v76.skill returns exactly the token "
+           "that shipped — the detector is measured on the defect, not only on the repair",
+           str(_rule_offenders(_sk76, _REFS)))
+    else:
+        ok(True, "P11.91 stock-analysis-v76.skill is not beside this tree — the failing "
+                 "direction is unreachable here and asserting nothing beats asserting vacuously")
+else:
+    ok(True, "P11.91 references/ is not readable from here — asserting nothing beats asserting "
+             "vacuously")
+
+print("\n-- v77 / P11.112: this suite ships INSIDE the package, so its fixtures are corpus")
+# A fixture that proves a declared deletion still lands was itself a LIVE DECLARATION: the P9.39
+# block wrote the qualified Kenneth-French pin, backticked, eight characters from `is DELETED`,
+# as ONE SOURCE LITERAL -- and `_all_text` reads every .py in the package. Measured on
+# stock-analysis-v76.skill: REGISTRY.beta_industry was 1 of 146 registry keys excusable, on that
+# line and nothing else. The pin is ASSEMBLED now. This assertion is the guard on that: the
+# suite's own source must carry no contiguous naming form of a registry key standing beside a
+# deletion marker, because the file the test lives in is not outside the corpus it tests.
+_self = open(__file__, encoding="utf-8").read()
+_self_spans = R._marker_spans(_self)
+_leak = [k for k in ("REGISTRY.beta_industry", "REGISTRY.treasury_10y")
+         if R._excused(_self, _self_spans, R._names_registry_key(k))]
+ok(_leak == [],
+   "P11.112 the declaration is ASSEMBLED, so this fixture is not itself a live deletion note in "
+   "the shipped corpus", str(_leak))
 
 print(f"\n  test_regression: {P}/{P+F}")
 sys.exit(1 if F else 0)
