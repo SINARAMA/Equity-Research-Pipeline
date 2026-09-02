@@ -68,9 +68,73 @@ print("\n-- an OPEN DECISION reports but does not block")
 # decision already handed to the owner teaches people to bypass the gate")` — an argument for the
 # design rather than a test of it, unable to fail, counted as evidence on every release. The
 # reasoning is kept in the message of the assertion that actually tests it.
-ok(X.check(verbose=False) == [],
-   "218z row 18 is reported as OPEN, not as a build failure — a gate that fails the build for a "
-   "decision already handed to the owner teaches people to bypass the gate")
+#
+# v77 / P11.110: AND THE ASSERTION IT WAS FOLDED ONTO WAS `X.check(verbose=False) == []`, WHICH
+# CANNOT SEE 218z ROW 18 AT ALL. Measured: delete C13's entire 218z row-18 block from
+# crossrules.py — the blocking limb and the decision limb together — and this suite returned
+# 115/115, the mutant alive. Line 94 below asserts the same predicate under the opposite message,
+# and row 18 is not among the decisions this corpus actually carries either
+# (`check(with_decisions=True)` returns only years-since-high-structural-impairment, P11.15), so
+# the sentence had been attached to a number with nothing to do with it. It is attached to the
+# property the sentence describes now, and that property needs an ENGINE the limb has something
+# to say about: C13's limb 5 reads `inspect.getsource(VM.dcf)`, so the three fixtures below are
+# real one-function modules swapped into `sys.modules` — the same construction P9.43 uses to
+# replace `receptivity.plan` further down, one layer over.
+import importlib.util as _iu110, inspect as _insp110
+import valuation_model as _VM110
+_XT110 = tempfile.mkdtemp(prefix="p11110_")
+
+def _engine110(tag, body):
+    """(problems, decisions) from C13 with `valuation_model` replaced by an engine whose SOURCE
+    is `body`. Swapped in sys.modules, never on the path, and restored whatever happens: a
+    fixture that leaked would judge every later check in this file against a toy engine."""
+    p = os.path.join(_XT110, tag + ".py")
+    open(p, "w", encoding="utf-8").write(body)
+    spec = _iu110.spec_from_file_location("valuation_model", p)
+    mod = _iu110.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    # Membership, never a defaulted lookup: C13 cannot run at all without this module, so its
+    # absence is a defect to be seen and not a None to be restored.
+    keep = sys.modules["valuation_model"] if "valuation_model" in sys.modules else None
+    sys.modules["valuation_model"] = mod
+    try:
+        return X.check(verbose=False, with_decisions=True)
+    finally:
+        if keep is None:
+            sys.modules.pop("valuation_model", None)
+        else:
+            sys.modules["valuation_model"] = keep
+
+try:
+    _pD110, _dD110 = _engine110("drifted", "def dcf(s, r):\n"
+                                           "    reinv_charge = s.g / s.term_roic\n"
+                                           "    return reinv_charge\n")
+    ok(any("218z row 18" in d for d in _dD110)
+       and not any("218z row 18" in p for p in _pD110),
+       "218z row 18 is reported as OPEN, not as a build failure — an engine whose reinvestment "
+       "charge has drifted off the discount rate lands in check()'s DECISIONS and in none of its "
+       "problems, because a gate that fails the build for a decision already handed to the owner "
+       "teaches people to bypass the gate",
+       f"problems={[x[:60] for x in _pD110]} decisions={[x[:60] for x in _dD110]}")
+    _pZ110, _dZ110 = _engine110("zerobranch", "def dcf(s, r):\n"
+                                              "    reinv = s.g / s.term_roic if s.term_roic "
+                                              "else 0.0\n    return reinv\n")
+    ok(any("growth is free forever" in p for p in _pZ110),
+       "P11.110 …and the OTHER half of the same limb BLOCKS: the zero branch the owner's "
+       "2026-08-31 answer forbids — a terminal capitalising pre-capex NOPAT with no reinvestment "
+       "at all, measured by leg B on WM at +14.4% of base — is a PROBLEM and not a decision, so "
+       "'reports rather than blocks' is a distinction this pair of checks can actually draw",
+       f"{[x[:70] for x in _pZ110]}")
+    _pP110, _dP110 = _engine110("pinned", "def dcf(s, r):\n"
+                                          "    reinv = s.g / (s.term_roic or r)\n"
+                                          "    return reinv\n")
+    ok(not any("218z row 18" in x for x in _pP110 + _dP110),
+       "P11.110 …and an engine that pins term_roic to the discount rate is SILENT on both — a "
+       "limb that spoke about every engine would be a limb nobody reads, and these three "
+       "fixtures are what a deletion of the whole row-18 block now fails",
+       f"problems={[x[:60] for x in _pP110]} decisions={[x[:60] for x in _dP110]}")
+finally:
+    shutil.rmtree(_XT110, ignore_errors=True)
 
 print("\n-- v60: a pre-lock field is only as reachable as its INPUTS")
 ok("beta_own" in X.DEPENDS and "price_history_10y" in X.DEPENDS["beta_own"],
@@ -91,7 +155,16 @@ ok(isinstance(_dec, list), "check(with_decisions=True) returns (problems, decisi
 ok(X.open_decisions() == _dec,
    "open_decisions() returns them — it used to build `out = []`, call check() and DISCARD "
    "the result, so it reported 'no open decisions' whatever was outstanding")
-ok(X.check(verbose=False) == [], "218z row 18 is ANSWERED (v60): term_roic pins to r")
+# v77 / P11.110: this was `X.check(verbose=False) == []` alone — the same predicate as the
+# assertion 20 lines above under the OPPOSITE message, and true of any tree in which the row-18
+# block does not exist. The verdict is kept and the SHIPPED ENGINE is read beside it, so the
+# sentence "term_roic pins to r" is now a statement about the engine that has to hold.
+_SRC110 = "\n".join(l.split("#")[0] for l in _insp110.getsource(_VM110.dcf).splitlines())
+ok(X.check(verbose=False) == [] and "if s.term_roic else 0.0" not in _SRC110
+   and "term_roic" in _SRC110,
+   "218z row 18 is ANSWERED (v60): term_roic pins to r — read off valuation_model.dcf's own "
+   "source, not inferred from an empty problem list",
+   f"zero-branch={'if s.term_roic else 0.0' in _SRC110}")
 
 print("\n-- v66 / P9.43: C13's key->field map is asserted in BOTH directions")
 # `f = keyfield.get(row["key"]); if not f or f not in S.REGISTRY: continue` — an UNMAPPED plan

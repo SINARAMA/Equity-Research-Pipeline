@@ -1256,13 +1256,48 @@ if os.path.exists(_V66):
         ok(all(any(f"{lab}(s)" in x for x in _pf) for lab in ("registry key", "python function")),
            "P9.41 and each thin limb is named with its own count and floor, not rolled into one "
            "blanket line", str(_pf)[:400])
+        # v77 / P11.106. THE FILE LIMB'S FLOOR WAS ASSERTED NOWHERE, and the operand it is
+        # computed from — the PREVIOUS release's inventory — was exercised only where both sides
+        # were 83 and 82 against a floor of 60, which cannot tell them apart. Measured: the
+        # mutation `counts["shipped file"] = (len(ninv), len(gone_files))`, the NEW package's
+        # count, passed this suite whole. Under it a thin predecessor is invisible and P9.41 is
+        # reintroducible with the gate green, so the pair below is deliberately LOPSIDED — 5
+        # files on the prior side, 65 on the new one. The real module refuses and names the five;
+        # a limb counting the new side sees 65, clears the floor and says nothing at all.
+        _t3 = tempfile.mkdtemp(dir=_t941)
+        _FIVE106 = {"SKILL.md": "**197.** anchor rule\nC21 clause\n",
+                    "pipeline/sources.py": "REGISTRY = {'a': 1}\n",
+                    "references/a.md": "a\n", "references/b.md": "b\n",
+                    "harvest/out/c.json": "{}\n"}
+        _WIDE106 = dict(_FIVE106)
+        _WIDE106.update({f"harvest/out/w{i}.json": "{}\n" for i in range(60)})
+        _thin106 = _mkpkg(_t3, "stock-analysis-v3", _FIVE106)
+        _wide106 = _mkpkg(_t3, "stock-analysis-v4", _WIDE106)
+        _p106, _c106 = R.compare(_wide106, _thin106, verbose=False)
+        ok(any("EXAMINED TOO LITTLE" in x and "5 shipped file(s)" in x for x in _p106),
+           "P11.106 a predecessor carrying five shipped files is REPORTED as too thin to compare "
+           "against, and the refusal names FIVE — the denominator is the PRIOR release's "
+           "inventory and nothing else, which is the one thing an 83-against-82 fixture cannot "
+           "show", str([x[:90] for x in _p106])[:300])
+        ok(_c106["shipped file"] == (5, 0),
+           "P11.106 and the receipt reads the prior side too — 5 examined, 0 gone, while the "
+           "package being judged carries 65", str(_c106["shipped file"]))
+
         _pfull, _cfull = R.compare(_V66, pkg("v65"), verbose=False)
         _FL941 = _has(R, "FLOORS")
+        # v77 / P11.111: the receipt below named SEVEN classes as a typed literal
+        # ("55/22/48/13/19/88/213 at v66") and R.FLOORS has carried EIGHT since v76/P11.86 added
+        # the file inventory, so the sentence describing the measurement had stopped describing
+        # it — the predicate was right and its receipt was a release out of date. Both halves are
+        # DERIVED from the dict the predicate reads, so a ninth class cannot make it stale again.
+        _ENUM111 = ("/".join(str(_cfull[k][0]) for k in _FL941)
+                    if _FL941 and all(k in _cfull for k in _FL941) else "unreadable")
         ok(_FL941 and not any("EXAMINED TOO LITTLE" in x for x in _pfull)
            and all(_cfull[k][0] >= v for k, v in _FL941.items()),
-           "P9.41 and the real release pair clears every floor with room — the floors are set "
-           "under the shipped corpus (55/22/48/13/19/88/213 at v66), so an honest release "
-           "cannot trip them", f"floors={_FL941} counts={ {k: v[0] for k, v in _cfull.items()} }")
+           f"P9.41 and the real release pair clears every floor with room — all "
+           f"{len(_FL941 or {})} classes, counted on this pair at {_ENUM111} against floors "
+           f"{'/'.join(str(v) for v in (_FL941 or {}).values())}, so an honest release cannot "
+           f"trip them", f"floors={_FL941} counts={ {k: v[0] for k, v in _cfull.items()} }")
     finally:
         shutil.rmtree(_t941, ignore_errors=True)
 else:
@@ -2778,9 +2813,18 @@ if os.path.exists(_BC):
        "v76 and it deletes only where the tip is ALREADY AN ANCESTOR OF MAIN — a branch that is "
        "not merged is the only copy of work that has not landed, which is why the automerge "
        "handler's own delete sits inside its successful-push arm and nowhere else")
-    ok("claude/*|proof/*)" in _bcc and "DEFAULT_BRANCH=main" in _bcc,
-       "v76 and it is name-filtered to the two prefixes the automerge trigger accepts, with the "
-       "default branch refused by name as well")
+    # v77 / P11.96: the second operand here was `"DEFAULT_BRANCH=main" in _bcc` — the hard-coded
+    # literal, in the one place the file's own banner promised the name was READ rather than
+    # assumed. P11.96 moved it onto `github.event.repository.default_branch`, and an assertion
+    # whose subject moves is an assertion that quietly stops binding (P11.80's note, one file
+    # over), so it is asserted on the form that carries it now AND on the literal's absence.
+    ok("claude/*|proof/*)" in _bcc
+       and "DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}" in _bcc
+       and "DEFAULT_BRANCH=main" not in _bcc,
+       "v76/P11.96 and it is name-filtered to the two prefixes the automerge trigger accepts, "
+       "with the default branch read off the event and refused by name — a job that hard-codes "
+       "the name it refuses is refusing a guess",
+       f"literal={'DEFAULT_BRANCH=main' in _bcc}")
     ok('[ "${CONFIRM:-}" != "DELETE" ]' in _bcc and 'default: \'dry-run\'' in _bc,
        "v76 and it is a DRY RUN unless `confirm` is typed as the literal word DELETE — a "
        "destructive job whose default is destruction is a trap, not a tool")
@@ -2793,8 +2837,321 @@ if os.path.exists(_BC):
        "v76 and it prints every branch it SKIPS with the reason, not only the ones it removes — "
        "a cleanup that reports only its deletions cannot be audited, and the skips are the half "
        "that shows the guard working")
+
+    # ------------------------------------------------------------- v77 · EXECUTED, NOT READ
+    print("\n-- v77 / P11.92-P11.96: the cleanup job's refusals, RUN against a real local remote")
+    # EVERY DEFECT BELOW PASSED A READING OF THIS FILE AND FAILED THE FIRST EXECUTION OF IT. The
+    # six checks above are text matches, and text was enough to see that a merged-only test and a
+    # verified delete were PRESENT; it was not enough to see that the test judged a snapshot and
+    # the delete named a branch, so the two were about different commits. GitHub Actions cannot
+    # be run from this suite. The shell GitHub would run can: each step's `run:` body is lifted
+    # out of the YAML and executed against a bare repository built here, with `git` shimmed where
+    # the case needs a push that lands mid-job or a remote that cannot be read. That is the only
+    # reason every `${{ }}` in this workflow is an `env:` binding — a body with an expansion
+    # inlined is a body nothing outside Actions can run, and a guard nothing can run is a guard
+    # nobody has seen refuse.
+    import subprocess as _sp92
+    _GIT92 = shutil.which("git")
+
+    def _env92():
+        e = dict(os.environ)
+        e.update({"GIT_AUTHOR_NAME": "cleanup-fixture", "GIT_AUTHOR_EMAIL": "fixture@local",
+                  "GIT_COMMITTER_NAME": "cleanup-fixture", "GIT_COMMITTER_EMAIL": "fixture@local",
+                  "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
+                  "GIT_TERMINAL_PROMPT": "0"})
+        return e
+
+    def _g92(cwd, *args):
+        r = _sp92.run([_GIT92] + list(args), cwd=cwd, env=_env92(),
+                      capture_output=True, text=True, timeout=120)
+        if r.returncode != 0:
+            raise RuntimeError(f"git {' '.join(args)} -> {r.returncode}: {r.stderr.strip()[:200]}")
+        return r.stdout.strip()
+
+    def _bcsteps92(text):
+        """Every `run:` body in the cleanup job, by step name, lifted by block indentation.
+
+        PyYAML is the reference and the two are compared below. The lift is written out so that
+        an optional library cannot become the reason a BLOCKING check silently does not run —
+        the failure mode P11.75's `if os.path.exists` arms exist to make explicit."""
+        lines, out, name, i = text.split("\n"), {}, None, 0
+        while i < len(lines):
+            s = lines[i].strip()
+            if s.startswith("- name:"):
+                name = s[len("- name:"):].strip()
+            elif s.startswith("run: |") and name is not None:
+                j = i + 1
+                while j < len(lines) and not lines[j].strip():
+                    j += 1
+                ind = (len(lines[j]) - len(lines[j].lstrip())) if j < len(lines) else 0
+                body = []
+                while j < len(lines) and (not lines[j].strip()
+                                          or len(lines[j]) - len(lines[j].lstrip()) >= ind):
+                    body.append(lines[j][ind:] if lines[j].strip() else "")
+                    j += 1
+                out[name] = "\n".join(body).rstrip() + "\n"
+                i = j - 1
+            i += 1
+        return out
+
+    _STEPS92 = _bcsteps92(_bc)
+    _GUARD92 = "Refuse unless this is the default branch's own copy of the job"
+    _MAIN92 = "List every branch, and delete only the merged ones"
+    ok(_GUARD92 in _STEPS92 and _MAIN92 in _STEPS92
+       and "set -euo pipefail" in _STEPS92.get(_MAIN92, ""),
+       "v77 both steps this block executes are LIFTED FROM THE FILE by name — a fixture that "
+       "silently lifted nothing would run an empty script and report every guard working",
+       f"steps={sorted(_STEPS92)}")
+    try:
+        import yaml as _yaml92
+    except ImportError:
+        _yaml92 = None
+    if _yaml92 is not None:
+        _Y92 = {s["name"]: s["run"]
+                for s in _yaml92.safe_load(_bc)["jobs"]["cleanup"]["steps"] if "run" in s}
+        ok({k: v.strip() for k, v in _Y92.items()}
+           == {k: v.strip() for k, v in _STEPS92.items()},
+           "v77 and the bodies executed here are byte-identical to what a YAML parser reads out "
+           "of the file — the block scalars are lifted by indentation so the check survives "
+           "without PyYAML, and PyYAML confirms the lift wherever it is installed",
+           f"yaml={sorted(_Y92)} lifted={sorted(_STEPS92)}")
+    else:
+        ok(True, "v77 PyYAML is not installed here, so the lift could not be cross-checked "
+                 "against a parser — the indentation lift above is asserted on its own sentinel")
+
+    def _world92(tmp, branches):
+        """A bare `origin` whose default branch has three commits, plus the named branches:
+        'merged' one commit back, 'unmerged' one commit ahead, 'at-default' on the tip."""
+        origin, seed = os.path.join(tmp, "origin.git"), os.path.join(tmp, "seed")
+        _g92(tmp, "init", "--bare", "-q", "-b", "main", origin)
+        _g92(tmp, "init", "-q", "-b", "main", seed)
+        shas = []
+        for _i, _m in enumerate(("one", "two", "three")):
+            open(os.path.join(seed, f"f{_i}.txt"), "w").write(_m + "\n")
+            _g92(seed, "add", "-A")
+            _g92(seed, "commit", "-qm", _m)
+            shas.append(_g92(seed, "rev-parse", "HEAD"))
+        _g92(seed, "push", "-q", origin, "main")
+        for _n, _where in branches.items():
+            if _where == "at-default":
+                _tgt = shas[2]
+            elif _where == "merged":
+                _tgt = shas[1]
+            elif _where == "unmerged":
+                _g92(seed, "checkout", "-q", "-b", "_x", shas[2])
+                open(os.path.join(seed, "x.txt"), "w").write(_n + "\n")
+                _g92(seed, "add", "-A")
+                _g92(seed, "commit", "-qm", "work that has not landed")
+                _tgt = _g92(seed, "rev-parse", "HEAD")
+                _g92(seed, "checkout", "-q", "main")
+                _g92(seed, "branch", "-qD", "_x")
+            else:
+                raise RuntimeError(f"fixture: unknown branch placement {_where!r}")
+            _g92(seed, "push", "-q", origin, _tgt + ":refs/heads/" + _n)
+        work = os.path.join(tmp, "work")
+        _g92(tmp, "clone", "-q", origin, work)
+        return origin, work, seed, shas
+
+    def _run92(script, work, env, shim=None):
+        e = _env92()
+        e.update(env)
+        _summ = os.path.join(os.path.dirname(work), "summary.md")
+        open(_summ, "w").close()
+        e["GITHUB_STEP_SUMMARY"] = _summ
+        if shim:
+            e["PATH"] = shim + os.pathsep + e["PATH"]
+        r = _sp92.run(["bash", "-c", script], cwd=work, env=e,
+                      capture_output=True, text=True, timeout=300)
+        return r.returncode, r.stdout + r.stderr, open(_summ, encoding="utf-8").read()
+
+    def _shim92(tmp, tag, body):
+        d = os.path.join(tmp, "shim-" + tag)
+        os.makedirs(d, exist_ok=True)
+        p = os.path.join(d, "git")
+        open(p, "w").write(body)
+        os.chmod(p, 0o755)
+        return d
+
+    def _refs92(tmp, origin):
+        return [l.split("\t")[1] for l in
+                _g92(tmp, "ls-remote", "--heads", origin).split("\n") if l.strip()]
+
+    if not _GIT92:
+        ok(False, "v77 `git` is not on PATH, so none of the cleanup job's guards could be "
+                  "executed — every check below this line would have been a text match")
+    else:
+        # ---- P11.92 · A PUSH THAT LANDS WHILE THE JOB RUNS. The merged test reads TIP, taken
+        # from a remote-tracking ref at the top of the job, and the delete was BY NAME. The shim
+        # pushes an unlanded commit onto the branch immediately after the enumeration TIP comes
+        # from — the exact window — and the branch must survive.
+        _tA = tempfile.mkdtemp(prefix="p1192a_")
+        try:
+            _oA, _wA, _sA, _shA = _world92(_tA, {"claude/wip": "merged"})
+            _pushA = os.path.join(_tA, "concurrent.sh")
+            open(_pushA, "w").write(
+                "#!/bin/sh\nset -e\ncd %(seed)s\n"
+                "%(git)s checkout -q -B _push %(base)s\n"
+                "echo unlanded > wip.txt\n%(git)s add -A\n"
+                "%(git)s commit -qm 'a commit that has not landed'\n"
+                "%(git)s push -q %(origin)s +_push:refs/heads/claude/wip\n"
+                % {"seed": _sA, "git": _GIT92, "base": _shA[1], "origin": _oA})
+            os.chmod(_pushA, 0o755)
+            _shimA = _shim92(
+                _tA, "concurrent",
+                "#!/bin/sh\ncase \"$1\" in\n  for-each-ref)\n"
+                "    out=$(%(git)s \"$@\") || exit $?\n"
+                "    if [ ! -f %(flag)s ]; then : > %(flag)s; sh %(push)s >/dev/null 2>&1; fi\n"
+                "    printf '%%s\\n' \"$out\"; exit 0 ;;\nesac\nexec %(git)s \"$@\"\n"
+                % {"git": _GIT92, "flag": os.path.join(_tA, "fired"), "push": _pushA})
+            _rcA, _outA, _smA = _run92(_STEPS92[_MAIN92], _wA,
+                                       {"CONFIRM": "DELETE", "DEFAULT_BRANCH": "main"},
+                                       shim=_shimA)
+            _aliveA = "refs/heads/claude/wip" in _refs92(_tA, _oA)
+            ok(_aliveA and "moved during the job" in _outA and "deleted=0 " in _outA,
+               "P11.92 A BRANCH THAT RECEIVES A PUSH WHILE THE JOB RUNS IS NOT DELETED. The "
+               "merged test judged TIP — a snapshot taken at the top of the job — and the delete "
+               "was by name with no old-value check, so the ref was destroyed on a verdict that "
+               "was never about it: reproduced here, an unlanded commit gone with a receipt "
+               "reading 'merged'. The ref is re-read immediately before the delete and must "
+               "still be the SHA that was judged, which is the guard automerge.yml has carried "
+               "since v74", f"rc={_rcA} survived={_aliveA} "
+                            f"{[l for l in _outA.split(chr(10)) if l.startswith('deleted=')]}")
+        except Exception as _eA:                      # noqa: BLE001 — a fixture that cannot run
+            ok(False, "P11.92 the concurrent-push fixture could not be built or run",
+               f"{type(_eA).__name__}: {_eA}")
+        finally:
+            shutil.rmtree(_tA, ignore_errors=True)
+
+        # ---- P11.93 · A READ THAT FAILED IS A THIRD OUTCOME. `[ -z "$(git ls-remote … )" ]`
+        # reads an unreadable remote as an absent ref, so the receipt claimed a deletion for
+        # every ref that was still standing. Measured with this shim against the v76 file:
+        # deleted=3 skipped=2 failed=0, exit 0, "3 deleted" in the step summary, six refs alive.
+        _tB = tempfile.mkdtemp(prefix="p1193_")
+        try:
+            _oB, _wB, _sB, _shB = _world92(_tB, {"claude/a": "merged", "claude/b": "merged",
+                                                 "proof/c": "merged", "claude/d": "unmerged",
+                                                 "feature/e": "merged"})
+            _shimB = _shim92(
+                _tB, "unreadable",
+                "#!/bin/sh\ncase \"$1\" in\n"
+                "  ls-remote) echo 'fatal: unable to access the remote (fixture)' >&2; exit 128 ;;\n"
+                "  push) case \"$*\" in *--delete*) exit 0 ;; esac ;;\nesac\n"
+                "exec %(git)s \"$@\"\n" % {"git": _GIT92})
+            _rcB, _outB, _smB = _run92(_STEPS92[_MAIN92], _wB,
+                                       {"CONFIRM": "DELETE", "DEFAULT_BRANCH": "main"},
+                                       shim=_shimB)
+            _aliveB = _refs92(_tB, _oB)
+            ok(len(_aliveB) == 6 and "DELETED" not in _outB and "deleted=0 " in _outB
+               and "unverified=3" in _outB,
+               "P11.93 A REMOTE THAT CANNOT BE READ IS NOT A REF THAT IS GONE: with every "
+               "ls-remote failing and the delete reporting success, the job counts three "
+               "UNVERIFIED and claims nothing. The same shim against the v76 file printed "
+               "deleted=3 skipped=2 failed=0 and '3 deleted' in the step summary while all six "
+               "refs stood — status and output are separate quantities and are captured "
+               "separately", f"rc={_rcB} alive={len(_aliveB)} "
+                             f"{[l for l in _outB.split(chr(10)) if l.startswith('deleted=')]}")
+            ok(_rcB != 0 and "unverified" in _smB,
+               "P11.93 and a run that could not read the remote does not close GREEN — the refs "
+               "are untouched either way, so what this changes is the verdict, and a green "
+               "receipt off a read that never ran is the one line this job must never print",
+               f"rc={_rcB}")
+        except Exception as _eB:                      # noqa: BLE001
+            ok(False, "P11.93 the unreadable-remote fixture could not be built or run",
+               f"{type(_eB).__name__}: {_eB}")
+            ok(False, "P11.93 the verdict on an unreadable remote is unmeasured for the same "
+                      "reason")
+        finally:
+            shutil.rmtree(_tB, ignore_errors=True)
+
+        # ---- P11.95 · THE DRY RUN'S COUNTER. One variable served both arms, so a dry run that
+        # removed nothing printed deleted=N and a step summary saying N had gone.
+        _tC = tempfile.mkdtemp(prefix="p1195_")
+        try:
+            _oC, _wC, _sC, _shC = _world92(_tC, {"claude/a": "merged", "claude/b": "merged"})
+            _rcC, _outC, _smC = _run92(_STEPS92[_MAIN92], _wC,
+                                       {"CONFIRM": "dry-run", "DEFAULT_BRANCH": "main"})
+            ok(_rcC == 0 and "would-delete=2" in _outC and "deleted=0 " in _outC
+               and len(_refs92(_tC, _oC)) == 3,
+               "P11.95 a DRY RUN reports would-delete=2 and deleted=0 — the two are different "
+               "quantities and shared one counter, so the receipt of a run that deleted nothing "
+               "read deleted=2", f"rc={_rcC} "
+                                 f"{[l for l in _outC.split(chr(10)) if l.startswith('deleted=')]}")
+        except Exception as _eC:                      # noqa: BLE001
+            ok(False, "P11.95 the dry-run counter fixture could not be built or run",
+               f"{type(_eC).__name__}: {_eC}")
+        finally:
+            shutil.rmtree(_tC, ignore_errors=True)
+
+        # ---- P11.92 second limb and P11.96 · a branch sitting ON the default branch was
+        # deleted, and the default branch itself was printed in NO receipt under a banner
+        # promising EVERY BRANCH IS PRINTED.
+        _tD = tempfile.mkdtemp(prefix="p1192b_")
+        try:
+            _oD, _wD, _sD, _shD = _world92(_tD, {"claude/fresh": "at-default"})
+            _rcD, _outD, _smD = _run92(_STEPS92[_MAIN92], _wD,
+                                       {"CONFIRM": "DELETE", "DEFAULT_BRANCH": "main"})
+            ok("refs/heads/claude/fresh" in _refs92(_tD, _oD) and "deleted=0 " in _outD,
+               "P11.92 A BRANCH POINTING AT THE DEFAULT BRANCH IS REFUSED: at that tip a branch "
+               "created for work not yet started and a branch whose commits landed by "
+               "fast-forward are indistinguishable, and the first is the only copy of a "
+               "session's starting point. It passed the ancestor test and was deleted",
+               f"rc={_rcD} {[l for l in _outD.split(chr(10)) if l.startswith('deleted=')]}")
+            ok("| `main` |" in _smD and "the default branch" in _smD,
+               "P11.96 and the DEFAULT BRANCH ITSELF IS PRINTED, with its reason. The refusal "
+               "block that named it sat below an early `continue` that had already skipped it, "
+               "so it was unreachable and main appeared in no receipt at all — under a banner "
+               "reading EVERY BRANCH IS PRINTED",
+               _smD[:200])
+        except Exception as _eD:                      # noqa: BLE001
+            ok(False, "P11.92 the branch-at-default fixture could not be built or run",
+               f"{type(_eD).__name__}: {_eD}")
+            ok(False, "P11.96 the default branch's receipt line is unmeasured for the same "
+                      "reason")
+        finally:
+            shutil.rmtree(_tD, ignore_errors=True)
+
+        # ---- P11.94 · THE DISPATCHED REF. workflow_dispatch runs the copy of the file that
+        # exists on the ref it was dispatched from, so this job — the only one in .github/ with
+        # contents: write outside the handler — was rewritable by any branch it might delete.
+        # That is the property v72/P11.80 removed from the merge gate.
+        _tE = tempfile.mkdtemp(prefix="p1194_")
+        try:
+            _oE, _wE, _sE, _shE = _world92(_tE, {})
+            _rcE1, _outE1, _ = _run92(_STEPS92[_GUARD92], _wE,
+                                      {"RUNNING_REF": "claude/some-branch",
+                                       "DEFAULT_BRANCH": "main"})
+            _rcE2, _outE2, _ = _run92(_STEPS92[_GUARD92], _wE,
+                                      {"RUNNING_REF": "main", "DEFAULT_BRANCH": "main"})
+            _rcE3, _outE3, _ = _run92(_STEPS92[_GUARD92], _wE,
+                                      {"RUNNING_REF": "main", "DEFAULT_BRANCH": ""})
+            ok(_rcE1 != 0 and "refusing to run from claude/some-branch" in _outE1 and _rcE2 == 0,
+               "P11.94 the job REFUSES unless it is running as the default branch's own copy — "
+               "a dispatch from claude/** fails before the checkout, so nothing from the "
+               "repository runs at all, and the same job dispatched from main proceeds",
+               f"branch={_rcE1} default={_rcE2}")
+            ok(_rcE3 != 0 and "default branch is unknown" in _outE3,
+               "P11.94/220 and an EMPTY default_branch refuses rather than defaulting — guessing "
+               "`main` here would restore the literal P11.96 took out, and a job that cannot "
+               "tell where it is running may not delete anything", f"rc={_rcE3}")
+            _rcE4, _outE4, _ = _run92(_STEPS92[_MAIN92], _wE, {"CONFIRM": "DELETE"})
+            ok(_rcE4 != 0 and "default branch is unknown" in _outE4,
+               "P11.96 and the deleting step refuses the same way on its own — the two steps do "
+               "not rely on each other for a fact each of them needs", f"rc={_rcE4}")
+        except Exception as _eE:                      # noqa: BLE001
+            ok(False, "P11.94 the dispatch-ref guard could not be executed",
+               f"{type(_eE).__name__}: {_eE}")
+            ok(False, "P11.94 the empty-default_branch refusal is unmeasured for the same reason")
+            ok(False, "P11.96 the deleting step's own refusal is unmeasured for the same reason")
+        finally:
+            shutil.rmtree(_tE, ignore_errors=True)
 else:
-    ok(False, "v76 .github/workflows/branch-cleanup.yml is MISSING")
+    # v77 / P11.97: this arm was `ok(False, "… is MISSING")` — a top-level FAIL for a file that
+    # is NOT PACKAGED and cannot be there when the suite runs from an extracted package, which is
+    # exactly how release.sh gates (219). Its three neighbours in this file — the automerge
+    # handler, the audit-loop skill, LOOP-STATE.md — all stand down instead, and this one turned
+    # every release build red for a surface it could not read. It stands down with them.
+    ok(True, "v76/P11.97 .github/workflows/branch-cleanup.yml is not packaged — not readable "
+             "from an extracted package, and asserting nothing beats asserting vacuously")
 
 
 print("\n-- v76 / P11.86: A SHIPPED FILE THAT VANISHES IS A LOSS, AND C11 NOW SAYS SO")
@@ -2821,43 +3178,67 @@ ok("shipped file" in R.FLOORS and R.FLOORS["shipped file"] >= 60,
    "P11.86 and the new limb DECLARES ITS DENOMINATOR like every other one — a limb with no floor "
    "cannot report that it examined nothing (C0's rule, inside C11)",
    str(R.FLOORS.get("shipped file")))
-# IT MUST FIRE. Two packages built here: one identical, one missing a data file that carries no
-# symbol — the exact case every existing limb was blind to.
+# IT MUST FIRE. Packages built here: one identical, and one per victim missing a data file that
+# carries no symbol — the exact case every existing limb was blind to.
+# v77 / P11.107: THIS FIXTURE USED ONE VICTIM IN ONE ROOT, and a limb that skipped a whole root
+# still fired on it. Measured: the mutation
+# `pinv = {p for p in _inventory(proot) if not p.startswith("pipeline/state/")}` passed this
+# suite, and under it a package built as v76 minus the consensus-cache payload reported NO
+# PROBLEMS — the second of the two files the P11.86 row measured, invisible again, with the gate
+# green. Both of the roots that row names are victims now, in a loop: harvest/ and
+# pipeline/state/ are 40 of the package's 83 files, and a fixture that reads one of them has
+# proven one of them.
+_VICTIMS86 = ["harvest/companyfacts/CIK0000018230.json",
+              "pipeline/state/consensus_cache/COST.EARNINGS.json"]
 _v76 = pkg("v75")
 if os.path.exists(_v76):
     _t86 = tempfile.mkdtemp(prefix="p1186_")
     try:
-        _d86 = os.path.join(_t86, "x")
-        with zipfile.ZipFile(_v76) as z: z.extractall(_d86)
-        _victim = "harvest/companyfacts/CIK0000018230.json"
-        _vp = os.path.join(_d86, "stock-analysis", _victim)
-        if os.path.exists(_vp):
-            os.remove(_vp)
-            _mut = os.path.join(_t86, "stock-analysis-v99.skill")
-            with zipfile.ZipFile(_mut, "w", zipfile.ZIP_DEFLATED) as _z:
-                for _b, _, _fs in os.walk(_d86):
-                    for _f in _fs:
-                        _q = os.path.join(_b, _f)
-                        _z.write(_q, os.path.relpath(_q, _d86))
-            _pr, _c = R.compare(_mut, _v76, verbose=False)
-            ok(any("shipped FILE" in x for x in _pr),
-               "P11.86 and it FIRES: a package built as v75 minus one data payload is a reported "
-               "loss, where before this limb every class printed '0 gone' and the gate printed "
-               "PASS", f"{len(_pr)} problem(s): {[x[:60] for x in _pr][:2]}")
-            # v77: this read `_c.get("shipped file", (0, 0))`, and a defaulted lookup of a limb
-            # that must exist is the shape rule 220 forbids everywhere else — a MISSING limb
-            # would have been read as a limb reporting nothing rather than as the defect it is.
-            # Indexed now, like regression.py's own FLOORS loop.
-            ok(_c["shipped file"][0] >= 60,
-               "P11.86 and the count it examined is the PREVIOUS release's file total, not the "
-               "new one's — a limb that counted the shrunken side could never see a shrink",
-               str(_c["shipped file"]))
-            _pr2, _ = R.compare(_v76, _v76, verbose=False)
-            ok(not any("shipped FILE" in x for x in _pr2),
-               "P11.86 and it is SILENT on an unchanged inventory — a limb that fires on every "
-               "release is a limb nobody reads")
-        else:
-            ok(False, "P11.86 the victim fixture is not in the package", _victim)
+        for _n86, _victim in enumerate(_VICTIMS86):
+            _d86 = os.path.join(_t86, f"x{_n86}")
+            with zipfile.ZipFile(_v76) as z: z.extractall(_d86)
+            _root86 = os.path.join(_d86, "stock-analysis")
+            # The PREVIOUS release's inventory, read from the extraction BEFORE the victim is
+            # taken out of it. It is the operand P11.106 exists to pin: see the identity below.
+            _inv86 = R._inventory(_root86)
+            _vp = os.path.join(_root86, _victim)
+            if os.path.exists(_vp):
+                os.remove(_vp)
+                _mut = os.path.join(_t86, f"stock-analysis-v9{_n86}.skill")
+                with zipfile.ZipFile(_mut, "w", zipfile.ZIP_DEFLATED) as _z:
+                    for _b, _, _fs in os.walk(_d86):
+                        for _f in _fs:
+                            _q = os.path.join(_b, _f)
+                            _z.write(_q, os.path.relpath(_q, _d86))
+                _pr, _c = R.compare(_mut, _v76, verbose=False)
+                ok(any("shipped FILE" in x and _victim in x for x in _pr),
+                   f"P11.86/P11.107 and it FIRES on {_victim.split('/')[0]}/: a package built as "
+                   f"v75 minus one data payload is a reported loss NAMING THAT PATH, where before "
+                   f"this limb every class printed '0 gone' and the gate printed PASS",
+                   f"{len(_pr)} problem(s): {[x[:60] for x in _pr][:2]}")
+                # v77: this read `_c.get("shipped file", (0, 0))`, and a defaulted lookup of a
+                # limb that must exist is the shape rule 220 forbids everywhere else — a MISSING
+                # limb would have been read as a limb reporting nothing rather than as the defect
+                # it is. Indexed now, like regression.py's own FLOORS loop.
+                # v77 / P11.106: and the predicate was `[0] >= 60` under a message stating that
+                # the count is the PREVIOUS release's total. Both sides are 83 and 82, so the
+                # floor could not tell them apart and the mutation
+                # `counts["shipped file"] = (len(ninv), len(gone_files))` passed. It is an
+                # IDENTITY against that package's own inventory now, not a magnitude.
+                ok(_c["shipped file"] == (len(_inv86), 1),
+                   "P11.106 and the count it examined IS the previous release's file total — "
+                   "asserted as an identity against the inventory read off that very package, "
+                   "because a limb that counted the shrunken side could never see a shrink and a "
+                   "floor of 60 cannot separate 83 from 82",
+                   f"{_c['shipped file']} against ({len(_inv86)}, 1)")
+            else:
+                ok(False, "P11.86 the victim fixture is not in the package", _victim)
+                ok(False, "P11.106 the inventory identity could not be measured for the same "
+                          "reason", _victim)
+        _pr2, _ = R.compare(_v76, _v76, verbose=False)
+        ok(not any("shipped FILE" in x for x in _pr2),
+           "P11.86 and it is SILENT on an unchanged inventory — a limb that fires on every "
+           "release is a limb nobody reads")
     finally:
         shutil.rmtree(_t86, ignore_errors=True)
 else:
@@ -2979,6 +3360,12 @@ if os.path.exists(_V88):
            str(_cf["shipped file"]))
         _md = _variant(_t88, "stock-analysis-v97", _drop_declared, src=_V88)
         _pd, _ = R.compare(_md, _V88, verbose=False)
+        # v77 / P11.108: THIS IS THE FIXTURE THAT COVERS THE EXCUSE BRANCH, and it was missing
+        # from P11.86's block — the sibling classes have carried one since v64 (lines ~56, ~253,
+        # ~639, ~1062) because a limb with no allowed-removal case blocks every intended deletion
+        # for ever, which is P1.10's defect. Re-measured under the row's own mutation,
+        # `unexplained = list(gone_files)`: 296/298 with this assertion among the two that fail,
+        # against 298/298 clean. The mutant is dead here; no second fixture was added for it.
         ok(not any("shipped FILE" in x for x in _pd),
            "P11.88 and the SAME deletion, declared in the form the corpus names a path in, still "
            "ships — a stricter excuse that no intended removal could satisfy would be a gate "

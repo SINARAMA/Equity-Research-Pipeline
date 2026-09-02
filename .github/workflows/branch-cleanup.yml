@@ -8,20 +8,46 @@
 # infrastructure with no such proxy, so it can do what the session cannot.
 #
 # WHAT MAKES IT SAFE, and every limb is a refusal rather than a permission:
+#   * IT RUNS ONLY AS THE DEFAULT BRANCH'S OWN COPY. `workflow_dispatch` runs the workflow file
+#     that exists ON THE DISPATCHED REF, so until v77 this was the one workflow in the repository
+#     holding `contents: write` whose body a `claude/**` branch could rewrite — exactly the
+#     property v72/P11.80 was written to remove from the merge gate, reintroduced next door by
+#     v76. The first step now compares `github.ref_name` against the repository's own
+#     `default_branch` and FAILS THE JOB before the checkout, so nothing from the repository runs
+#     at all when the dispatch came from anywhere else (v77 / P11.94).
 #   * MERGED ONLY. A branch is deleted only where `git merge-base --is-ancestor <tip> origin/main`
 #     succeeds — its tip is already IN main, so deleting the ref destroys no commit. A branch that
 #     is not merged is the only copy of work that has not landed, which is the same reason the
 #     automerge handler's delete sits inside its successful-push arm and nowhere else.
+#   * AND THE SNAPSHOT IS RE-READ IMMEDIATELY BEFORE THE DELETE. The merged test judges `TIP`,
+#     taken from the remote-tracking ref at the top of the job, and the delete was BY NAME with no
+#     old-value check, so a branch that received a push while the job ran was deleted on the
+#     strength of a stale verdict and reported as `merged into main` — reproduced in v77, an
+#     unlanded WIP commit destroyed with a receipt saying it had landed. The ref must still point
+#     at the SHA that was tested, or it is refused (v77 / P11.92). This is the guard
+#     `.github/workflows/automerge.yml` has carried since v74, ported to the job that needed it.
+#   * A BRANCH SITTING EXACTLY ON THE DEFAULT BRANCH IS REFUSED, because at that tip a freshly
+#     created in-flight branch that has landed NOTHING and a branch whose work landed by
+#     fast-forward are indistinguishable, and deleting on an ambiguity is guessing (v77 / P11.92).
 #   * NAME-FILTERED. Only `claude/**` and `proof/**`, the two prefixes the automerge trigger
-#     itself accepts. `main` cannot match, and the default branch is refused again by name below
-#     in case the repository is ever renamed.
+#     itself accepts. The default branch — whatever it is called, read from the event and never
+#     hard-coded — is refused by name first, and that refusal is PRINTED.
 #   * DRY RUN BY DEFAULT. `confirm` must be typed as the literal word `DELETE`. Anything else —
-#     including leaving it blank — lists exactly what WOULD go and deletes nothing.
+#     including leaving it blank — lists exactly what WOULD go and deletes nothing, and the dry
+#     run's receipt says `would-delete=`, never `deleted=` (v77 / P11.95).
 #   * EVERY BRANCH IS PRINTED, deleted or skipped, WITH THE REASON. A cleanup that reports only
 #     what it removed cannot be audited; the skips are the half that shows the guard working.
 #   * DELETION IS VERIFIED BY RE-READING THE REF, never inferred from an exit code — `git push
 #     --delete` reporting success and leaving the ref standing is exactly how pass 12's cleanup
-#     silently did nothing (P11.81's lesson: read the state, not the status).
+#     silently did nothing (P11.81's lesson: read the state, not the status). A READ THAT ITSELF
+#     FAILED IS A THIRD OUTCOME and is counted as `unverified`, never as a deletion (v77 /
+#     P11.93), and an unverified ref makes the whole job RED: a receipt nobody could check is not
+#     a receipt.
+#
+# EVERY `${{ }}` EXPANSION IS AN `env:` BINDING AND NEVER INLINE IN A `run:` BODY. That keeps the
+# shell out of the expansion (the injection shape the handler avoids for the commit message) and,
+# just as usefully, leaves each `run:` block executable verbatim outside Actions — which is how
+# pipeline/test_regression.py exercises the guards below against a real local remote.
 name: branch cleanup (manual)
 
 on:
@@ -46,33 +72,71 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Check out main with full history
+      # v77 / P11.94. FIRST, AND BEFORE THE CHECKOUT. A dispatch runs the copy of this file that
+      # exists on the dispatched ref, so this job was rewritable by any branch it might delete —
+      # `contents: write` with a body the guarded thing could edit, which is the exact shape
+      # v72/P11.80 removed from the merge gate. It refuses unless it is running as the default
+      # branch's own copy. A rewritten copy can of course delete this step too; what it cannot do
+      # is keep it AND run from a branch, so the honest dispatch path is now closed and the
+      # dishonest one is a visible edit to a file on main's gate list rather than a silent
+      # capability.
+      - name: Refuse unless this is the default branch's own copy of the job
+        env:
+          RUNNING_REF: ${{ github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          # NO FALLBACK. An empty default_branch is a fact this job did not receive, and guessing
+          # `main` here would restore the hard-coded literal P11.96 removed.
+          if [ -z "${DEFAULT_BRANCH:-}" ]; then
+            echo "::error title=branch-cleanup: the default branch is unknown::github.event.repository.default_branch was empty, so the ref this job is running from cannot be judged. Re-run from the repository's own Actions tab; do not hard-code a branch name here."
+            exit 1
+          fi
+          if [ "${RUNNING_REF:-}" != "${DEFAULT_BRANCH}" ]; then
+            echo "::error title=branch-cleanup: refusing to run from ${RUNNING_REF:-<unset>}::a workflow_dispatch runs the copy of this file that exists on the dispatched ref, and this job holds contents: write. It runs only as ${DEFAULT_BRANCH}'s own copy. Dispatch it from ${DEFAULT_BRANCH}."
+            exit 1
+          fi
+          echo "running from ${RUNNING_REF}, which is the default branch"
+
+      - name: Check out the default branch with full history
         uses: actions/checkout@v5
         with:
-          ref: main
+          ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
           persist-credentials: true
 
       - name: List every branch, and delete only the merged ones
         env:
           CONFIRM: ${{ inputs.confirm }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
+          # v77 / P11.96: this read `DEFAULT_BRANCH=main`, a literal in the one place the banner
+          # promised the name was read rather than assumed. It comes off the event now, and an
+          # absent value REFUSES instead of defaulting.
+          if [ -z "${DEFAULT_BRANCH:-}" ]; then
+            echo "::error title=branch-cleanup: the default branch is unknown::github.event.repository.default_branch was empty, so nothing here can be judged merged. Nothing was deleted."
+            exit 1
+          fi
           git fetch --no-tags --prune origin '+refs/heads/*:refs/remotes/origin/*'
-          MAIN="$(git rev-parse origin/main)"
-          DEFAULT_BRANCH=main
+          MAIN="$(git rev-parse "origin/${DEFAULT_BRANCH}")"
 
           MODE="DRY RUN — nothing will be deleted"
-          [ "${CONFIRM:-}" = "DELETE" ] && MODE="LIVE — merged branches will be deleted"
+          if [ "${CONFIRM:-}" = "DELETE" ]; then
+            MODE="LIVE — merged branches will be deleted"
+          fi
           echo "mode: ${MODE}"
-          echo "main is ${MAIN}"
+          echo "${DEFAULT_BRANCH} is ${MAIN}"
           echo
 
-          DEL=0; SKIP=0; FAILED=0
+          # v77 / P11.95: one counter served both the dry run and the live delete, so a dry run
+          # that removed nothing printed `deleted=N` and a step summary saying N had gone. They
+          # are separate quantities and are counted separately.
+          DEL=0; WOULD=0; SKIP=0; FAILED=0; UNVERIFIED=0
           {
             echo "## Branch cleanup — ${MODE}"
             echo
-            echo "\`main\` @ \`${MAIN:0:12}\`"
+            echo "\`${DEFAULT_BRANCH}\` @ \`${MAIN:0:12}\`"
             echo
             echo "| branch | tip | action | reason |"
             echo "|---|---|---|---|"
@@ -80,12 +144,16 @@ jobs:
 
           while read -r REF; do
             B="${REF#refs/remotes/origin/}"
-            [ "$B" = "$DEFAULT_BRANCH" ] && continue
             [ "$B" = "HEAD" ] && continue
             TIP="$(git rev-parse "$REF")"
 
-            # 1 · the default branch is refused by name, whatever it is called
-            if [ "$B" = "$DEFAULT_BRANCH" ] || [ "$TIP" = "$MAIN" ] && [ "$B" = "$DEFAULT_BRANCH" ]; then
+            # 1 · the default branch is refused by name, whatever it is called.
+            #     v77 / P11.96: this block sat BELOW a `[ "$B" = "$DEFAULT_BRANCH" ] && continue`
+            #     that had already skipped the branch, so it was unreachable, and its condition
+            #     `[ A ] || [ B ] && [ A ]` reduced to `[ A ]` in any case. The default branch was
+            #     therefore printed in NO receipt, under a banner promising EVERY BRANCH IS
+            #     PRINTED. The early `continue` is gone and the refusal is the one that runs.
+            if [ "$B" = "$DEFAULT_BRANCH" ]; then
               echo "SKIP  $B — it is the default branch"
               echo "| \`$B\` | \`${TIP:0:12}\` | skipped | the default branch |" >> "$GITHUB_STEP_SUMMARY"
               SKIP=$((SKIP+1)); continue
@@ -100,26 +168,85 @@ jobs:
                 SKIP=$((SKIP+1)); continue ;;
             esac
 
-            # 3 · MERGED ONLY. The tip must already be an ancestor of main, so the ref holds no
-            #     commit main does not. This is the whole safety argument.
+            # 3 · v77 / P11.92, second limb. A branch sitting EXACTLY on the default branch's tip
+            #     passed the ancestor test and was deleted. At that tip a branch just created for
+            #     work not yet started and a branch whose commits landed by fast-forward look
+            #     identical, and the first is the only copy of a session's starting point. An
+            #     ambiguity is refused, not resolved by guessing.
+            if [ "$TIP" = "$MAIN" ]; then
+              echo "SKIP  $B — it points AT ${DEFAULT_BRANCH} itself; nothing here distinguishes a branch that landed by fast-forward from one that has landed nothing"
+              echo "| \`$B\` | \`${TIP:0:12}\` | skipped | points at \`${DEFAULT_BRANCH}\` — in-flight or merged is not decidable here |" >> "$GITHUB_STEP_SUMMARY"
+              SKIP=$((SKIP+1)); continue
+            fi
+
+            # 4 · MERGED ONLY. The tip must already be an ancestor of the default branch, so the
+            #     ref holds no commit main does not. This is the whole safety argument.
             if ! git merge-base --is-ancestor "$TIP" "$MAIN"; then
               AHEAD="$(git rev-list --count "$MAIN..$TIP")"
-              echo "SKIP  $B — NOT MERGED, $AHEAD commit(s) not in main"
-              echo "| \`$B\` | \`${TIP:0:12}\` | **skipped** | **not merged** — $AHEAD commit(s) not in \`main\` |" >> "$GITHUB_STEP_SUMMARY"
+              echo "SKIP  $B — NOT MERGED, $AHEAD commit(s) not in ${DEFAULT_BRANCH}"
+              echo "| \`$B\` | \`${TIP:0:12}\` | **skipped** | **not merged** — $AHEAD commit(s) not in \`${DEFAULT_BRANCH}\` |" >> "$GITHUB_STEP_SUMMARY"
               SKIP=$((SKIP+1)); continue
             fi
 
             if [ "${CONFIRM:-}" != "DELETE" ]; then
               echo "WOULD DELETE  $B — merged"
-              echo "| \`$B\` | \`${TIP:0:12}\` | would delete | merged into \`main\` |" >> "$GITHUB_STEP_SUMMARY"
-              DEL=$((DEL+1)); continue
+              echo "| \`$B\` | \`${TIP:0:12}\` | would delete | merged into \`${DEFAULT_BRANCH}\` |" >> "$GITHUB_STEP_SUMMARY"
+              WOULD=$((WOULD+1)); continue
+            fi
+
+            # 5 · v77 / P11.92. THE VERDICT ABOVE IS ABOUT `TIP`, WHICH IS A SNAPSHOT. Every test
+            #     so far read a remote-tracking ref fetched at the top of the job, and the delete
+            #     was by NAME, so a push that landed on this branch while the job ran was removed
+            #     on a verdict that was never about it — reproduced: an unlanded WIP commit
+            #     destroyed with a receipt reading `merged into main`. The ref is re-read here and
+            #     must still be the SHA that was judged. Same guard, same words, as
+            #     .github/workflows/automerge.yml has carried since v74.
+            #
+            #     AND THE READ IS CHECKED BEFORE ITS OUTPUT IS. v77 / P11.93: this was
+            #     `[ -z "$(git ls-remote ... | cut -f1)" ]`, which reads a FAILED read as an empty
+            #     one — an unreadable remote printed DELETED for every ref that was still standing
+            #     (measured with a shim: deleted=3, exit 0, six refs alive). Status and output are
+            #     separate quantities and are captured separately; a read that did not run is a
+            #     THIRD OUTCOME and never the clean one.
+            if REMOTE_OUT="$(git ls-remote origin "refs/heads/$B" 2>&1)"; then
+              REMOTE_RC=0
+            else
+              REMOTE_RC=$?
+            fi
+            if [ "$REMOTE_RC" -ne 0 ]; then
+              echo "::warning title=branch-cleanup: could not read $B::git ls-remote exited ${REMOTE_RC}, so it is NOT known whether this ref exists. Nothing was deleted."
+              echo "| \`$B\` | \`${TIP:0:12}\` | **unverified** | \`git ls-remote\` exited ${REMOTE_RC} — the ref could not be read, so it was left alone |" >> "$GITHUB_STEP_SUMMARY"
+              UNVERIFIED=$((UNVERIFIED+1)); continue
+            fi
+            REMOTE_NOW="$(printf '%s\n' "$REMOTE_OUT" | cut -f1)"
+
+            if [ -z "$REMOTE_NOW" ]; then
+              echo "SKIP  $B — the ref is already gone"
+              echo "| \`$B\` | \`${TIP:0:12}\` | skipped | already gone |" >> "$GITHUB_STEP_SUMMARY"
+              SKIP=$((SKIP+1)); continue
+            fi
+            if [ "$REMOTE_NOW" != "$TIP" ]; then
+              echo "::warning title=branch-cleanup: $B moved during the job::the ref is now ${REMOTE_NOW:0:12}, not the ${TIP:0:12} this run tested for merge, so it carries work that has NOT landed. NOT deleted."
+              echo "| \`$B\` | \`${TIP:0:12}\` | **skipped** | **moved during the job** — now \`${REMOTE_NOW:0:12}\`, which was never tested |" >> "$GITHUB_STEP_SUMMARY"
+              SKIP=$((SKIP+1)); continue
             fi
 
             git push origin --delete "$B" || true
-            # VERIFIED, NOT ASSUMED — see the banner.
-            if [ -z "$(git ls-remote origin "refs/heads/$B" | cut -f1)" ]; then
+            # VERIFIED, NOT ASSUMED — see the banner. And the verification's own read is checked
+            # first, for P11.93's reason: a `deleted` receipt off a read that never ran is the
+            # worst line this job could print.
+            if VERIFY_OUT="$(git ls-remote origin "refs/heads/$B" 2>&1)"; then
+              VERIFY_RC=0
+            else
+              VERIFY_RC=$?
+            fi
+            if [ "$VERIFY_RC" -ne 0 ]; then
+              echo "::warning title=branch-cleanup: could not verify $B::the delete was issued and git ls-remote then exited ${VERIFY_RC}, so whether the ref is gone is UNKNOWN. Reported as unverified, not as deleted."
+              echo "| \`$B\` | \`${TIP:0:12}\` | **unverified** | delete issued, and the re-read exited ${VERIFY_RC} |" >> "$GITHUB_STEP_SUMMARY"
+              UNVERIFIED=$((UNVERIFIED+1))
+            elif [ -z "$(printf '%s\n' "$VERIFY_OUT" | cut -f1)" ]; then
               echo "DELETED  $B — merged"
-              echo "| \`$B\` | \`${TIP:0:12}\` | deleted | merged into \`main\` |" >> "$GITHUB_STEP_SUMMARY"
+              echo "| \`$B\` | \`${TIP:0:12}\` | deleted | merged into \`${DEFAULT_BRANCH}\` |" >> "$GITHUB_STEP_SUMMARY"
               DEL=$((DEL+1))
             else
               echo "::warning title=branch-cleanup: could not delete $B::the ref is still there after the delete. Nothing else is affected."
@@ -129,13 +256,21 @@ jobs:
           done < <(git for-each-ref --format='%(refname)' refs/remotes/origin)
 
           echo
-          echo "deleted=${DEL} skipped=${SKIP} failed=${FAILED}"
+          echo "deleted=${DEL} would-delete=${WOULD} skipped=${SKIP} unverified=${UNVERIFIED} failed=${FAILED}"
           {
             echo
             if [ "${CONFIRM:-}" = "DELETE" ]; then
-              echo "**${DEL} deleted · ${SKIP} skipped · ${FAILED} failed.**"
+              echo "**${DEL} deleted · ${SKIP} skipped · ${UNVERIFIED} unverified · ${FAILED} failed.**"
             else
-              echo "**${DEL} would be deleted · ${SKIP} skipped.** This was a dry run — re-run with"
+              echo "**${WOULD} would be deleted · ${SKIP} skipped.** This was a dry run — re-run with"
               echo "\`confirm\` set to \`DELETE\` to actually remove them."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+          # v77 / P11.93. A JOB THAT COULD NOT READ THE REMOTE MAY NOT CLOSE GREEN. The refs are
+          # untouched either way, so this changes no state; what it changes is the verdict, and a
+          # green cleanup whose reads failed is precisely the receipt that was measured lying.
+          if [ "$UNVERIFIED" -ne 0 ]; then
+            echo "::error title=branch-cleanup: ${UNVERIFIED} ref(s) could not be read::the remote could not be read for ${UNVERIFIED} branch(es), so this run does not know what it did or did not delete. Re-run it."
+            exit 1
+          fi
