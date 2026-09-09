@@ -211,20 +211,27 @@ def _rescaled_print(printed, factor):
     20 is $0.0005), so no decimal string can state it exactly. A printed decimal count is
     ONE-SIDED evidence — k digits proves AT LEAST k, never at most (see _printed_decimals) —
     so the count is rounded to the side that cannot overstate the vendor: dp plus
-    floor(log10(factor)), which is `Decimal.adjusted()` and is exact where math.log10 on a
-    float is not. The printed tick is then always COARSER than or equal to the true rescaled
-    tick, so V4's floor after a rescale can only hold or widen, never collapse — it moves by
+    floor(log10(factor)), taken as a Decimal's `adjusted` exponent, which is exact where
+    math.log10 on a float is not. The printed tick is then always COARSER than or equal to
+    the true rescaled tick, so V4's floor can only hold or widen, never collapse — it moves by
     at most the factor's leading digit (20:1 widens the floor 2x) and it is never a
     formatting artefact. The value is quantized onto the tick it claims, so the row keeps
     saying only what it can support, and half-tick ties round away from zero rather than to
     even, which is how the vendor prints its own restated history.
     """
     dp = _printed_decimals(printed)          # refuses a float or an exponent print
-    f = Decimal(str(factor))
+    v, f = Decimal(str(printed)), Decimal(str(factor))
+    if not v.is_finite():
+        # float("NaN") is a number to _f() and survived the old `v / factor` as a silent nan
+        # in the surprise record; quantizing it here would be an uncoded InvalidOperation out
+        # of the decimal module, which interventions.Handler cannot route either.
+        raise SourcingRaise(
+            f"the value {printed!r} parses as a number but not as a finite decimal amount, so "
+            f"it cannot be placed on a split-adjusted tick — it used to pass through the "
+            f"rescale as a silent nan. Drop the row upstream and say so, or supply the value",
+            "STRUCTURAL", "consensus", code="consensus.tick_unreadable")
     out_dp = max(0, dp + f.adjusted())
-    q = (Decimal(str(printed)) / f).quantize(Decimal(1).scaleb(-out_dp),
-                                             rounding=ROUND_HALF_UP)
-    return format(q, "f")
+    return format((v / f).quantize(Decimal(1).scaleb(-out_dp), rounding=ROUND_HALF_UP), "f")
 
 
 def _field_tick(rows, key):

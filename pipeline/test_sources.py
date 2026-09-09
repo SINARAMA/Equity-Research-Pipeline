@@ -939,5 +939,294 @@ ok(_disagree == "RAISED sources.budget_line_items_disagree",
    "P11.24  and a total that does not reconcile with its own line items REFUSES with a code — "
    "a receipt nobody can reconcile is the defect, published twice over", _disagree)
 
+# ================================================================ v78 · audit pass 12
+# The four rows below are PROSE defects, and a prose defect is testable exactly one way: read
+# the shipped `references/` file and compare the published figure against what the named call
+# returns on the construction the row itself describes. No suite has ever executed a worked
+# example in this corpus, which is how a bounded reading nobody could reproduce stood in the
+# backtest rules for eleven releases (P11.133). The corpus text is read the same way C12b
+# reads it — from the tree's own files — and every number asserted below is produced HERE by
+# calling the code, never transcribed.
+import re as _re78
+
+_ROOT78 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(_ROOT78, "scripts"))
+
+
+def _doc78(rel):
+    """A shipped corpus document, or a coded refusal naming it.
+
+    An absent file must never read as a document with the defect absent from it: that is the
+    fail-open shape P9.49 records one wall over, and here it would certify a prose fix by
+    finding nothing to contradict."""
+    p = os.path.join(_ROOT78, rel)
+    if not os.path.exists(p):
+        raise S.Raise("no_corpus_doc",
+                      f"{rel} is not in the tree at {p} — this suite's prose limbs assert "
+                      f"against the SHIPPED file and cannot be satisfied by its absence.")
+    return open(p, encoding="utf-8").read()
+
+
+print("\n-- v78 · P11.133: backtesting.md published a bounded reading the bounded call cannot return")
+# The row stated 260 weekly closes flat to T0 at bar 150 and then re-rating, and published
+# "bounded at T0 57.7th, neutral" against "unbounded 99.6th, hostile". Built exactly so, 151
+# closes stand at or before the wall — under the 200-close floor the same cell states — so the
+# bounded call RAISES, and 57.7 comes back only from the UNBOUNDED window with `current`
+# overridden to the wall bar, which is the wall-clock route the row exists to refuse.
+import receptivity as _R78
+import datetime as _dt78
+
+
+def _weekly78(prices, start="2021-01-04"):
+    """The COMPOSIO_SEARCH_FINANCE 5Y weekly shape: dated bars, oldest first."""
+    d0 = _dt78.date.fromisoformat(start)
+    return {"data": {"results": {"graph": [
+        {"date": (d0 + _dt78.timedelta(weeks=i)).isoformat(), "price": p}
+        for i, p in enumerate(prices)]}}}
+
+
+# (a) the construction the row USED to publish, rebuilt from the row's own words
+_old78 = _weekly78([100.0] * 150 + [100.0 + 2.0 * (i + 1) for i in range(110)])
+_odates78 = [r["date"] for r in _old78["data"]["results"]["graph"]]
+_owall78, _otoday78 = _odates78[150], _odates78[-1]
+ok(sum(1 for d in _odates78 if d <= _owall78) == 151,
+   "P11.133  the row's own construction leaves 151 closes at or before the wall — under the "
+   "200-close floor the same cell states three sentences later",
+   str(sum(1 for d in _odates78 if d <= _owall78)))
+# `raises()` above matches a `sources.Raise`; this refusal is `receptivity.Raise`, a different
+# class carrying the same `.code` contract, so the code is read off whatever escapes.
+ok(value_or_code(lambda: _R78.read_multiple_percentile(_old78, as_of=_owall78))
+   == "RAISED receptivity.thin_series",
+   "P11.133  so the BOUNDED call raises on it: `bounded at T₀ 57.7th` named a reading that "
+   "call cannot return, and the row published it as the backtest's own reading",
+   str(value_or_code(lambda: _R78.read_multiple_percentile(_old78, as_of=_owall78)))[:120])
+_ovr78 = _R78.read_multiple_percentile(_old78, current=100.0 + 2.0, as_of=_otoday78)
+ok(_ovr78["percentile"] == 57.7 and _ovr78["n"] == 260,
+   "P11.133  57.7 reproduces on ONE construction — the unbounded window with `current` "
+   "overridden to the wall bar, P10.25's own measurement and the wall-clock route this row "
+   "refuses", str(_ovr78)[:120])
+
+# (b) the construction the row publishes NOW, re-measured with the wall where >=200 closes stand
+_new78 = _weekly78([100.0] * 105 + [200.0] * 106 + [300.0] * 49)
+_ndates78 = [r["date"] for r in _new78["data"]["results"]["graph"]]
+_nwall78, _ntoday78 = _ndates78[210], _ndates78[-1]
+_b78 = _R78.read_multiple_percentile(_new78, as_of=_nwall78)
+_u78 = _R78.read_multiple_percentile(_new78, as_of=_ntoday78)
+_bt78 = _doc78("references/backtesting.md")
+_row78 = [l for l in _bt78.split("\n") if l.startswith("| Forward-multiple percentile (F6)")]
+ok(len(_row78) == 1, "P11.133  §1's F6 row is present to assert against", str(len(_row78)))
+_row78 = _row78[0] if _row78 else ""
+_MARK78 = "**What this row published until v78 was a pair the bounded call cannot return**"
+ok(_MARK78 in _row78,
+   "P11.133  the retired pair is quoted inside a PAST-TENSE record of the defect, so the live "
+   "half of the row and the defect record can be told apart by machine — a checker that greps "
+   "the row whole would match the very string the stamp exists to retire")
+_live78 = _row78.split(_MARK78)[0]
+_rec78 = _row78.split(_MARK78)[-1]
+ok(f"{_b78['percentile']}th percentile on n = {_b78['n']}" in _live78,
+   f"P11.133  the LIVE half publishes the bounded reading the bounded call actually returns — "
+   f"{_b78['percentile']}th on n = {_b78['n']}, computed here and not transcribed",
+   f"call says {_b78['percentile']}/{_b78['n']}; row half: {_live78[-200:]}")
+ok(str(_u78["percentile"]) in _live78 and f"n = {_u78['n']}" in _live78,
+   f"P11.133  …beside the unbounded reading on the same payload, {_u78['percentile']} on "
+   f"n = {_u78['n']} — the flip is what the row is for and both ends of it now reproduce",
+   f"call says {_u78['percentile']}/{_u78['n']}")
+ok("57.7" not in _live78,
+   "P11.133  and the unreachable figure appears NOWHERE in the live half — it stands only in "
+   "the defect record, attributed to the construction that returns it",
+   _live78[-200:])
+ok("overridden" in _rec78 and "receptivity.thin_series" in _row78,
+   "P11.133  the record names both the override that produces 57.7 and the raise the bounded "
+   "call answers with, so a leg meeting `thin_series` is not handed the inadmissible route as "
+   "its one working alternative", _rec78[:200])
+
+print("\n-- v78 · P11.134: the wall fails OPEN on the one header rendering the corpus records")
+# `references/data-sources.md` records the column list returned on the certified GWW run, and it
+# ends in a price-impact column written with a BARE percent sign. Both the stripper and the
+# detector required the parenthesised form, so on the corpus's own recorded evidence the strip
+# passed, `assert_clean` PASSED, and the price-derived column was still standing pre-lock — on a
+# page pinned pre_lock and held by masking rather than deferral, where the masking is the whole
+# wall. The frame below is BUILT FROM THE CORPUS LINE, not from the pattern.
+_ds78 = _doc78("references/data-sources.md")
+_cols78 = [l for l in _ds78.split("\n")
+           if "Date Issued" in l and "Price Impact" in l and "Mean Surp" in l]
+ok(len(_cols78) == 1,
+   "P11.134  the recorded certified-run column list is present and unique — the evidence this "
+   "limb is measured against, rather than the pattern it was written from", str(len(_cols78)))
+_colline78 = _cols78[0] if _cols78 else ""
+_seg78 = _colline78.split("Date Issued", 1)[-1].split(" — ")[0]
+_cells78 = ["Date Issued"] + [_re78.sub(r"[`*]", "", c).strip() for c in _seg78.split("·")
+                              if _re78.sub(r"[`*]", "", c).strip()]
+ok(any(_re78.fullmatch(r"Price Impact\s*%", c) for c in _cells78),
+   "P11.134  and the column it records is the BARE-percent rendering — which is the whole "
+   "finding: the pattern demanded parentheses the recorded evidence does not carry",
+   str(_cells78[-3:]))
+_frame78 = ("GRAINGER W W INC (GWW-US) $ 1,306.30   Next Rpt Date 10/30/2026\n"
+            "Guidance History\n" + "\t".join(_cells78) + "\n")
+_paren78 = _frame78.replace("Price Impact %", "Price Impact (%)")
+
+
+def _masked78(text):
+    """The mandated pre-lock recipe on this page, end to end: strip, then assert."""
+    clean, n = S.strip_quote_banner(text)
+    S.assert_clean(clean, where="guidance-history")
+    return n
+
+
+raises(lambda: _masked78(_frame78), "sources.derived_price_leak",
+       "P11.134  the recipe REFUSES the recorded bare-percent header — it stripped one line, "
+       "passed the cleanliness assertion and left the price-impact column standing pre-lock")
+raises(lambda: _masked78(_paren78), "sources.derived_price_leak",
+       "P11.134  …and still refuses the parenthesised rendering, which it always caught: the "
+       "parentheses are optional now, so the wall holds whichever transcription is the true one")
+ok(S.page_masked("guidance-history"),
+   "P11.134  on a page the registry masks rather than defers, which is why the masking is the "
+   "whole wall here and a fail-open in it is not backed up by anything")
+_pi78 = [rx for rx, what in S.DERIVED_PRICE if what == "a price-impact/performance column"]
+ok(len(_pi78) == 1 and _pi78[0].search("Price Impact %") and _pi78[0].search("Price Impact (%)")
+   and _pi78[0].search("Price Imp %") and not _pi78[0].search("price impact of the guidance"),
+   "P11.134  the detector takes both renderings and still requires the percent sign — prose "
+   "about a price impact is not a rendered column, and widening past that would trade a "
+   "fail-open for a false positive", _pi78[0].pattern if _pi78 else "ABSENT")
+ok(S.SHELL_LEAK_RE.search("Price Impact %\n+2.4\n")
+   and S.SHELL_LEAK_RE.search("Price Impact (%)\n+2.4\n"),
+   "P11.134  and the STRIP half moves with the DETECT half, as P8.49 established for the "
+   "amount pattern — a column the detector catches and the stripper cannot take is a run with "
+   "no way through")
+
+print("\n-- v78 · P11.135: a raise code quoted in prose that the registry has stopped producing")
+# §3's reservation said `capital_structure` and `key_developments` raise `unpinned_field` and,
+# on that footing, told a backtest to pick no provider — withholding a field rule 220 requires
+# a leg to take from its pin. The field was pinned in the same release.
+_FIELDS78 = ("capital_structure", "public_ownership", "short_interest", "key_developments")
+_res78 = [l for l in _bt78.split("\n") if "OPEN, REGISTERED, AND NOT DECIDED HERE" in l]
+ok(len(_res78) == 1, "P11.135  §3's reservation paragraph is present and unique", str(len(_res78)))
+_para78 = _res78[0] if _res78 else ""
+_livep78 = _para78.split("*(v78 / P11.135:")[0]
+_codes78 = {f: value_or_code(lambda f=f: S.failed(f)) for f in _FIELDS78}
+_sent78 = [s for s in _livep78.split(". ") if "`sources.unpinned_field`" in s]
+ok(len(_sent78) == 1,
+   "P11.135  the live half of the paragraph quotes the unpinned-field code once", str(_sent78)[:120])
+# THE CLAUSE, NOT THE SENTENCE. The sentence opens by naming all four fields as the ones the
+# registry handles; what the defect was about is the clause that PREDICATES the raise, so the
+# comparison is made against the text between the last `, and ` and the code itself.
+_clause78 = (_sent78[0].split("`sources.unpinned_field`")[0].split(", and ")[-1]
+             if _sent78 else "")
+_named78 = {f for f in _FIELDS78 if f"`{f}`" in _clause78}
+_reallyunpinned78 = {f for f in _FIELDS78 if _codes78[f] == "RAISED sources.unpinned_field"}
+ok(_named78 == _reallyunpinned78 == {"key_developments"},
+   "P11.135  and every field it names as raising that code ACTUALLY raises it — the sentence "
+   "named capital_structure, which raises `provider_failed` and whose route pins resolve",
+   f"prose names {sorted(_named78)}; the registry raises it for {sorted(_reallyunpinned78)}")
+ok(_codes78["capital_structure"] == "RAISED sources.provider_failed",
+   "P11.135  `sources.failed('capital_structure')` raises the PINNED-provider code, measured "
+   "here rather than quoted", str(_codes78["capital_structure"]))
+_cs78 = {r: value_or_code(lambda r=r: S.pin_for_route("capital_structure", r)) for r in "abc"}
+ok(all(isinstance(v, dict) for v in _cs78.values())
+   and _cs78["c"]["provider"] == "edgar" and _cs78["a"]["provider"] == "factset_pw",
+   "P11.135  its per-route pins resolve on all three routes — and the route-(c) pin IS the "
+   "reroute this section prescribes, the last balance sheet filed at or before T₀",
+   str({k: (v["provider"] if isinstance(v, dict) else v) for k, v in _cs78.items()}))
+ok(_cs78["c"]["provider"].upper() in _livep78
+   and _cs78["a"]["endpoint"].split()[0] in _livep78
+   and all(f"`{f}`" in _livep78 for f in _FIELDS78),
+   "P11.135  and the paragraph states those per-route pins instead of withholding the field, "
+   "while still naming all four fields the reservation covers", _livep78[:200])
+for _need78 in ("OPEN, REGISTERED, AND NOT DECIDED HERE", "RESERVED TO THE OWNER",
+                "reports the position and picks no provider"):
+    ok(_need78 in _para78,
+       f"P11.135  P11.30's reservation is UNTOUCHED — C3b's required passage `{_need78[:34]}…` "
+       f"still stands, and the no-backtest-route finding covers all four fields", "ABSENT")
+
+print("\n-- v78 · P11.136: the route-(c) coverage receipt enumerated one of three failure buckets")
+# The mandated line said "any missing concept" and the function it names returns four disjoint
+# buckets, so a concept that went stale or undated left the count with nothing naming it. On the
+# corpus's own worked case that concept is `cash` — one of the nine primitives behind the hard
+# scoring gate — and it appeared nowhere in the receipt.
+import xbrl as _X78
+_fx78 = {"facts": {"us-gaap": {
+    _X78.CONCEPTS["cash"][0]: {"units": {"USD": [{"end": "2019-09-30", "val": 1.0, "fy": 2019}]}},
+    _X78.CONCEPTS["ebit"][0]: {"units": {"USD": [{"end": "2026-03-31", "val": 2.0, "fy": 2026}]}}}}}
+_cov78 = _X78.coverage(_fx78)
+_buckets78 = ("missing", "stale", "undated")
+_mand78 = [l for l in _ds78.split("\n") if "resolution table in the topology block" in l]
+ok(len(_mand78) == 1, "P11.136  §13's mandated receipt line is present and unique",
+   str(len(_mand78)))
+_mline78 = _mand78[0] if _mand78 else ""
+_spec78 = _mline78.split("*(v78 / P11.136:")[0]
+ok(_cov78["resolved"] == 1 and _cov78["stale"] == ["cash"] and len(_cov78["missing"]) == 8,
+   "P11.136  the worked case reproduces: resolved 1 of 10, eight concepts missing, `cash` "
+   "stale because the issuer abandoned the tag", str(_cov78)[:140])
+_unres78 = {c: b for b in _buckets78 for c in _cov78[b]}
+ok(all(f"`{b}`" in _spec78 for b in _buckets78),
+   "P11.136  the live specification enumerates EVERY bucket the function it names returns, so "
+   "a stale or undated concept cannot fall out of the count unnamed",
+   f"named: {[b for b in _buckets78 if b in _spec78]}")
+ok(all(f"`{_unres78[c]}`" in _spec78 for c in _unres78) and "cash" in _unres78,
+   "P11.136  …including the bucket the worked case's tenth concept actually lands in — `cash` "
+   "is stale, it is one of the nine primitives behind the 7-of-9 gate, and the receipt the "
+   "run prints was silent about it", f"cash is in `{_unres78.get('cash')}`")
+ok("staleness_tested" in _spec78,
+   "P11.136  and the receipt says whether the staleness test RAN — an empty bucket because "
+   "nothing was stale and an empty bucket because nothing was tested are different receipts")
+ok("resolved n/10" in _spec78 and _cov78["of"] == 10,
+   "P11.136  while the printed label the function's own docstring is paired to is unchanged: "
+   "this row specifies WHAT IS ENUMERATED, not what the count is called", str(_cov78["of"]))
+
+print("\n-- v78 · P11.137: a percentage attached to the wrong operand")
+# research.md attached "56% of the pair's headline tolerance" to ONE RUNG, where one rung is
+# 0.14 of score against HEADLINE_TOL 0.5 — 28%. The 56% belongs to the axis's RANGE, the 0.28
+# P11.8 carries. Both figures are recomputed here from the shipped fixture and the shipped
+# tolerance; nothing below is transcribed and no tolerance is touched.
+import f1_engine as _E78
+import acceptance as _A78
+import constants as _K78
+
+
+def _fixture78(c):
+    """test_engine.INPUTS() at a stated `c` — the fixture research.md's sentence cites."""
+    return dict(price=100.0, divs_window=2.50,
+                g1_cells=dict(bear=80.0, base=125.0, bull=170.0),
+                g2_cells=dict(bear=76.0, base=115.0, bull=150.0),
+                weight_steps=[], probs=dict(bear=0.25, base=0.50, bull=0.25),
+                ntm_today=dict(bear=6.00, base=8.00, bull=9.50),
+                ntm_horizon=dict(bear=6.10, base=8.30, bull=9.90),
+                current_mult=12.50, own_trough=8.00, pct75=16.00,
+                eps_cut=0.25, full_scale=0.40, c=c,
+                references=dict(floor=70.0, analogue=82.0, mib=88.0),
+                cap_bound=False, recognition_share=0.70, with_sensitivities=False)
+
+
+_rungs78 = [_E78.run(_fixture78(c)) for c in (1 / 6, 1 / 3, 1 / 2)]
+_f1s78 = [r["core"]["f1"] for r in _rungs78]
+_hz78 = [round(r["horizon_prices"]["base"], 2) for r in _rungs78]
+_rung78 = round(_K78.W_E * (_f1s78[1] - _f1s78[0]), 2)
+_range78 = round(_K78.W_E * (_f1s78[2] - _f1s78[0]), 2)
+_pct_rung78 = round(100 * _rung78 / _A78.HEADLINE_TOL)
+_pct_range78 = round(100 * _range78 / _A78.HEADLINE_TOL)
+_rs78 = _doc78("references/research.md")
+_sent137 = [l for l in _rs78.split("\n") if "of the pair's headline tolerance" in l]
+ok(len(_sent137) == 1, "P11.137  the sentence is present and unique", str(len(_sent137)))
+_l137 = _sent137[0] if _sent137 else ""
+_live137 = _l137.split("*(v78 / P11.137:")[0]
+ok(_f1s78 == [5.8, 6.0, 6.2] and _hz78 == [107.21, 110.67, 114.13],
+   "P11.137  the fixture reproduces one rung of `c` as 0.2 of F1 and 3.46 of base horizon "
+   "price — the magnitudes the sentence carries, recomputed rather than trusted",
+   f"{_f1s78} / {_hz78}")
+ok(f"{_pct_rung78}% of the pair's headline tolerance on one rung" in _live137,
+   f"P11.137  and the ONE-RUNG figure is published at {_pct_rung78}% — {_rung78} of score "
+   f"against a headline tolerance of {_A78.HEADLINE_TOL}, which is what the arithmetic returns",
+   _live137[-260:])
+ok(f"{_range78} of score across the axis's RANGE" in _live137
+   and f"{_pct_range78}%" in _live137 and "RANGE" in _live137,
+   f"P11.137  …and the {_pct_range78}% is restored to the operand that earns it, {_range78} "
+   f"across the axis's range — the clause P11.8 carries and the prose had omitted",
+   _live137[-260:])
+ok(_A78.HEADLINE_TOL == 0.5 and _A78.RAW_LEG_TOL == 0.05
+   and _K78.W_E == 0.70 and _K78.W_Q == 0.30,
+   "P11.137  measured against the tolerances and weights AS THEY STAND — this row moves a "
+   "percentage's operand and nothing else",
+   f"{_A78.HEADLINE_TOL}/{_A78.RAW_LEG_TOL}/{_K78.W_E}/{_K78.W_Q}")
+
 print(f"\n  test_sources: {P}/{P+F}")
 sys.exit(1 if F else 0)

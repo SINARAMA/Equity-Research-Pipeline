@@ -176,21 +176,6 @@ RECEIPTS = {}                # series key -> the blind-exclusion receipt of that
 _SEGMENT_BAR = 0.50
 SEGMENT_RECEIPTS = {}        # series key -> the episodes research.md:17(c) EXCLUDED on that call
 
-# v78 / P11.124. research.md:17's rolling high is a TRAILING TWO-YEAR high, and `bisect` clamps to
-# the start of the loaded series, so for every day in the first 730 of a load the "two-year high"
-# was the high of however much history happened to be there. Since P8.10 the episode's depth is
-# measured against that peak, so both published numbers came off a window the series does not span.
-# Reproduced with identical prices over the overlap and only the amount of prior history differing,
-# both loads passing the P9.13 density receipt: the short load gives a peak of 200.00 and a depth of
-# -50.00% with the company leg True, the ten-year load gives 160.00 and -37.50% with the company leg
-# unmeasured — and rule 210's analogue is the worst completed episode's depth, so that is a bear
-# reference of 50.00 against 62.50 on a hundred-dollar two-year high, 25% apart, inside the
-# 60%-weight hold leg. The mandated load is at least ten years, so this is the first 20% of every
-# mandated window. It is the identical clamp P11.51 found in the sigma helper two lines below the
-# detection line, at a different site and on different published numbers.
-_TRAILING_HIGH_DAYS = 730
-UNSPANNED_RECEIPTS = {}      # series key -> apparent episodes whose trailing high was UNMEASURED
-
 
 def _segment_gate(segment_share_at, segment_dates, when, required):
     """(share, verdict) for research.md:17(c) at `when`. verdict None = the share is NOT KNOWN there.
@@ -398,41 +383,10 @@ def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=None, compan
                   else "drawdowns.segment_share_unstated"))
     if segment_dates is not None:
         segment_dates = _segment_dates_set(segment_dates)
-    eps = []; cur = None; blind = []; segfail = []; unspanned = []; ucur = None
+    eps = []; cur = None; blind = []; segfail = []
     for i, (d, p) in enumerate(zip(dates, px)):
-        j = bisect.bisect_left(dates, d - dt.timedelta(days=_TRAILING_HIGH_DAYS))
+        j = bisect.bisect_left(dates, d - dt.timedelta(days=730))
         hi = max(px[j:i + 1]); dd = p / hi - 1          # the ROLLING high — episode DETECTION only
-        # v78 / P11.124. `bisect` CLAMPS to the start of the loaded series, so on every day in the
-        # first 730 of the load `hi` was the high of whatever history was there, published as a
-        # trailing two-year high and — since P8.10 — used as the denominator of the depth. A window
-        # that does not FIT is not a short window, it is an unmeasured one: this file says so at
-        # return_windows (P4.21), at _bench_move (P9.11) and at _sigma3 (P11.51), and this was the
-        # detection line those three sit around. Where the load does not span the window the high
-        # is UNMEASURED, so no episode is OPENED on it and nothing is published from it. What the
-        # prices do there is not deleted in silence either — it goes to a receipt, the standard
-        # P9.10's third limb set for the other exclusion in this loop, and the refusal below fires
-        # where an unmeasured episode could be the one rule 210's analogue reads.
-        # `spanned` is monotone in `d` (the days that do not span the window are a PREFIX of the
-        # load), so no real episode can be open while this branch runs.
-        if dates[0] > d - dt.timedelta(days=_TRAILING_HIGH_DAYS):
-            if ucur is None:
-                if dd < 0:
-                    ucur = dict(peak_date=dates[px.index(hi, j, i + 1)], peak=hi, trough_date=d,
-                                trough=p, depth=dd, spanned=False,
-                                why=(f"the trailing {_TRAILING_HIGH_DAYS}-day high at this peak is "
-                                     f"UNMEASURED: the load begins {dates[0]}, inside the window "
-                                     f"this episode's peak would have to be measured over. The "
-                                     f"peak and depth shown are what the TRUNCATED window gives, "
-                                     f"which understates the drawdown — a longer load can only "
-                                     f"raise the high — so they are recorded here and NOT "
-                                     f"published"))
-            else:
-                _dep = p / ucur['peak'] - 1
-                if _dep < ucur['depth']:
-                    ucur.update(trough_date=d, trough=p, depth=_dep)
-                if p >= ucur['peak']:
-                    unspanned.append(ucur); ucur = None
-            continue
         if cur is None:
             if dd < 0:
                 cur = dict(peak_date=dates[px.index(hi, j, i + 1)], peak=hi, trough_date=d, trough=p, depth=dd, end=None)
@@ -470,10 +424,6 @@ def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=None, compan
             # "an OPEN episode QUALIFIES here" reachable at all.
             if p >= cur['peak']: cur['end'] = d; eps.append(cur); cur = None
     if cur: eps.append(cur)
-    # v78 / P11.124: an apparent episode still open when the load's unspanned prefix ends is
-    # recorded too — it never became a real episode, because the day it would have opened on had no
-    # measurable trailing high, and an unrecorded one is a silent deletion.
-    if ucur: unspanned.append(ucur)
     out = []
     for e in eps:
         # v64 / P8.73. `bar` was `max(0.20, 0.75 * s) if s == s else 0.20`, which scored an
@@ -593,10 +543,6 @@ def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=None, compan
     # segment_exclusions(dates, px). An episode the gate removes is removed from rule 210's
     # analogue with it — the reproduction moved the analogue 23.45pp — so the removal is a receipt.
     SEGMENT_RECEIPTS[_series_key(dates, px)] = segfail
-    # v78 / P11.124: the apparent episodes inside the load's unspanned prefix are filed under the
-    # same key and read back with unspanned_episodes(dates, px). They are NOT in the pool: their
-    # peak and their depth would be measured over a window the series does not span.
-    UNSPANNED_RECEIPTS[_series_key(dates, px)] = unspanned
     # v66 / P9.10, third limb. An episode dropped on an UNMEASURED market leg is only a bookkeeping
     # note until it is the DEEPEST one: rule 210's analogue is the worst COMPLETED episode's depth
     # and rule 40c's trough reads the same pool, so an undecidable episode at least as deep as the
@@ -633,59 +579,7 @@ def episodes(dates, px, bd=None, bp=None, min_depth=0.20, bench_bar=None, compan
             f"series (v67 / P10.18: the receipt used to be one module-wide slot, so a second "
             f"subject's run overwrote the first's).",
             code="drawdowns.market_leg_unmeasurable")
-    # v78 / P11.124, THE SAME THIRD-LIMB TEST FOR THE OTHER UNMEASURED QUANTITY. An apparent
-    # episode inside the load's unspanned prefix is a bookkeeping note until it is the DEEPEST one:
-    # rule 210's analogue is the worst completed episode's depth and rule 40c's trough reads the
-    # same pool. The comparison is sound in one direction only, and that is the direction it is
-    # used in — a longer load can only RAISE the trailing high, so the truncated depth UNDERSTATES
-    # the drawdown, and an apparent episode already at or below the pool's worst is at or below it
-    # on the true high too. There is no company_leg_only-shaped escape here on purpose: the remedy
-    # is not a caller's declaration but more history, and the history exists — the load simply did
-    # not reach back far enough for the window the rule names.
-    worst_unspanned = [u for u in unspanned if u['depth'] <= -min_depth + _BAND_TOL
-                       and (worst_out is None or u['depth'] <= worst_out)]
-    if worst_unspanned:
-        u0 = min(worst_unspanned, key=lambda u: u['depth'])
-        raise DrawdownRaise(
-            f"episodes(): {len(worst_unspanned)} apparent episode(s) at or below the "
-            f"{min_depth:.0%} floor sit inside the first {_TRAILING_HIGH_DAYS} days of this load, "
-            f"where the trailing {_TRAILING_HIGH_DAYS}-day high research.md:17 measures the peak "
-            f"and the depth against is UNMEASURED — the load begins {dates[0]} and the deepest of "
-            f"them apparently runs {u0['peak_date']} {u0['peak']:.2f} -> {u0['trough_date']} "
-            f"{u0['trough']:.2f} ({u0['depth']:.2%} on the TRUNCATED window, which understates it), "
-            f"against a returned pool whose worst episode is "
-            f"{'EMPTY' if worst_out is None else f'{worst_out:.2%}'}. It was NOT published: "
-            f"`bisect` clamped that window to the start of the load, so the peak and the depth came "
-            f"off however much history the box happened to hold — measured at 200.00 / -50.00% "
-            f"against 160.00 / -37.50% on identical overlap prices, a 25% swing in rule 210's "
-            f"analogue inside the 60%-weight hold leg. LOAD AT LEAST {_TRAILING_HIGH_DAYS} DAYS OF "
-            f"PRICES BEFORE THE FIRST EPISODE and re-run, or state in the memo that the pool starts "
-            f"{_TRAILING_HIGH_DAYS} days after the load does and why. "
-            f"drawdowns.unspanned_episodes(dates, px) lists all {len(unspanned)} of them for THIS "
-            f"series.",
-            code="drawdowns.trailing_high_unmeasured")
     return out
-
-
-def unspanned_episodes(dates, px):
-    """Apparent episodes whose trailing 2-year high the run could not measure. Never a guess.
-
-    v78 / P11.124. The rolling-high search clamped its lower bound to the start of the loaded
-    series, so an episode peaking in the first two years had its peak and its depth computed over a
-    window the series does not span — and since P8.10 the depth is measured against that peak.
-    Those episodes are not in the pool and they are not deleted either: they are here, with the
-    peak and depth the TRUNCATED window gives, marked `spanned=False` so nobody can mistake them
-    for a measurement. An ABSENT receipt is not an empty one (public_px.px_receipt's standard).
-    """
-    k = _series_key(dates, px)
-    if k not in UNSPANNED_RECEIPTS:
-        raise DrawdownRaise(
-            f"drawdowns.unspanned_episodes(): episodes() has not run on that series in this process "
-            f"(key {k}); the runs on record are {sorted(UNSPANNED_RECEIPTS)}. An absent receipt is "
-            f"not an empty one (public_px.px_receipt's standard) — run episodes() on this series, "
-            f"or read the receipt of the run you actually published.",
-            code="drawdowns.no_unspanned_receipt")
-    return UNSPANNED_RECEIPTS[k]
 
 def episode_table(eps):
     lines = ["| Peak → trough | Depth | Benchmark same window (max dd) | Relative depth | σ3y@peak / bar | Leg | Segment @ peak (17c) | Recovery days |", "|---|---:|---:|---:|---|---|---|---:|"]

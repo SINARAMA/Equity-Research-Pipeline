@@ -2749,7 +2749,7 @@ ok(_e123 is None and len(_t123 or []) == 2 and _owners123 == [_OWN123, _OWN123],
    "first name was stamped on every transaction while the other reporting owners were discarded, "
    "so on a two-owner filing both transactions came back under the first owner and the second "
    "owner appeared NOWHERE in the return",
-   f"{_e123!r} {[(r.get('owner'), sorted(r)) for r in (_t123 or [])]}")
+   f"{_e123!r} {[(r['owner'], sorted(r)) for r in (_t123 or [])]}")
 _seen123 = {n for r in (_t123 or []) if "owners" in r for n in r["owners"]}
 ok("MERIDIAN FAMILY TRUST" in _seen123,
    "P11.123 and the second reporting person is IN the return — the trust on a director-and-trust "

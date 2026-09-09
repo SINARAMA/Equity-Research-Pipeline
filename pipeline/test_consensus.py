@@ -1091,6 +1091,13 @@ check("P11.126 every value V2 rescales comes back as a PRINTED decimal string qu
       all(isinstance(r.get(k), str) for r in _rol_n
           for k in ("estimatedEPS", "reportedEPS")),
       f"{_rol_n[0]['estimatedEPS']!r} / {_rol_n[0]['reportedEPS']!r}")
+_nan_rows = [dict(_R_Q[0], estimatedEPS="NaN")] + [dict(r) for r in _R_Q[1:]]
+kind, r = _verdict(C.normalize_estimate_history, _nan_rows, [("2027-01-01", 1.5)])
+check("P11.126 and a vendor value of 'NaN' — a number to float() and to nothing else — is "
+      "refused with a code instead of dividing into a silent nan in the surprise record",
+      kind == "raise" and _code(kind, r) == "consensus.tick_unreadable",
+      (_code(kind, r) or f"{kind}: {r}") if kind != "value" else
+      f"rescaled to {r[0][0]['estimatedEPS']!r}")
 _g_raw = C.bias_and_resolution(_G_Q, AS_OF)
 _g20, _ = C.normalize_estimate_history(_G_Q, [("2027-01-01", 20.0)])
 kind, _g20_v4 = _verdict(C.bias_and_resolution, _g20, AS_OF)

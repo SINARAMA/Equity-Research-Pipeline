@@ -3673,5 +3673,153 @@ if os.path.exists(_loop):
 else:
     ok(True, "P11.103 LOOP-STATE.md is not packaged — asserting nothing beats asserting vacuously")
 
+print("\n-- v78 / P11.138: C12b's WATCHED-NAME COUNT is a denominator C0 can see")
+# THE PRICE-BLIND WALL FAILED OPEN WHEN A NAME LEFT `KNOWN_TICKERS`. Measured by construction:
+# one contaminating line — a worked example stating a locked bear rail at a live price —
+# appended to a Phase-0 mandated read, the package rebuilt and re-gated twice. With the name
+# declared, C12b FAILS the build and names it; with the identical line still standing and one
+# entry taken out of the watched list, the consistency gate reported ZERO failures and C11 zero
+# problems. C0 could not report it because the denominator this limb declared is the CHARACTER
+# COUNT of what it opened — the P8.60 shape one check over — and C11 could not either, and not
+# for P11.69's reason: the list is built by a call and a split, an ast.Call, so the walker above
+# would not reach it even if the table were named in REGISTRY_DICTS.
+# INDEXED BEHIND A MEMBERSHIP TEST, never a defaulted lookup and never a bare index: an ABSENT
+# floor is precisely the defect these two lines exist to catch, and it must read as a failed
+# assertion rather than as a KeyError that aborts the file and leaves every later fixture unrun
+# (`_has`'s rule, and the P8.57 rule it states).
+_FL138 = C.FLOORS["C12b names watched"] if "C12b names watched" in C.FLOORS else None
+ok(_FL138 is not None and _FL138 >= 46,
+   "P11.138 C0 carries a floor on the number of names C12b watches, not only on the characters "
+   "it opened — 46 is today's measured value and it RATCHETS with the list", str(_FL138))
+ok(_FL138 is not None and len(C.KNOWN_TICKERS) >= _FL138,
+   "P11.138 and the shipped list satisfies its own floor — a floor set above the thing it "
+   "measures would fail every honest release, which is how a gate gets bypassed",
+   f"{len(C.KNOWN_TICKERS)} names against floor {_FL138}")
+# THE CORRESPONDENCE, RE-VERIFIED IN THE SAME BREATH (constraint 3 of this pass). A denominator
+# declared with no floor is a count nobody reads, and a floor with no denominator is a check on a
+# key that is never assigned — pass 16 verified 20 against 20 with no orphan either way, and this
+# pass makes it 21 against 21. It is DERIVED from the module's own source rather than re-typed,
+# so it cannot agree with a stale copy of itself.
+_declared138 = set(re.findall(r'counts\[\s*"([^"]+)"\s*\]', inspect.getsource(C)))
+ok(_declared138 == set(C.FLOORS) and len(C.FLOORS) == 21,
+   f"P11.138 C0's correspondence is exact both ways: {len(C.FLOORS)} floors against "
+   f"{len(_declared138)} declared denominators, no orphan either side",
+   f"floor-only={sorted(set(C.FLOORS) - _declared138)} "
+   f"count-only={sorted(_declared138 - set(C.FLOORS))}")
+# AND IT MUST FIRE. The watched list is shortened in place and the gate run against a package:
+# C0 must name this denominator, which is the whole repair — what C12b EXAMINES is untouched.
+_t138 = tempfile.mkdtemp()
+try:
+    _d138 = {"SKILL.md": "> **Version v80**\n\nrule text\n"}
+    for _n138 in ("scoring", "memo", "research", "valuation", "evidence"):
+        _d138[f"references/{_n138}.md"] = f"# {_n138}\n"
+    _p138 = _mkpkg(_t138, "stock-analysis-v80", _d138)
+    _save138 = list(C.KNOWN_TICKERS)
+    try:
+        C.KNOWN_TICKERS[:] = _save138[:5]
+        _buf138 = io.StringIO()
+        with contextlib.redirect_stdout(_buf138):
+            _f138 = C.check(package=_p138, tree=None, verbose=True)
+    finally:
+        C.KNOWN_TICKERS[:] = _save138
+    _c0138 = [str(d) for lab, _t138b, det in _f138 if lab == "C0" for d in det]
+    ok(any("C12b names watched" in d for d in _c0138),
+       "P11.138 a shortened watched list FAILS C0 by name — the list could be emptied entry by "
+       "entry with the gate green, and no suite asserted that it may only grow", str(_c0138))
+    _buf138b = io.StringIO()
+    with contextlib.redirect_stdout(_buf138b):
+        _f138b = C.check(package=_p138, tree=None, verbose=True)
+    ok(not any("C12b names watched" in str(d)
+               for lab, _t138c, det in _f138b if lab == "C0" for d in det)
+       and "C12b names watched" in _buf138b.getvalue(),
+       "P11.138 and the FULL list passes that floor while still being printed by name — a "
+       "denominator a reader cannot see is the thing this repair removes")
+finally:
+    shutil.rmtree(_t138, ignore_errors=True)
+
+print("\n-- v78 / P11.141: two more gate tables are inside C11's comparison")
+# MEASURED BY CONSTRUCTION on the shipped tree: with one C2 enumeration entry cut — a WHOLE C2
+# CHECK — the consistency gate, C13 and C11 all reported zero problems; with the ten-billion
+# market-cap envelope floor cut out of C13's governed-quantity table, the same three reported
+# zero. Neither vacuity floor binds (13 governed quantities against 10; a two-entry enumeration
+# table against a floor of 1), and C3b's required-passage entry for the first still PASSES,
+# because it guards the anchor TEXT IN THE CORPUS rather than the entry that reads it: the check
+# vanishes while its guard reports clean.
+ok("ENUMERATIONS" in R.REGISTRY_DICTS and "GOVERNED_QUANTITIES" in R.REGISTRY_DICTS,
+   "P11.141 C2's enumeration table and C13's governed-quantity table are named in the tracked "
+   "list — both are literal lists of tuples with a string label first, the shape P11.52 taught "
+   "the walker to read, so naming them is the whole repair", str(R.REGISTRY_DICTS))
+_V141 = pkg("v77")
+if os.path.exists(_V141):
+    _t141 = tempfile.mkdtemp()
+    try:
+        _cut141a = _variant(
+            _t141, "stock-analysis-v77",
+            lambda root: _cut_entry(os.path.join(root, "pipeline", "consistency.py"),
+                                    '("anchor provenance stamps"'),
+            src=_V141)
+        _p141a, _c141a = R.compare(_cut141a, _V141, verbose=False)
+        ok(any("ENUMERATIONS.anchor provenance stamps" in x for x in _p141a),
+           "P11.141 a C2 ENUMERATION entry cut from the shipped package is a C11 loss, named — "
+           "a whole C2 check could leave with the consistency gate, C13 and C11 all reporting "
+           "zero", str([x for x in _p141a if "vanished" in x])[:250])
+        _cut141b = _variant(
+            _t141, "stock-analysis-v77b",
+            lambda root: _cut_entry(os.path.join(root, "pipeline", "crossrules.py"),
+                                    '("market-cap-floor-bn"'),
+            src=_V141)
+        _p141b, _c141b = R.compare(_cut141b, _V141, verbose=False)
+        ok(any("GOVERNED_QUANTITIES.market-cap-floor-bn" in x for x in _p141b),
+           "P11.141 and the $10bn certified-universe envelope floor, cut out of C13's limb-6 "
+           "table, is a C11 loss too — the quantity whose two-value collision limb 6 exists to "
+           "catch", str([x for x in _p141b if "vanished" in x])[:250])
+        _pn141, _ = R.compare(_V141, pkg("v76"), verbose=False)
+        ok(_pn141 == [],
+           "P11.141 the non-regression on the real pair: v77 against v76 is still CLEAN under "
+           "the widened extractor — a widening that reported losses in a shipped release would "
+           "block the build, which is how a gate gets bypassed", str(_pn141)[:200])
+    finally:
+        shutil.rmtree(_t141, ignore_errors=True)
+else:
+    ok(False, "P11.141 no v77 package in this tree to cut a gate-table entry out of")
+
+print("\n-- v78 / P11.142: the vacuity floors are PINNED, not merely satisfied")
+# THE GUARD THAT GUARDS EVERY OTHER GUARD HAD NO REGRESSION TEST OF ITS OWN. Measured over 14
+# mutations of gate and floor constants run against all five relevant suites: two were caught, by
+# the checks P11.52 and P9.47 left behind, and FIVE SURVIVED EVERYTHING — the register floor, the
+# runtime-character floor and three of C13's, including the pre-lock floor P11.54 exists for.
+# C11 tracks dict KEYS and never VALUES, so a floor quietly lowered to zero is invisible to the
+# gate as well as to the suites; that is the mechanism behind P11.141 and the reason P11.54 had
+# to be found by hand. The suites asserted that the floors HOLD on the shipped corpus and none
+# asserted what the floors ARE.
+# EACH NUMBER IS TODAY'S MEASURED VALUE and the comparison RATCHETS: a floor may be raised in the
+# pass that earns the raise and may never be lowered, which is the shape `C14 prose rows named by
+# a C1 entry` already uses. C13's seven are pinned in pipeline/test_crossrules.py, one check per
+# suite, and these twenty-one plus C11's own eight are pinned here.
+_FLOOR142C = {"C1 docs": 5, "C3 docs": 5, "C1 phrasings": 90, "C3 phrasings": 1,
+              "C2 enum segments": 1, "C3b required passages": 3, "C4 modules named": 5,
+              "C5 mandated calls": 39, "C6 source modules": 12, "C6 fixtures": 8,
+              "C8 files compared": 60, "C9 pinned fields": 20, "C10 composites": 2,
+              "C12 header chars": 400, "C12 runtime chars": 300_000,
+              "C12b names watched": 46, "C14 defects tracked": 85,
+              "C14 prior rows compared": 1, "C14 prior OPEN rows": 1,
+              "C14 prose-sited FIXED rows": 40, "C14 prose rows named by a C1 entry": 13}
+_FLOOR142R = {"numbered rule": 40, "C-clause": 15, "callable": 30, "data source": 8,
+              "module ref": 12, "registry key": 60, "python function": 150, "shipped file": 60}
+for _lab142, _mod142, _pin142 in (("C0", C.FLOORS, _FLOOR142C), ("C11", R.FLOORS, _FLOOR142R)):
+    ok(set(_mod142) == set(_pin142),
+       f"P11.142 {_lab142} declares exactly the {len(_pin142)} floors this check pins — a floor "
+       f"added with no line here, or one taken out, is reported rather than absorbed",
+       f"module={sorted(_mod142)} pinned={sorted(_pin142)}")
+    for _k142 in sorted(_pin142):
+        # INDEXED behind the set comparison above, never a defaulted lookup: an absent floor is
+        # the defect this check exists for and must read as a failed assertion, not as a KeyError
+        # that aborts the file and leaves every later fixture unrun (`_has`'s rule).
+        _got142 = _mod142[_k142] if _k142 in _mod142 else None
+        ok(_got142 is not None and _got142 >= _pin142[_k142],
+           f"P11.142 {_lab142}'s floor for {_k142!r} is {_pin142[_k142]} and RATCHETS — the "
+           f"register floor, the runtime-character floor and three of C13's could each be set "
+           f"to 0 with all eleven suites green", f"got {_got142}")
+
 print(f"\n  test_regression: {P}/{P+F}")
 sys.exit(1 if F else 0)
