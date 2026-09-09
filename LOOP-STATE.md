@@ -11,15 +11,15 @@ when it is finished. Releasing at the first landing would write `IN FLIGHT: none
 the pass still held the next number, and §6 derives that number from `main` — which is P11.77
 re-opened by the rule written to close it. **P11.77 · P11.82.**
 
-IN FLIGHT: claude/vibrant-cray-7rylvu | version v78 | claimed 2026-09-09T13:11:40Z | lens L8
+IN FLIGHT: none
 
     the grammar, indented so it is documentation and not a claim:
       IN FLIGHT: <branch> | version <vNN> | claimed <UTC ISO8601> | lens <Ln>
       IN FLIGHT: none
 
     STATUS: RUNNING
-    CURRENT VERSION: v77
-    PASSES COMPLETED: 16 — the row count of the pass table below, which is now the one
+    CURRENT VERSION: v78
+    PASSES COMPLETED: 17 — the row count of the pass table below, which is now the one
                  authoritative table. It read 3 from v63 until pass 11 reconciled it (P11.76);
                  three surfaces carried three answers and none of them was 11.
                  **DECIDED BY THE OWNER IN v72, AND THE PENDING MARKER IS GONE:** pass 5 ran
@@ -33,7 +33,7 @@ IN FLIGHT: claude/vibrant-cray-7rylvu | version v78 | claimed 2026-09-09T13:11:4
                  number in this file and in `pipeline/defects.py`'s PART headers one low. So
                  the loop has completed **11** through pass 11, in the numbering both surfaces
                  were already written in, and no renumbering is owed anywhere. This field is the
-                 pass table's row count and reads **16**, pass 16 being the latest.
+                 pass table's row count and reads **17**, pass 17 being the latest.
     CONSECUTIVE CLEAN PASSES: 0
     LENSES USED: L1 (arithmetic and units, pass 5)
                  L2 (failure modes and silent defaults, pass 6)
@@ -42,13 +42,24 @@ IN FLIGHT: claude/vibrant-cray-7rylvu | version v78 | claimed 2026-09-09T13:11:4
                  L5 (prose against code, pass 14)
                  L6 (the gate auditing itself, pass 15)
                  L7 (adversarial replay of the last pass, pass 16)
+                 L8 (live fire, pass 17)
                  — one lens per line, and each on ONE line, because the check that reads this
                  field matches the lens against the pass that consumed it and a wrap between
                  them is a match that silently stops binding.
                  Passes 9–13 consumed NO lens: the owner fixed each one's scope.
                  Five passes of fifteen spending no lens is why the cap moved to 40 in v72 — the
                  cap counts passes and the terminator counts lenses.
-                 **Unused: L8. The next pass takes L8 — live fire.**
+                 **THE ROTATION IS SPENT. Unused: none — L8 was the last, and pass 17 consumed
+                 it.** Eight lenses over seventeen passes. The terminator is unchanged and is
+                 now the only thing that can end the loop: two consecutive CLEAN passes under
+                 different lenses. **The next pass starts the rotation over at L1**, and the
+                 useful question it inherits is whether a second turn of a lens finds what the
+                 first could not — pass 5's twin-blind measured 61% of one lens's haul as
+                 reachable by one reader and not the other, which is the argument that a
+                 second turn is not a re-read. L8 itself is the strongest evidence for the
+                 rotation the loop has: it returned **35** confirmed defects from a corpus
+                 sixteen reading passes had already been over, because it was the first lens
+                 that RAN the code rather than read it.
 
 Two consecutive CLEAN passes under **different** lenses ends the loop. One is not evidence — a
 pass that finds nothing may simply be a pass that did not look. Hard stop at pass 40 regardless.
@@ -92,15 +103,22 @@ verbatim beneath it, so nothing it said has been dropped.
 `companyfacts` evidence so the gate runs offline, v66 made the gate run in CI. The pass table's
 "version built" column records what each pass shipped, not every release.
 
-## Still open at v77 — computed from `pipeline/defects.py`, never asserted
+## Still open at v78 — computed from `pipeline/defects.py`, never asserted
 
-**412 tracked · 281 FIXED, each naming a test that carries its probe · 131 OPEN · 16 of those
-BLOCKING.** Pass 16 registered **26** rows (P11.88–P11.113) and closed **24** of them in the same
-release, including both of its BLOCKING ones, so the BLOCKING count is unchanged at 16 and the
-open count rises by **2** — P11.105 and P11.113, both carried deliberately and both named below.
+**447 tracked · 311 FIXED, each naming a test that carries its probe · 136 OPEN · 17 of those
+BLOCKING.** Pass 17 registered **35** rows (P11.114–P11.148) and closed **30** of them in the same
+release, including four of its five BLOCKING ones, so the open count rises by **5** — P11.124,
+P11.144, P11.145, P11.147 and P11.148, every one carried deliberately and every one named below
+with its next step.
 
-*(The section heading still reads "at v76" in this file's own history above; the numbers here are
-v77's and are recomputed by the snippet below, never read off this paragraph.)*
+**The BLOCKING count rises 16 → 17 and NOT because a new one is carried:** all four BLOCKING rows
+this pass registered are closed. It rises because **P8.20 moved from SERIOUS to BLOCKING on its
+own written settling condition**, which pass 17 met from fixtures that had shipped in v65 — see
+the row and the pass 17 section below. That is the one severity change in this release and the
+claim was left verbatim.
+
+*(The numbers here are v78's and are recomputed by the snippet below, never read off this
+paragraph.)*
 
 This section replaces two stale snapshots — "Still open at v64" (19 rows) and "Still open at v66 —
 27 rows" — which disagreed with each other and with the register, and an empty duplicate
@@ -121,8 +139,11 @@ print('open by severity:',dict(Counter(d['severity'] for d in op)))
 print('BLOCKING open:',[d['id'] for d in op if d['severity']=='BLOCKING'])"
 ```
 
-**The 16 BLOCKING open at v76:** P7.3 · P7.10 · P8.19 · P8.21 · P10.22 · P11.1 · P11.18 · P11.19 ·
-P11.20 · P11.32 · P11.39 · P11.40 · P11.47 · P11.48 · P11.49 · P11.73. **P11.79 is gone from this
+**The 17 BLOCKING open at v78:** P7.3 · P7.10 · P8.19 · **P8.20** · P8.21 · P10.22 · P11.1 ·
+P11.18 · P11.19 · P11.20 · P11.32 · P11.39 · P11.40 · P11.47 · P11.48 · P11.49 · P11.73.
+**P8.20 is the one that is new to this list and it is not a new defect** — it was carried SERIOUS
+for eight releases on the ground that settling it needed one live payload this environment
+refuses, and pass 17 settled it from the shipped fixtures instead. **P11.79 is gone from this
 list**, closed in v74. **Ten of the sixteen are pass 8's**, which registered 72 rows on `main` and landed none of its
 fixes there — see the pass 8 section below, and P11.77. **P11.79 is the one to read first:** it is
 a live data-correctness escape on the risk-free rate, it is not fixed, and pass 13 inherits it
@@ -134,9 +155,19 @@ JBHT flip turned out to be P8.18's own bug, so the row's evidence was corrected 
 P8.67 (the giveback corridor can put base below bear), P8.44 (which of valuation.md:353 and
 :376 governs the beta band), P8.45 (rule 213's TV-share denominator).
 
-**Unresolvable in this environment:** P8.20 and P8.14 both need one live `data.sec.gov`
-payload, and the network policy here refuses that host. Each row names the exact fetch that
+**Unresolvable in this environment:** ~~P8.20 and P8.14~~ **P8.14** needs one live `data.sec.gov`
+payload, and the network policy here refuses that host. The row names the exact fetch that
 would settle it.
+
+**P8.20 WAS ON THAT LIST AND SHOULD NOT HAVE BEEN, and this is the entry worth reading.** It was
+listed here as needing one live payload, and its own row named the fetch: count the split rows one
+filer returns per split, and if more than one, it is BLOCKING. **The fixtures that answer it
+shipped in v65** — committed by P8.1, a sibling row of the same pass, four releases after this row
+was written — and nothing re-asked the question when the evidence arrived. Pass 17 drove the
+reader over all seven shipped filers and got the answer in one command: ODFL returns eight rows
+for three real splits, the 2020 three-for-two tagged under four context ends. **A blocked row is
+a claim about the environment, and an environment changes.** The standing lesson is that this list
+needs re-testing against the shipped corpus each pass, not only when a row is touched.
 
 Each pass's own section below carries the rows it reserved to the owner with the cost measured:
 pass 6 reserved P9.61, P9.62 and the vote arithmetic in P9.58; pass 7 reserved P10.22, P10.27,
@@ -169,6 +200,7 @@ a value invented for them; their notes are kept verbatim below the table.
 | 14 | **L5 · prose against code** | 2 (P11.84 owner-directed, P11.85 by the lens) | 2 (P11.85 by the lens, P11.82 on the owner's decision) | 1 (P11.84, remedy shape stated, reserved) | **NO** (1 net new OPEN; manifest CHANGED) | **v75** | **PASS** — both planted losses named, against `stock-analysis-v74.skill` |
 | 15 | **L6 · the gate auditing itself** | 2 (P11.86, P11.87) | 2 (both in v76) | 0 new; C8's converse carried inside P11.86's note | **NO** (manifest CHANGED) | **v76** | **PASS** — both planted losses named, against `stock-analysis-v75.skill` |
 | 16 | **L7 · adversarial replay of the last pass** | **26** (P11.88–P11.113) | **24**, all in v77 | 2 (P11.105, P11.113) | **NO** (2 net new OPEN; manifest CHANGED) | **v77** | **PASS** — both planted losses named, against `stock-analysis-v76.skill` |
+| 17 | **L8 · live fire** | **35** (P11.114–P11.148; 30 by the audit, 5 by the fixing) | **30**, all in v78 | 5 (P11.124, P11.144, P11.145, P11.147, P11.148) | **NO** (5 net new OPEN; manifest CHANGED) | **v78** | **PASS** — both planted losses named, against `stock-analysis-v77.skill` |
 
 **What passes 1–4 found, verbatim from the calibration table this replaced:**
 
@@ -985,3 +1017,115 @@ lesson applied to the line that records it. (The first draft of this line read 1
 **Next pass takes L8 · live fire — the last unused lens.** It is the one that ends the rotation:
 after it, every lens in `references/lenses.md` has been spent, and the terminator becomes two
 consecutive CLEAN passes under different lenses with the rotation starting over.
+
+---
+
+## Pass 17 · v77 → v78 · LENS L8 — live fire
+
+**Negative control run FIRST**, before anything was audited or edited, against
+`stock-analysis-v77.skill`: **PASS** — C10 named Kenneth French removed from the registry, C14
+named OPEN row P6.14 deleted. Both planted losses caught by name.
+
+**The lens says stop reading and EXECUTE**, and it is the last lens of the rotation. Five auditors
+over disjoint file groups, no network, shipped fixtures only; six fixers over disjoint file sets.
+**35 confirmed defects, every one reproduced by running the shipped code before it was written
+down — from a corpus sixteen reading passes had already been over.**
+
+### The denominators, because a clean sweep is only a result if you know what was swept
+
+| group | driven | findings |
+|---|---|---|
+| `f1_engine.py` + `valuation_model.py` | 34 callables, ~20,100 engine runs, every chain twice and byte-compared | **6** |
+| the rest of `scripts/` | ~54 callables, plus 16 shell-script invocations | **5** |
+| `primitives.py` + `consensus.py` | **25 of 25** and **19 of 19**, 258 outputs hashed across four hash seeds | **8** |
+| the rest of `pipeline/` | **49 of 49**, all eleven suites, C0–C14 on the shipped package, **17 mutations applied and all 17 caught** | **6** |
+| `SKILL.md` + `references/` | **23 of 25 worked examples reproduced**, 9 prescribed procedures run, **41 mandated call forms executed as written** | **5** |
+
+**The recurring shape is a callable no suite has ever driven.** Five in the primitives and
+consensus modules alone; two more — the R-file readers pinned for discrete quarterly cash flow and
+for the IFRS capex fallback — are named by **zero** assertions across all eleven suites and carried
+**zero** register rows, and both returned an empty list on a payload that landed clean and matched
+nothing. That is the class L8 exists to reach and no reading pass can: a function nobody calls has
+no behaviour until somebody calls it.
+
+### The four BLOCKING rows, all four closed
+
+**P11.138 — the price-blind wall fails open when C12b's watched-name list loses an entry.** One
+contaminating line in a Phase-0 mandated read fails the build with the name declared and passes
+with one entry taken out, the line still standing. C0 cannot report the vacuity because the
+denominator the limb declares is the **character count of what it opened**, not the names it
+watches — P8.60's shape at the one check never extended. C11 cannot see it either, and **not for
+P11.69's reason**: the list is built by a call, and the registry-key walker reads only literal
+containers, so naming it in the tracked dicts would not have reached it. Closed by declaring the
+denominator that already existed and **by nothing else** — what C12b checks is unchanged, because
+widening a gate check's scope is reserved on P10.41 and P10.42.
+
+**P11.120 — the treasury coverage gate did not run on a cold cache.** Identical bytes, identical
+as-of, opposite verdicts, decided by whether the box happened to hold a cache: run 1 served a
+risk-free print 24 days stale, runs 2 and 3 raised. The default cache root is a temp directory, so
+**in a fresh container every run is run 1**. Closed by taking the verdict from the bytes served,
+with no mtime anywhere — the owner's P11.79 principle honoured in form as well as in spirit.
+
+**P11.121 — the sole pinned source for activism keyed latest-per-filer on the transmitting
+agent.** Two holders sharing an EDGAR filing agent collapsed and one was deleted with no raise; on
+the measured window the one deleted was **the activist**. The repo's own fixtures prove the
+premise: 5 of 11 accession prefixes differ from the filing entity.
+
+**P11.114 — the rule-209 adequacy test guarded its three references and not the bear.** A NaN bear
+falls through to the shallowest-replacement arm and takes the most favourable reference: F1 7.1
+against a locked 6.0. It is P4.5's guard landing on the favourable side, where nothing watched.
+
+### P8.20 settled from evidence that had been in the repo for four releases
+
+The row wrote its own settling condition and was carried SERIOUS as unverifiable, because
+`data.sec.gov` is refused here and, it said, no split fixture ships anywhere. **The fixtures that
+answer it shipped in v65**, committed by a sibling row of the same pass. Driving the reader over
+all seven shipped filers: **ODFL returns 8 rows for 3 real splits**, its 2020 three-for-two tagged
+under four context ends, the cumulative product 34.171875 against a true 6.75. Severity moved to
+BLOCKING, **claim left verbatim**. Nothing re-asked the question when the evidence arrived — and
+this file was still listing the row as unresolvable in this environment. **A blocked row is a
+claim about the environment, and an environment changes.**
+
+### Found BY the fixing — five rows, none dropped
+
+**P11.144** (the integrity check derives every field's tick from the finest print in the whole
+payload; registered rather than absorbed into P11.127, because closing it changes P8.18's tick
+model), **P11.145** (the pinned filing-source module defines no coded raise class at all, so ~30
+raise sites reach the Handler as unclassified — including the two this pass added, named so the
+count is honest rather than flattering), **P11.146** (an alignment fixture passing *because of*
+P11.120 — the third instance in this register of a shipped test asserting the defective behaviour
+rather than the rule), **P11.147** and **P11.148**.
+
+### Carried, with the next step named so pass 18 does not re-derive it
+
+**P11.124** is the one that matters, and it is **reserved to the owner with the cost measured
+rather than estimated**. The strict repair was implemented and works; it breaks **21 assertions
+across seven certified reproductions**, and two are unconstructible under it — P11.51's short leg
+asserts that a 1.9-year load admits an episode, and under the repair a 1.9-year load can detect
+none; P10.18's sawtooth is 313 days and its whole claim is 18 blind exclusions, which become 0.
+Rewriting seven certified reproductions to carry two years of lead-in is a change to the **corpus**,
+not to a defect. The attempt was reverted in full and the module is byte-identical to its v77
+state, verified by comparison against the v77 commit. **The question is: may an episode ever be
+published off a load that does not span the trailing-high window, and must every drawdowns fixture
+therefore carry two years of lead-in?** The other four are **P11.144**, **P11.145**, **P11.147**
+and **P11.148**.
+
+**Nothing on the section-5 owner-reserved list was decided.**
+
+### Close
+
+Pass 17 is **NOT CLEAN**, on two conditions of four: **+5 net new OPEN rows** (131 → 136) and the
+manifest against v77 says **CHANGED** — 24 paths, which is this pass's work and nothing else, with
+both manifests 82 lines and 4,386 bytes rather than 0 (P11.81). `release.sh v78 .` succeeded at
+sha256 `a8233f159791109c`, reproducible, and `shipcheck.sh` passes — 83 files + 9 directories = 92
+entries, identical on both sides. Suites: **1,646 checks across eleven files**, up from 1,478 at
+v77, all green with the network blocked — 93 + 143 + 130 + 271 + 54 + 27 + 141 + 43 + 97 + 350 +
+297, summed rather than asserted, which is P11.103's lesson applied to the line that records it.
+C0's correspondence is **21 floors against 21 declared denominator keys**, up from 20 and 20, and
+it is now **derived from the module's own source inside the suite** rather than checked by hand.
+
+**THE LOCK IS RELEASED HERE, AS A STEP.** This pass landed once.
+
+**THE ROTATION IS SPENT — L8 was the last lens.** Pass 18 starts it over at **L1 · arithmetic and
+units**, first run in pass 5. The terminator is unchanged and is now the only thing that can end
+the loop: two consecutive CLEAN passes under different lenses.

@@ -1,6 +1,100 @@
 # v17 — 2026-08-25 — The owner-delivery build (ADBE session; owner-set preferences)
 
 
+## v78 — 2026-09-09 · Stop reading. Execute.
+
+**Pass 17, lens L8 — live fire, the last unused lens of the rotation.** The lens says stop reading
+and execute: drive the whole chain end to end on the shipped fixtures with no network, drive every
+public callable at least once, call twice and compare. Five auditors over disjoint file groups
+returned **35 confirmed defects**, every one reproduced by running the shipped code before it was
+written down, from a corpus sixteen reading passes had already been over.
+
+**Negative control run FIRST**, against `stock-analysis-v77.skill`: **PASS** -- C10 named Kenneth
+French removed from the registry, C14 named OPEN row P6.14 deleted. Both planted losses caught by
+name.
+
+### What the lens found that reading could not
+
+The recurring shape is **a callable no suite has ever driven**. The auditors reported the
+denominator as well as the haul: 25 of 25 callables in one module, 19 of 19 in another, 49 of 49
+in a third, 41 mandated call forms executed as written, 23 of 25 worked examples reproduced from
+the calls that publish them. Five callables in the primitives and consensus modules have zero
+direct coverage in any shipped suite; two more, pinned for discrete quarterly cash flow and for
+the IFRS capex fallback, are named by zero assertions across all eleven suites and carried zero
+register rows.
+
+### The four BLOCKING rows
+
+**P11.138 -- the price-blind wall fails open when C12b's watched-name list loses an entry.**
+Measured by construction: one contaminating line appended to a Phase-0 mandated read fails the
+build with the name declared, and with the identical line still standing and one entry taken out
+of the list the whole consistency gate reports zero failures. C0 cannot report the vacuity,
+because the denominator the limb declares is the character count of what it opened rather than
+the number of names it watches -- P8.60's shape at the one check that was never extended. C11
+cannot see it either, and not for P11.69's reason: the list is built by a call, and the
+registry-key walker reads only literal containers. Closed by declaring the denominator that
+already existed. What C12b checks is unchanged: widening a gate check's scope is a decision C0
+must be told about in the same breath, and it is reserved on P10.41 and P10.42.
+
+**P11.120 -- the treasury coverage gate did not run on a cold cache.** The verdict was computed
+only where a cached payload already existed, so the first run in any fresh session fetched and
+served a short month with no coverage test at all. Identical bytes, identical as-of, opposite
+verdicts: run one returned a risk-free print 24 days stale, runs two and three raised. The
+default cache root is a temp directory, so in a fresh container every run is run one. Closed by
+taking the verdict from the bytes served, after the fetch -- with no mtime anywhere, which is the
+owner's P11.79 principle.
+
+**P11.121 -- the sole pinned source for activism keyed latest-per-filer on the transmitting
+agent.** Two 13D/G holders sharing an EDGAR filing agent collapsed and one was deleted with no
+raise and no receipt; on the measured window the one deleted was the activist. The repo's own
+shipped evidence proves the premise: 5 of 11 accession prefixes in the harvest fixtures differ
+from the filing entity, and one agent prefix is shared by three subjects in that small set alone.
+
+**P11.114 -- the rule-209 adequacy test guarded its three references and not the bear.** A NaN
+bear compares False against all three comparisons and falls through to the shallowest-replacement
+arm, taking the most favourable reference: F1 7.1 against a locked 6.0. It is P4.5's guard landing
+on the favourable side.
+
+### P8.20 is settled, from evidence that shipped four releases ago
+
+The row wrote its own settling condition -- count the split rows one filer returns per split, and
+if more than one, this is BLOCKING -- and was carried as unverifiable because the SEC host is
+refused here and, it said, no split fixture ships anywhere. The v65 companyfacts fixtures contain
+both filers the row names. ODFL returns 8 rows for 3 real splits, its 2020 three-for-two tagged
+under four context ends; the cumulative product applied to the oldest fact is 34.171875 against a
+true 6.75. Severity moved to BLOCKING, claim left verbatim. **Nothing re-asked the question when
+the evidence arrived**, and `LOOP-STATE.md` still listed the row as unresolvable in this
+environment.
+
+### Found by the fixing
+
+Three rows no audit could have reached, because each appeared only once a fix was standing:
+**P11.144** (the integrity check derives every field's tick from the finest print in the whole
+payload, which is wrong for a genuinely mixed-precision record -- registered rather than absorbed,
+because closing it changes P8.18's tick model), **P11.145** (the pinned filing-source module
+defines no coded raise class at all, so about thirty raise sites reach the Handler as
+unclassified), and **P11.146** (an alignment fixture that was passing *because of* P11.120 -- the
+third instance in this register of a shipped test asserting the defective behaviour rather than
+the rule). Two more came out of the fixers' own reports and are registered rather than dropped:
+**P11.147** and **P11.148**.
+
+### Carried, each with its next step named
+
+**P11.124** -- the strict repair was implemented and measured, not estimated: it breaks 21
+assertions across seven certified reproductions, and two of them are unconstructible under it (a
+1.9-year load can detect no episode at all; a 313-day sawtooth loses all 18 of its blind
+exclusions). Rewriting seven certified reproductions to carry two years of lead-in is a change to
+the corpus, not to a defect. The attempt was reverted in full and the module is byte-identical to
+its v77 state. **P11.144**, **P11.145**, **P11.147**, **P11.148** as above.
+
+### Close
+
+Found 35 (30 by the audit, 5 by the fixing) · fixed 30 · carried 5. Suites: **1,646 checks across
+eleven files**, up from 1,478 at v77, all green with the network blocked -- 93 + 143 + 130 + 271 +
+54 + 27 + 141 + 43 + 97 + 350 + 297, summed rather than asserted. C0's correspondence is 21 floors
+against 21 declared denominator keys, up from 20 and 20, and it is now derived from the module's
+own source inside the suite rather than checked by hand.
+
 ## v77 — 2026-09-02 · The last fix is the most likely defect, and it was — twice
 
 **Pass 16, lens L7 — adversarial replay of the last pass.** The lens says to take the previous
