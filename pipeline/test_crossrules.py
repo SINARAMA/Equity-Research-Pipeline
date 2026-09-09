@@ -900,5 +900,80 @@ ok(_numbands and max(hi - lo for lo, hi in _numbands) <= 2
 _absent("references/scoring.md", "| Negative | 0–3 |", "P11.46",
         "a band three points wide under a placement convention written for a band one wide")
 
+print("\n-- v78 / P11.140: C13's phase-contradiction limb was DEAD CODE on all three routes")
+# THE MEASURED REPRO. A plan row carried eight keys and `phase` was not among them, so the
+# limb's lookup answered None on every row and the guard could not be entered. The limb's own
+# note describes the v60 contradiction it exists for — two mandated calls assigning ONE FIELD
+# OPPOSITE PHASES — and that contradiction, planted on the plan table, returned ZERO problems.
+# The surviving sibling limb fires only in the mirror direction, where the REGISTRY moves, so
+# the direction in which the PLAN TABLE moves was unwatched. And the receipt beside it counts
+# rows compared by the PROVIDER limb, so the dead sub-limb was invisible to C13's own vacuity
+# guard: a check that cannot fire, standing behind a count that says it ran.
+import receptivity as _R140
+_rows140 = _R140.plan("T", phase="post_lock", route="c")
+ok(all("phase" in _r for _r in _rows140)
+   and {_r["key"]: _r["phase"] for _r in _rows140}["multiple_percentile"] == "post_lock",
+   "P11.140 every plan row CARRIES the phase its table assigns it — the key C13 reads was not "
+   "on the row, which is why its guard was always false",
+   str([(x["key"], x.get("phase")) for x in _rows140]))
+_PHASEMSG140 = "ASSIGN ONE FIELD OPPOSITE PHASES"
+ok(not any(_PHASEMSG140 in p for p in X.check(verbose=False)),
+   "P11.140 and the shipped spec is CLEAN on it — the repair reports a contradiction, it does "
+   "not invent one")
+# THE PLANT, in the direction the limb was blind to: the plan table declares `short_interest`
+# post-lock while rule 220 pins it pre-lock. Route (c) first, then the route-(a)/(b) table.
+_save140c = _R140.REQUESTS["short_interest"]["phase"]
+try:
+    _R140.REQUESTS["short_interest"]["phase"] = "post_lock"
+    _pl140c = X.check(verbose=False)
+finally:
+    _R140.REQUESTS["short_interest"]["phase"] = _save140c
+ok(any(_PHASEMSG140 in p and "short_interest" in p and "route (c)" in p for p in _pl140c),
+   "P11.140 the exact v60 contradiction planted on ROUTE (c)'s plan table is caught and named — "
+   "it returned zero problems", str([p for p in _pl140c if "phase" in p])[:220])
+_save140a = _R140.ROUTE_A_REQUESTS["short_interest"]["phase"]
+try:
+    _R140.ROUTE_A_REQUESTS["short_interest"]["phase"] = "post_lock"
+    _pl140a = X.check(verbose=False)
+finally:
+    _R140.ROUTE_A_REQUESTS["short_interest"]["phase"] = _save140a
+ok(any(_PHASEMSG140 in p and "route (a)" in p for p in _pl140a)
+   and any(_PHASEMSG140 in p and "route (b)" in p for p in _pl140a),
+   "P11.140 and on the OTHER route table too — the same contradiction planted on the second "
+   "route also returned zero, so this was not one route's blind spot",
+   str([p for p in _pl140a if _PHASEMSG140 in p])[:220])
+ok(X.check(verbose=False) == [],
+   "P11.140 and the spec is clean again once the plant is withdrawn — the fixture restores the "
+   "table it mutated, so no later assertion in this file is judging a planted corpus")
+
+print("\n-- v78 / P11.142: C13's vacuity floors are PINNED, not merely satisfied")
+# THE GUARD THAT GUARDS EVERY OTHER GUARD HAD NO REGRESSION TEST OF ITS OWN. Measured over 14
+# mutations of gate and floor constants against all five relevant suites: five floors could be
+# set to ZERO with every suite still green, three of them C13's, including the pre-lock floor
+# P11.54 exists for. C11 tracks dict KEYS and never VALUES, so a floor lowered to zero is
+# invisible to the gate as well as to the suites. The suites asserted that the floors HOLD on the
+# shipped corpus and none asserted what the floors ARE.
+# EACH NUMBER IS TODAY'S MEASURED VALUE and the comparison RATCHETS: a floor may be raised as the
+# spec grows and may never be lowered, which is the shape `C14 prose rows named by a C1 entry`
+# already uses. Lowering one to zero fails here by name.
+_FLOOR142 = {"plan rows compared against a pin": 9,
+             "pre-lock fields checked": 20,
+             "dependency pairs compared": 2,
+             "certified pages checked": 5,
+             "certified slugs checked": 5,
+             "governed quantities compared": 10,
+             "corpus quantity statements compared": 40}
+ok(set(X.FLOORS) == set(_FLOOR142),
+   "P11.142 C13 declares exactly the seven floors this check pins — a floor added with no line "
+   "here, or one taken out, is reported rather than absorbed",
+   f"module={sorted(X.FLOORS)} pinned={sorted(_FLOOR142)}")
+for _k142 in sorted(_FLOOR142):
+    # INDEXED behind the set comparison above, never a defaulted lookup: an absent floor is the
+    # defect this check exists for and must read as a failed assertion.
+    _got142 = X.FLOORS[_k142] if _k142 in X.FLOORS else None
+    ok(_got142 is not None and _got142 >= _FLOOR142[_k142],
+       f"P11.142 C13's floor for {_k142!r} is {_FLOOR142[_k142]} and RATCHETS — it could be set "
+       f"to 0 with all eleven suites green", f"got {_got142}")
+
 print(f"\n  test_crossrules: {P}/{P+F}")
 sys.exit(1 if F else 0)
