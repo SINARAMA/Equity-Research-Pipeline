@@ -3791,7 +3791,9 @@ print("\n-- v78 / P11.142: the vacuity floors are PINNED, not merely satisfied")
 # C11 tracks dict KEYS and never VALUES, so a floor quietly lowered to zero is invisible to the
 # gate as well as to the suites; that is the mechanism behind P11.141 and the reason P11.54 had
 # to be found by hand. The suites asserted that the floors HOLD on the shipped corpus and none
-# asserted what the floors ARE.
+# asserted what the floors ARE. Re-measured here: with `C12 runtime chars` and `C14 defects
+# tracked` both set to 0 in the packaged module, the stashed suite returned 308/310 — the two
+# failures being P11.141's widening and neither of them the zeroed floors.
 # EACH NUMBER IS TODAY'S MEASURED VALUE and the comparison RATCHETS: a floor may be raised in the
 # pass that earns the raise and may never be lowered, which is the shape `C14 prose rows named by
 # a C1 entry` already uses. C13's seven are pinned in pipeline/test_crossrules.py, one check per
