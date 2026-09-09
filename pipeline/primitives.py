@@ -920,8 +920,8 @@ def ebit_series(facts, latest_period=None, net_interest_sign=None, *, as_of=None
             # returned the bridge the moment the reported branch failed for any reason, and
             # never once compared it against a tagged operating result even where one was in
             # the payload — measured, 1140.0 published against a reported 1540.0 for the same
-            # year, -26.0%, on the same order as the 8.8-63.1% PPG errors annual_tag_
-            # discontinued() says disqualify this bridge outright. That function states this
+            # year, -26.0%, the same order as the 8.8-63.1% PPG errors that
+            # annual_tag_discontinued() says disqualify this bridge outright. It states this
             # module's standing rule in full: a bridge that cannot reproduce the years where
             # BOTH sides exist may not be used for the years where only one does — certify on
             # the overlap or refuse. So where the issuer tagged an operating result over three
@@ -996,10 +996,10 @@ def ebit_series(facts, latest_period=None, net_interest_sign=None, *, as_of=None
                               f"against a tagged operating result",
                         tags=[pt, it], stitch=None)
         # `try: tagged = stitch(...) except SourcingRaise: tagged = {}` STOOD HERE (v78 /
-        # P11.129). The swallow is gone with it: `tagged` is read once at the head of this
-        # handler, where the reported branch's own code says whether a tagged series exists,
-        # and the gross branch above certifies against the same object rather than against
-        # nothing at all.
+        # P11.129), and the swallow it carried stood with it. `tagged` is read once at the
+        # head of this handler, where the reported branch's own code says whether a tagged
+        # series exists, and the gross branch above certifies against that same object rather
+        # than against nothing at all.
         ok_p, worst_p, n_ov = certify_annual_bridge(tagged, plus)
         ok_m, worst_m, _ = certify_annual_bridge(tagged, minus)
         if ok_p or ok_m:

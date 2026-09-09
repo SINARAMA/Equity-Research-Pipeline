@@ -158,7 +158,18 @@ def plan(ticker, phase="post_lock", route="c", as_of=None):
     for key, r in table.items():
         if r["phase"] == "post_lock" and phase == "pre_lock":
             continue
+        # v78 / P11.140 · `phase` WAS NOT ON THE ROW, AND C13'S PHASE-CONTRADICTION LIMB READS
+        # IT. A plan row carried eight keys and the phase this table assigns each request was not
+        # among them, so `crossrules.check`'s lookup answered None on every row and the guard
+        # written for "two mandated calls assign one field opposite phases" — the exact v60
+        # contradiction, `short_interest` planned pre-lock against a post-lock pin — was never
+        # entered on any of the three routes. Measured: the contradiction planted on the plan
+        # table and C13 returned ZERO problems, and planted on the other route, zero again; the
+        # surviving sibling limb fires only in the mirror direction, where the REGISTRY moves.
+        # The phase is the table's own, indexed and not defaulted, so a request row that declares
+        # no phase is a broken table rather than a row that quietly opts out of the comparison.
         out.append(dict(key=key, toolkit=r["toolkit"], tool=r["tool"], route=route,
+                        phase=r["phase"],
                         arguments=r["args"](ticker), closes=r["closes"], as_of=asof,
                         bound=(f"the vendor window ends NOW; the reader TRUNCATES at {asof} — "
                                f"pass as_of={asof!r} to the `read_*` that consumes this row"
@@ -414,7 +425,30 @@ def read_revisions(estimates_payload, as_of=None):
                     "read_revisions selects the fiscal-year row BY DATE, so the as-of date "
                     "selects the reading. Defaulting to the wall clock is how a backtest reads "
                     "its own future — pass the analysis date.")
-    asof = str(as_of)
+    # v78 / P11.139 · THIS WAS THE ONE READER IN THE MODULE THAT SKIPPED ITS OWN DATE VALIDATOR.
+    # `str(as_of)` accepted anything the caller handed it, and every filter here is a STRING
+    # comparison — which is the hazard `_asof`'s own message names. Measured on the real GOOGL
+    # cache: as_of='2026-8-30' selected fiscal year 2027-12-31 and returned breadth 0.4667
+    # against the correct 1.0 at '2026-08-30', because the unpadded month sorts after the padded
+    # end of every month. That is the identical wrong number this function's own docstring
+    # records as the defect it was written to fix — reading position zero as current gave that
+    # name 0.47 where the current-year row says 1.00 — so the repaired defect was reachable
+    # again through the date. Both sibling readers already route their as-of through `_asof`;
+    # this one now does too, and the P4.3 refusal above is kept ahead of it because its message
+    # is about the WALL CLOCK, which is a different mistake from a malformed date.
+    asof = _asof(as_of, "read_revisions")
+    # v78 / P11.139, second limb. The payload's own dates were taken on trust, so a fiscal-year
+    # row carrying '2026-1-31' — a year that ENDED SEVEN MONTHS BEFORE the as-of — sorted before
+    # the true year end and was selected as the year CONTAINING it, giving that same wrong
+    # reading from the other side. `read_short_interest` raises `no_settlement_date` and
+    # `_closes` raises `undated_series` on exactly this; this reader raised nothing.
+    undated = [r for r in fy if not _ISO_DATE.match(str(r["date"]))]
+    if undated:
+        raise Raise("no_fy_date",
+                    f"{len(undated)} of {len(fy)} fiscal-year rows carry no ISO date "
+                    f"(first: {undated[0]['date']!r}). The row is SELECTED BY DATE by a string "
+                    f"comparison against the as-of, so an unpadded date is chosen as the year "
+                    f"containing a date months after it ended — fix the parse or report this.")
     future = sorted((r for r in fy if str(r["date"]) >= asof), key=lambda r: str(r["date"]))
     if not future:
         raise Raise("fy_rows_stale",
@@ -423,8 +457,26 @@ def read_revisions(estimates_payload, as_of=None):
     row = future[0]                      # the FY CONTAINING as_of == the earliest not-yet-ended
 
     def _n(k):
+        # v78 / P11.143 · THE CAST GUARDED ONLY THE ABSENT AND EMPTY CASES, so an unparsable
+        # vendor cell escaped as a bare ValueError with a code of None, where both sibling
+        # readers raise coded refusals. Measured on the real GOOGL cache with one field made
+        # unparsable at a time: a revision count of 'N/A', an estimate average of the string
+        # 'None' and an analyst count of '--' each gave `ValueError` with `getattr(e, 'code',
+        # None)` reading None, so `interventions.Handler` had nothing to route on and this
+        # module's stated contract — report the code and stop — was not met. It is the family
+        # the sourcing layer closed for itself in P9.50. The refusal names the key AND the value,
+        # because a caller looking at a vendor payload needs to know which cell to go and read.
         v = row.get(k)
-        return None if v in (None, "") else float(v)
+        if v in (None, ""):
+            return None
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            raise Raise("unreadable_estimate_cell",
+                        f"row {row['date']} carries {k}={v!r}, which is not a number. "
+                        f"EARNINGS_ESTIMATES cells feed breadth, the analyst count and the "
+                        f"30-day drift directly; a cell nobody can parse is not a zero and not "
+                        f"an absence — read the payload for that field or report this code.")
 
     up, down = _n("eps_estimate_revision_up_trailing_30_days"), \
                _n("eps_estimate_revision_down_trailing_30_days")

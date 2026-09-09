@@ -557,6 +557,27 @@ _P836_CALLS = {
     "beta_band":       lambda **kw: VM.beta_band(**_merge(
         dict(inp=INP, scen_base=SBASE, rf=RF, erp=ERP, beta=BETA, size=SIZE, illiq=ILLIQ), kw)),
     "rates":           lambda **kw: E.rates(**_merge(dict(rf=0.042, beta=1.10, erp=0.05), kw)),
+    # v78 / P11.116. FOUR ENTRY POINTS THAT THIS ENUMERATION HAD NEVER DRIVEN, because it binds
+    # by parameter NAME and none of their names were declared: rule 205's mandatory post-lock
+    # line names its four rates in English (oe_yield, growth, mult_change, net_buyback_yield)
+    # and intersected VM.RATE_PARAMS on NOTHING, so the check advertising discovery over both
+    # modules returned 28 pairs and contributed none for it while it took four decimal rates
+    # with no unit guard at all. bear_exit_multiple() intersected on nothing either (P11.119),
+    # Scenario's growth PATH on nothing (P11.118), and residual_income() on `r` alone while
+    # omega sat unguarded in the same call (P11.117). The names are declared with RATE_PARAMS
+    # now, which is what puts these four rows here: an entry point carrying a declared name
+    # with no entry in this dict FAILS the check, and that is the whole mechanism.
+    "Scenario":        lambda **kw: VM.Scenario(**_merge(
+        dict(rev0=1000.0, growth=[0.05]*5, opm=[0.12]*5, capex=[0.05]*5, da=[0.04]*5,
+             capex_pct=True, da_pct=True, term_opm=0.12), kw)),
+    "bear_exit_multiple": lambda **kw: VM.bear_exit_multiple(**_merge(
+        dict(current_fwd=12.5, warranted=12.0, own_trough_5y=8.0, eps_cut=0.25,
+             full_scale_cut=0.40), kw)),
+    "expected_return_decomposition": lambda **kw: VM.expected_return_decomposition(**_merge(
+        dict(oe_yield=0.05, growth=0.03, mult_change=0.0, net_buyback_yield=0.01), kw)),
+    "exit_multiples":  lambda **kw: E.exit_multiples(**_merge(
+        dict(current_mult=12.5, warranted=12.0, own_trough=8.0, eps_cut=0.25, full_scale=0.40,
+             c=1/3, pct75=16.0), kw)),
 }
 def _p8_36_targets():
     found = []
@@ -1485,61 +1506,95 @@ ok(holds(_p11_117),
    str(attempt(lambda: _ri117(60.0))[1])[:170])
 
 print("\n-- P11.118 · four paths over one explicit period, and three rails over one too")
-_I118 = VM.Inputs(r=0.10, g=0.02, shares=1000.0, net_cash=0.0, tax=0.25)
-def _S118(n, g, o, c, d, t):
-    return VM.Scenario(rev0=1000.0, growth=[g]*n, opm=[o]*n, capex=[c]*n, da=[d]*n,
-                       capex_pct=True, da_pct=True, term_opm=t)
-_MCK118 = dict(n=400, seed=7, locked_base=1.0, single_method_reason="fixture")
+# Built from the SHIPPED valuation fixture above (INP / SBASE / SBEAR / SBULL) with the four
+# paths re-stated at n years, so the numbers in the failure clause are this file's own base
+# cell and not a second fixture: _S118(5, ...) IS SBASE.
+def _S118(n, g, o, c, t):
+    return VM.Scenario(rev0=1000.0, growth=[g]*n, opm=[o]*n, capex=[c]*n, da=[0.035]*n,
+                       capex_pct=True, da_pct=True, term_opm=t, term_roic=0.0)
+_B118 = lambda n: _S118(n, 0.06, 0.14, 0.045, 0.14)
+_BE118 = lambda n: _S118(n, 0.02, 0.11, 0.055, 0.11)
+_BU118 = lambda n: _S118(n, 0.09, 0.17, 0.040, 0.17)
+_MCK118 = dict(n=400, seed=7, locked_base=1.6767450019187136, single_method_reason="fixture")
 def _p11_118():
-    ragged = lambda: VM.Scenario(rev0=1000.0, growth=[0.05]*5, opm=[0.12]*7, capex=[0.05]*7,
-                                 da=[0.04]*7, capex_pct=True, da_pct=True, term_opm=0.12)
-    # the three rails, each internally consistent, stating three different explicit periods:
-    # the arrangement that used to CRASH and the arrangement that used to truncate silently
-    crash = {"base": _S118(7, 0.05, 0.12, 0.05, 0.04, 0.12),
-             "bear": _S118(5, 0.02, 0.10, 0.06, 0.04, 0.10),
-             "bull": _S118(7, 0.08, 0.15, 0.045, 0.04, 0.15)}
-    quiet = {"base": _S118(5, 0.05, 0.12, 0.05, 0.04, 0.12),
-             "bear": _S118(7, 0.02, 0.10, 0.06, 0.04, 0.10),
-             "bull": _S118(5, 0.08, 0.15, 0.045, 0.04, 0.15)}
-    full = {"base": _S118(7, 0.05, 0.12, 0.05, 0.04, 0.12),
-            "bear": _S118(7, 0.02, 0.10, 0.06, 0.04, 0.10),
-            "bull": _S118(7, 0.08, 0.15, 0.045, 0.04, 0.15)}
+    ragged = lambda: VM.Scenario(rev0=1000.0, growth=[0.06]*5, opm=[0.14]*7, capex=[0.045]*7,
+                                 da=[0.035]*7, capex_pct=True, da_pct=True, term_opm=0.14,
+                                 term_roic=0.0)
+    # the three rails, each internally consistent, stating different explicit periods: the
+    # arrangement that used to CRASH and the arrangement that used to truncate silently
+    crash = {"base": _B118(7), "bear": _BE118(5), "bull": _BU118(7)}
+    quiet = {"base": _B118(5), "bear": _BE118(7), "bull": _BU118(5)}
+    full = {"base": _B118(7), "bear": _BE118(7), "bull": _BU118(7)}
     return (# the raise names all four lengths, because which one is odd is the caller's error
             raised(ragged, ValueError, "growth 5 years, opm 7, capex 7, da 7")
-            and raised(lambda: VM.Scenario(rev0=1000.0, growth=[0.05]*5, opm=[0.12]*5,
-                                           capex=[0.05]*4, da=[0.04]*5, term_opm=0.12),
+            and raised(lambda: VM.Scenario(rev0=1000.0, growth=[0.06]*5, opm=[0.14]*5,
+                                           capex=[0.045]*4, da=[0.035]*5, term_opm=0.14),
                        ValueError, "capex 4")
             # a scalar written for a path, and an explicit period of zero years
-            and raised(lambda: VM.Scenario(rev0=1000.0, growth=7.5, opm=[0.12]*5,
-                                           capex=[0.05]*5, da=[0.04]*5, term_opm=0.12),
+            and raised(lambda: VM.Scenario(rev0=1000.0, growth=7.5, opm=[0.14]*5,
+                                           capex=[0.045]*5, da=[0.035]*5, term_opm=0.14),
                        ValueError, "is not a PATH")
-            and raised(lambda: VM.Scenario(rev0=1000.0, term_opm=0.12), ValueError, "growth 0")
+            and raised(lambda: VM.Scenario(rev0=1000.0, term_opm=0.14), ValueError, "growth 0")
             # both mc() arrangements refuse BEFORE the draws, so neither the seed-dependent
             # IndexError nor the silently-moved quantile table can happen
-            and raised(lambda: VM.mc(_I118, crash, **_MCK118), ValueError, "different lengths")
-            and raised(lambda: VM.mc(_I118, quiet, **_MCK118), ValueError, "different lengths")
-            # and the well-formed cases are untouched, to the last digit
-            and abs(VM.dcf(_I118, _S118(5, 0.05, 0.12, 0.05, 0.04, 0.12))["ps"]
-                    - 1.076138) < 5e-7
-            and abs(VM.dcf(_I118, _S118(7, 0.05, 0.12, 0.05, 0.04, 0.12))["ps"]
-                    - 1.129786) < 5e-7
-            and len(VM.dcf(_I118, _S118(7, 0.05, 0.12, 0.05, 0.04, 0.12))["rows"]) == 7
-            and abs(VM.mc(_I118, full, **_MCK118)["p50"] - 1.152034) < 5e-7
-            and abs(VM.dcf(INP, SBASE)["ps"] - 2.43) < 5e-3)
+            and raised(lambda: VM.mc(INP, crash, **_MCK118), ValueError, "different lengths")
+            and raised(lambda: VM.mc(INP, quiet, **_MCK118), ValueError, "different lengths")
+            # and every well-formed case is untouched: the five-year fixture is SBASE itself
+            and abs(VM.dcf(INP, _B118(5))["ps"] - VM.dcf(INP, SBASE)["ps"]) < 1e-12
+            and abs(VM.dcf(INP, _B118(5))["ps"] - 1.676745) < 5e-7
+            and abs(VM.dcf(INP, _B118(7))["ps"] - 1.764422) < 5e-7
+            and len(VM.dcf(INP, _B118(7))["rows"]) == 7
+            and abs(VM.mc(INP, full, **_MCK118)["p50"] - 1.775691) < 5e-7)
 ok(holds(_p11_118),
    "P11.118  a Scenario whose four paths state different explicit periods RAISES, naming all "
    "four lengths, and mc() RAISES where the three rails state different ones — dcf() sizes "
    "the explicit period from len(s.growth) ALONE and silently discarded every year of margin, "
-   "capex and D&A beyond it: measured on rev0 1000 at r 0.10, a five-year growth path against "
-   "seven-year opm/capex/da paths gives 1.076138 per share over five rows where the "
-   "seven-year run gives 1.129786, 4.99% of the cell, with nothing in `rows` a reader could "
-   "compare against the Scenario they wrote. mc()'s blend is a zip and stopped at the shorter "
-   "rail: a five-year base against seven-year rails moved the mandatory rule-212 quantile "
-   "table p50 1.152034 -> 1.095815 (-4.88%) and p5 -2.53%, while a five-year BEAR against a "
-   "seven-year base died with a bare IndexError on the same inputs — the seed decided which. "
-   "Scenario validated term_opm and nothing about the four paths",
-   str(attempt(lambda: VM.Scenario(rev0=1000.0, growth=[0.05]*5, opm=[0.12]*7,
-                                   capex=[0.05]*7, da=[0.04]*7, term_opm=0.12))[1])[:170])
+   "capex and D&A beyond it: measured on the shipped fixture, a five-year growth path against "
+   "seven-year opm/capex/da paths gives 1.676745 per share over five rows where the seven-year "
+   "run gives 1.764422, 4.97% of the cell, with nothing in `rows` a reader could compare "
+   "against the Scenario they wrote. mc()'s blend is a zip and stopped at the shorter rail: a "
+   "five-year base and bull against a seven-year bear moved the mandatory rule-212 quantile "
+   "table p50 1.775691 -> 1.685249 (-5.09%) and p5 1.330947 -> 1.290050 (-3.07%), while a "
+   "five-year BEAR against a seven-year base died with a bare IndexError on the same inputs — "
+   "the seed decided which. Scenario validated term_opm and nothing about the four paths",
+   str(attempt(lambda: VM.Scenario(rev0=1000.0, growth=[0.06]*5, opm=[0.14]*7,
+                                   capex=[0.045]*7, da=[0.035]*7, term_opm=0.14))[1])[:170])
+
+print("\n-- P11.119 · an out-of-domain cut is REFUSED; the 40c bracket clamps only inside it")
+def _p11_119():
+    _b = lambda ec, fsc: VM.bear_exit_multiple(12.5, 12.0, 8.0, ec, fsc)
+    return (# the two measured percent readings, each of which returned a bear rail
+            raised(lambda: _b(0.25, 40.0), ValueError, "full_scale_cut")
+            and raised(lambda: _b(25.0, 0.40), ValueError, "eps_cut")
+            and raised(lambda: _b(-30.0, 0.40), ValueError, "eps_cut")
+            and raised(lambda: _b(1.2, 0.40), ValueError, "eps_cut")
+            and raised(lambda: _b(float("nan"), 0.40), ValueError, "eps_cut")
+            and raised(lambda: _b(0.25, float("nan")), ValueError, "full_scale_cut")
+            and raised(lambda: _b(0.25, -0.10), ValueError, "full_scale_cut")
+            # INSIDE the admissible domain the rule-40c bracket is untouched: 0.55 still
+            # clamps to 0.50 and 0.05 still clamps to 0.10 (P9.62's open question, not this
+            # row's), and P4.8's negative eps_cut still returns the ceiling
+            and abs(_b(0.25, 0.40) - 8.25) < 1e-9
+            and abs(_b(0.25, 0.55) - 9.00) < 1e-9
+            and abs(_b(0.25, 0.05) - 6.00) < 1e-9
+            and abs(VM.bear_exit_multiple(12.0, 15.0, 8.0, -0.30, 0.50) - 12.0) < 1e-9
+            and abs(VM.bear_exit_multiple(12.0, 15.0, 8.0, -1.0, 0.50) - 12.0) < 1e-9
+            # and the whole engine chain refuses too, where rule 40 reads these two inputs
+            and raised(lambda: E.run(INPUTS(full_scale=40.0)), ValueError, "full_scale_cut")
+            and raised(lambda: E.run(INPUTS(eps_cut=25.0)), ValueError, "eps_cut")
+            and E.run(INPUTS())["core"]["f1"] == 6.0)
+ok(holds(_p11_119),
+   "P11.119  bear_exit_multiple() RAISES on a cut outside its admissible domain instead of "
+   "clamping it in — the fail-open shape P4.10 names at the correlation site in this module: "
+   "the bracket did not stop an impossible quantity, it replaced it and carried on. Measured: "
+   "(12.5, 12.0, 8.0, 0.25, 0.40) gives a bear exit of 8.25 and the same call with "
+   "full_scale_cut = 40.0 gave 9.00, +9.1%, because min(0.50, max(0.10, 40.0)) moved it to "
+   "0.50; and eps_cut = 25.0 for 0.25 — an argument that was not checked at all — pinned the "
+   "bear at its floor, 6.00 against 8.25, minus 27.3%. Both are rule-209 bear-adequacy "
+   "inputs, so both move the reference the score is built against. The [0.10, 0.50] bracket "
+   "is a pinned 40c construction and still clamps everything inside the domain (0.55 -> 0.50, "
+   "0.05 -> 0.10), and P4.8's eps_cut = -0.30 still returns the 12.00 ceiling",
+   f"{attempt(lambda: VM.bear_exit_multiple(12.5, 12.0, 8.0, 0.25, 40.0))[1]}"[:170])
 
 print(f"\n  test_engine: {P}/{P+F}")
 sys.exit(1 if F else 0)

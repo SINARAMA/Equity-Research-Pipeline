@@ -177,9 +177,9 @@ class Scenario:
                 f"growth {_lens['growth']} years, opm {_lens['opm']}, capex {_lens['capex']}, "
                 f"da {_lens['da']}. dcf() sizes the explicit period from the GROWTH path alone "
                 f"and until v78 every year of the other three beyond it was silently discarded "
-                f"(1.076138 per share over five rows against 1.129786 over seven on the "
-                f"shipped fixture, 4.99%), while mc()'s blend zipped two rails to the shorter "
-                f"and moved the mandatory rule-212 quantile table p50 -4.88% on one "
+                f"(1.676745 per share over five rows against 1.764422 over seven on the "
+                f"shipped fixture, 4.97%), while mc()'s blend zipped two rails to the shorter "
+                f"and moved the mandatory rule-212 quantile table p50 -5.09% on one "
                 f"arrangement and raised a bare IndexError on another. State all four paths "
                 f"over the same years; an explicit period of zero years is not a DCF.")
 
@@ -248,10 +248,33 @@ def _assert_decimal_growth(name, x):
 # hand-written list of guarded call sites is exactly the artefact that let four of them
 # survive, so the parameter NAMES are declared here instead and pipeline/test_engine.py
 # enumerates every public entry point through inspect.signature rather than re-typing them.
+#
+# v78 / P11.116. THAT DECLARATION WAS ITSELF A HAND-WRITTEN LIST, AND THE ENUMERATION BUILT ON
+# IT WAS STRUCTURALLY BLIND TO EVERY ENTRY POINT THAT NAMES ITS RATES IN ENGLISH. The names
+# below were r, rf, erp, crp, size, illiq, kd_pretax, wacc, tax, g and g_term; rule 205's
+# mandatory post-lock line takes oe_yield, growth, mult_change and net_buyback_yield, so the
+# intersection with this set was EMPTY and the check that discovers entry points through
+# inspect.signature and then intersects against these names contributed ZERO pairs for it --
+# a floor of fifteen targets cannot detect an absence. It took four decimal rates with no
+# unit guard at all: measured, all-decimal inputs give 0.09, the growth term alone written as
+# a percent gives 3.06 -- a 306% expected return printed as rule 205's mandatory line -- and
+# all four as percent give 9.0. The eighth rate entry point in a module that had fixed the
+# same boundary at seven. The FRACTIONS are declared here on the same reasoning and in the
+# same pass: omega (P11.117) and the two cuts (P11.119) crossed this boundary unguarded too,
+# and residual_income() intersected this set on `r` alone while bear_exit_multiple()
+# intersected it on nothing, so neither was ever driven by the enumeration at the argument
+# that carried the defect. A name added to a signature but not to one of these sets is still
+# invisible here -- that is the residual limitation of binding by NAME -- but every parameter
+# that crosses the percent/decimal or the fraction boundary is now declared in one place
+# instead of in a report, and the check FAILS on any public entry point carrying one with no
+# coverage, which is how a new entry point gets covered.
 DECIMAL_RATE_PARAMS = frozenset({"r", "rf", "erp", "crp", "size", "illiq",
                                  "kd_pretax", "wacc", "tax"})
-DECIMAL_GROWTH_PARAMS = frozenset({"g", "g_term"})
-RATE_PARAMS = DECIMAL_RATE_PARAMS | DECIMAL_GROWTH_PARAMS
+DECIMAL_GROWTH_PARAMS = frozenset({"g", "g_term", "growth", "oe_yield",
+                                   "mult_change", "net_buyback_yield"})
+UNIT_FRACTION_PARAMS = frozenset({"omega", "eps_cut", "full_scale_cut", "full_scale",
+                                  "w_debt"})
+RATE_PARAMS = DECIMAL_RATE_PARAMS | DECIMAL_GROWTH_PARAMS | UNIT_FRACTION_PARAMS
 
 
 # ---------------------------------------------------------------- core DCF
@@ -915,13 +938,13 @@ def mc(inp: Inputs, scen: dict, corr: dict = None, n: int = 10000,
     # sequence -- so three rails stating explicit periods of different lengths produced a drawn
     # Scenario whose paths were truncated to whichever rail the draw happened to lean on. v78's
     # length identity inside Scenario cannot see this: each of the three rails is internally
-    # consistent, and it is the SET of them that is not one explicit period. Measured on
-    # Inputs(r=0.10, g=0.02, shares=1000, tax=0.25), n=400 seed=7, a seven-year base against a
-    # seven-year bull and a FIVE-year bear: the call died with a bare IndexError out of dcf(),
-    # because the growth path was mixed against the seven-year bull while the margin path was
-    # mixed against the five-year bear. The same three rails with the base cut to five years
-    # instead returned a full, clean rule-212 quantile table with p50 1.095815 against 1.152034
-    # (-4.88%) and p5 0.881795 against 0.904695 (-2.53%) -- so WHICH of the two happened was
+    # consistent, and it is the SET of them that is not one explicit period. Measured on the
+    # shipped engine fixture, n=400 seed=7, a seven-year base against a seven-year bull and a
+    # FIVE-year bear: the call died with a bare IndexError out of dcf(), because the growth
+    # path was mixed against the seven-year bull while the margin path was mixed against the
+    # five-year bear. A five-year base and bull against a seven-year bear instead returned a
+    # full, clean rule-212 quantile table with p50 1.685249 against 1.775691 (-5.09%) and p5
+    # 1.290050 against 1.330947 (-3.07%) -- so WHICH of the two happened was
     # decided by which rail each draw picked, i.e. by the seed: one seed truncated the
     # mandatory table silently and another crashed on the same inputs. Both are refused here,
     # before any draw, for the reason the correlation factorisation above is checked before any
@@ -933,7 +956,7 @@ def mc(inp: Inputs, scen: dict, corr: dict = None, n: int = 10000,
             f"{_rail_lens['base']} years, bear {_rail_lens['bear']}, bull {_rail_lens['bull']}. "
             f"Every draw interpolates the base cell against one rail path by path, and until "
             f"v78 that interpolation was a zip: it stopped at the shorter rail, truncating the "
-            f"drawn scenario silently (rule-212 p50 -4.88%, p5 -2.53% measured) on the "
+            f"drawn scenario silently (rule-212 p50 -5.09%, p5 -3.07% measured) on the "
             f"arrangements where the truncation was consistent and raising a bare IndexError "
             f"out of dcf() on the arrangements where it was not, with the seed deciding which. "
             f"Lock the three rails over the same explicit period.")
@@ -1015,6 +1038,27 @@ def expected_return_decomposition(oe_yield, growth, mult_change, net_buyback_yie
     """Mandatory post-lock line: E[r] ~ starting owner-earnings yield + growth
     + annualized multiple change + net buyback yield. Contradiction with the
     DCF is resolved in the memo, never averaged away."""
+    # v78 / P11.116. FOUR DECIMAL RATES, ZERO UNIT GUARDS, ON THE ONE LINE RULE 205 MAKES
+    # MANDATORY AFTER THE LOCK. Measured: (0.05, 0.03, 0.00, 0.01) gives a total of 0.09, the
+    # growth term alone written as a percent -- 3.0 for 0.03, the way every growth table prints
+    # it, and the same macro.py-to-here boundary P4.15 named -- gives 3.06, i.e. a 306%
+    # expected return printed as rule 205's line, and all four as percent give 9.0. This was
+    # the eighth rate entry point in a module that had already fixed the same boundary at seven
+    # (P4.15, P8.6), and it survived because the enumeration binds by parameter NAME and this
+    # function names its rates in English: the intersection with RATE_PARAMS was empty, so the
+    # check that exists to stop exactly this contributed no pairs for it. Both halves are
+    # closed -- these guards, and the names, which are declared with RATE_PARAMS above.
+    # _assert_decimal_growth is the right one of the three guards for all four terms and
+    # _assert_decimal_rate is the wrong one: every term here is SIGNED. A de-rating states a
+    # negative mult_change, a net issuer states a negative net_buyback_yield, and a company
+    # earning nothing states an oe_yield of zero, so a strictly-positive rate guard would
+    # refuse three admissible lines; what is not admissible is a term outside (-1, 1), which
+    # is a percent.
+    _assert_decimal_growth("expected_return_decomposition(): oe_yield", oe_yield)
+    _assert_decimal_growth("expected_return_decomposition(): growth", growth)
+    _assert_decimal_growth("expected_return_decomposition(): mult_change", mult_change)
+    _assert_decimal_growth("expected_return_decomposition(): net_buyback_yield",
+                           net_buyback_yield)
     total = oe_yield + growth + mult_change + net_buyback_yield
     return dict(oe_yield=oe_yield, growth=growth, mult_change=mult_change,
                 net_buyback=net_buyback_yield, total=total)
@@ -1101,6 +1145,41 @@ def bear_exit_multiple(current_fwd, warranted, own_trough_5y, eps_cut, full_scal
     """Rules 40-44: ceiling = min(current, warranted); floor = 0.75 x own 5-yr
     trough; position = ceiling - (ceiling-floor) * min(1, cut/full_scale);
     floor governs if floor > ceiling. full_scale_cut bracketed [0.10, 0.50]."""
+    # v78 / P11.119. BOTH CUTS WERE FAIL-OPEN, WHICH IS THE SHAPE P4.10 NAMES AT THE
+    # CORRELATION SITE IN THIS MODULE: the bracket did not STOP an impossible quantity, it
+    # REPLACED it and carried on. `full_scale_cut` went through min(0.50, max(0.10, ...)), so a
+    # percent written for a fraction was ABSORBED rather than refused -- measured
+    # bear_exit_multiple(12.5, 12.0, 8.0, 0.25, 0.40) = 8.25 against the same call with
+    # full_scale_cut = 40.0 giving 9.00, +9.1%, because the clamp moved 40.0 to 0.50 -- and
+    # `eps_cut` was not checked at all, so eps_cut = 25.0 for 0.25 pinned the bear at its
+    # floor, 6.00 against 8.25, minus 27.3%. Both are rule-209 bear-adequacy inputs, so both
+    # move the reference the score is built against. The admissible domain is stated first and
+    # the rule-40c bracket clamps only INSIDE it: a full-scale cut is a fraction of earnings
+    # (the [0.10, 0.50] bracket is a pinned 40c construction and is untouched -- 0.55 still
+    # clamps to 0.50, which is P9.62's open question and not this row's), and an EPS cut is a
+    # fraction of EPS in [-1, 1], negative where the bear case models EPS GROWTH. The negative
+    # end is deliberately kept: P4.8 pinned eps_cut = -0.30 -> the 12.00 ceiling and that
+    # clamp is unchanged. Refusing OUTSIDE [-1, 1] costs no expressiveness, which is why this
+    # boundary is safe to draw here: every eps_cut at or above the full-scale cut already
+    # saturates at min(1, ...) and returns the floor, and every negative one already returns
+    # the ceiling, so 25.0 and 1.0 were the SAME answer and only one of them is a fraction.
+    # This is NOT P9.62 -- that row asks which value the bracket should take where no
+    # qualifying episode exists, and this one is that a quantity outside the domain was moved
+    # into it instead of raising.
+    _assert_unit_fraction("bear_exit_multiple(): full_scale_cut", full_scale_cut,
+                          allow_one=True)
+    if (isinstance(eps_cut, bool) or not isinstance(eps_cut, (int, float))
+            or eps_cut != eps_cut or not -1.0 <= eps_cut <= 1.0):
+        raise ValueError(
+            f"bear_exit_multiple(): eps_cut = {eps_cut!r} is not a FRACTION of EPS "
+            f"(-1 <= eps_cut <= 1 is required; a 25% cut is 0.25, never 25, and a bear case "
+            f"modelling EPS GROWTH states a negative). Until v78 this argument was not checked "
+            f"at all and the position term min(1, max(0, eps_cut / full_scale_cut)) absorbed "
+            f"whatever arrived: eps_cut = 25.0 for 0.25 pinned the bear exit at its floor, "
+            f"6.00 against 8.25 on (12.5, 12.0, 8.0, ., 0.40) -- minus 27.3% on a rule-209 "
+            f"bear-adequacy input. Nothing is lost at this boundary: any cut at or above the "
+            f"full-scale cut already returns the floor and any negative one already returns "
+            f"the ceiling, so state the cut as a fraction.")
     ceiling = min(current_fwd, warranted)
     floor = 0.75 * own_trough_5y
     fsc = min(0.50, max(0.10, full_scale_cut))

@@ -351,24 +351,70 @@ def filing_files(cik, acc):
     return names
 
 def rfiles(cik, acc, pattern=None):
+    """[(HtmlFileName, LongName)] from FilingSummary.xml. RAISES on empty — never [] quietly.
+
+    v78 / P11.122. This returned [] on a FilingSummary that fetched clean and matched nothing,
+    which is indistinguishable from an empty render, and it did so in a pinned provider: the
+    discrete quarterly cash flow comes by year-to-date subtraction from these renders and the IFRS
+    capex fallback (data-sources.md:510) is REQUIRED to name the route it used, so an empty list
+    here reads downstream as "this filing has no cash-flow render" and the route is named for a
+    document nobody read. It violated the doctrine stated one screen above it in this same file,
+    at filing_files: index first, the regex as fallback, and RAISE on empty; never return [] quietly.
+    That doctrine was verified by the conformance report for the sibling and for the sibling only,
+    and both of these functions carried ZERO assertions across all eleven suites.
+    """
     p = _get(_accdir(cik, acc) + "/FilingSummary.xml", f"fs_{acc}.xml")
     x = _text(p); out = []
+    seen = []
     for rp in re.findall(r'<Report[^>]*>.*?</Report>', x, flags=re.S):
         ln = re.search(r'<LongName>(.*?)</LongName>', rp); hf = re.search(r'<HtmlFileName>(.*?)</HtmlFileName>', rp)
+        if ln:
+            seen.append(html.unescape(ln.group(1)))
         if ln and hf and (pattern is None or re.search(pattern, ln.group(1), flags=re.I)):
             out.append((hf.group(1), html.unescape(ln.group(1))))
+    # v78 / P11.122. The two empty cases are named apart, as damodaran_betas names its vintage miss
+    # apart from its pattern miss: a summary carrying NO named report at all is the document or the
+    # fetch, and a summary full of reports where the CALLER's pattern matched none is the pattern.
+    if not out:
+        raise RuntimeError(
+            f"rfiles({cik}, {acc}, {pattern!r}): FilingSummary.xml landed clean and "
+            + (f"carries NO <Report> with a <LongName> at all ({len(x)} bytes read)."
+               if not seen else
+               f"none of its {len(seen)} named reports matched the pattern. First names seen: "
+               f"{seen[:8]}.")
+            + f" This used to return [] — indistinguishable from an empty render — into the route "
+              f"that builds discrete quarters by YTD subtraction and the IFRS capex fallback, both "
+              f"CORE E and Q inputs. Widen the pattern DELIBERATELY, or read the filing by hand and "
+              f"record which render was used; an empty list is not 'this filing has no such report'.")
     return out
 
 def rfile_rows(cik, acc, rfile):
-    """Rows of an R-file render: [label, values...]. Stops at the first definition block ('X' rows)."""
+    """Rows of an R-file render: [label, values...]. Stops at the first definition block ('X' rows).
+
+    RAISES on empty (v78 / P11.122) — see rfiles above for why an empty list here is not data.
+    """
     p = _get(_accdir(cik, acc) + f"/{rfile}", f"{acc}_{rfile}")
     x = _text(p); rows = []
-    for r in re.findall(r'<tr[^>]*>(.*?)</tr>', x, flags=re.S):
+    trs = re.findall(r'<tr[^>]*>(.*?)</tr>', x, flags=re.S)
+    for r in trs:
         cells = [html.unescape(re.sub('<[^>]+>', '', c)).strip() for c in re.findall(r'<t[dh][^>]*>(.*?)</t[dh]>', r, flags=re.S)]
         if not cells: continue
         if cells[0] in ('X', '') and len(cells) == 1: break
         if cells[0].startswith('Definition') or cells[0].startswith('+ Details') or cells[0].startswith('Name:'): break
         rows.append([re.sub(r'\s+', ' ', c) for c in cells])
+    # v78 / P11.122. A NAMED R-file that renders no data row returned [], and the caller subtracting
+    # year-to-date columns to get a discrete quarter cannot tell that from a render with no numbers
+    # in it — it just produces no quarter, silently. The number of <tr> blocks actually seen is in
+    # the message, because "the file has no rows" and "every row was a definition row" are
+    # different documents and want different actions.
+    if not rows:
+        raise RuntimeError(
+            f"rfile_rows({cik}, {acc}, {rfile!r}): the R-file landed clean and yielded NO data row "
+            f"({len(trs)} <tr> block(s) seen, {len(x)} bytes read) — the render is empty, or every "
+            f"row before the first definition block was one. This used to return [] into the YTD "
+            f"subtraction that builds discrete quarterly cash flow, a CORE E and Q input, where an "
+            f"empty list reads as a quarter with no data rather than as a render nobody could parse. "
+            f"Name the R-file from rfiles() and read it, or record the quarter by hand.")
     return rows
 
 def _EXHIBIT_RANK(f):
@@ -637,12 +683,35 @@ def form4s(cik, since, as_of):
         # filing whose owner-name regex missed to the single string '?', so form4_summary's
         # distinct_buyers / distinct_sellers — a SCORED quantity — read 1 no matter how many
         # people transacted, and read it confidently.
-        m_owner = re.search(r'<rptOwnerName>(.*?)</rptOwnerName>', x)
-        if not m_owner:
+        # v78 / P11.123. THIS WAS `re.search`, ONE MATCH, AND THE FIRST NAME WAS STAMPED ON EVERY
+        # TRANSACTION IN THE FILING WHILE THE OTHER REPORTING OWNERS WERE DISCARDED. A joint Form 4
+        # — a director and their family trust, two co-filing funds, an officer and their LLC — is
+        # ordinary, and on a two-owner filing both transactions came back under the first owner,
+        # the second owner appeared NOWHERE in the return, and form4_summary read one distinct
+        # seller where the document declares two reporting persons. That is the harm P4.25 names,
+        # understating the scored distinct counts, at the sibling case P4.25 did not touch: P4.25
+        # covers the pattern MISSING and collapsing to a placeholder '?', this is the pattern
+        # MATCHING and the rest being discarded. Every Form 4 fixture in the corpus built a single
+        # reporting-owner block, so the joint shape was unconstructed.
+        # WHAT IS AND IS NOT DECIDED HERE: the full declared population is carried on the row as
+        # `owners`, so it is visible and countable. Whether a director and their own trust are ONE
+        # seller or TWO is a rulebook question reserved to the owner, so the counting rule in
+        # form4_summary is untouched and `owner` still carries the first declared reporting person
+        # exactly as before — the row states who else is on the filing rather than asserting a
+        # merge or a split nobody has ruled on.
+        owners = [html.unescape(n) for n in re.findall(r'<rptOwnerName>(.*?)</rptOwnerName>', x)]
+        if not owners:
             raise RuntimeError(f"form4s: no <rptOwnerName> in {s['acc']} ({files[0]}, filed {s['date']}). "
                                f"This used to become the owner '?', which merges every unnamed insider "
                                f"into one and understates distinct_buyers/distinct_sellers.")
-        name = m_owner.group(1)
+        name = owners[0]
+        # v78 / P11.123: the officer title and the director flag are read DOCUMENT-WIDE and stamped
+        # on every row, which on a joint filing attributes one person's title to another's
+        # transactions. That is left as it stands and is NOT repaired here: mapping a title to the
+        # owner it belongs to means parsing each <reportingOwner> block and deciding which owner a
+        # transaction belongs to, and WHICH OWNER TRANSACTED is exactly the question the SEC schema
+        # does not answer on a joint filing. The row now says how many people the title could
+        # belong to; it does not guess. Registered rather than guessed at.
         title = ', '.join(re.findall(r'<officerTitle>(.*?)</officerTitle>', x)) or ('director' if '<isDirector>1' in x or '<isDirector>true' in x else '')
         # v61 / P4.12. The 10b5-1 flag was ONE re.search over the whole document, stamped on every
         # transaction in it — on a Form 4 carrying two sales with aff10b5One 1 and 0, both came back
@@ -710,7 +779,13 @@ def form4s(cik, since, as_of):
                 else:
                     cause = (f"10b5-1 sale (adopted {adopted or 'date not in footnote'})" if plan
                              else 'discretionary sale')
-            out.append(dict(filed=s['date'], date=need('transactionDate'), owner=html.unescape(name), title=html.unescape(title), code=code, ad=ad,
+            # v78 / P11.123: `owner=html.unescape(name)` — the unescape moved up to where the owner
+            # list is built, so every declared name is unescaped once and by the same rule, and
+            # `owners` carries the whole declared population beside the first name. Applying it
+            # twice here would turn a filer whose name really contains '&amp;' into one that does
+            # not, so it is done once, at the read.
+            out.append(dict(filed=s['date'], date=need('transactionDate'), owner=name, owners=owners,
+                            title=html.unescape(title), code=code, ad=ad,
                             shares=need('transactionShares'), price=g('transactionPricePerShare'), post=g('sharesOwnedFollowingTransaction'),
                             own=g('directOrIndirectOwnership'), plan=plan, cause=cause, acc=s['acc']))
     return out
@@ -718,13 +793,24 @@ def form4s(cik, since, as_of):
 def form4_summary(txs):
     buyers = sorted({t['owner'] for t in txs if t['code'] == 'P'})
     sellers = sorted({t['owner'] for t in txs if t['code'] == 'S'})
+    # v78 / P11.123. distinct_buyers and distinct_sellers are UNCHANGED — they still count the
+    # first declared reporting person per transaction, because whether a director and their own
+    # trust are one seller or two is a rulebook question reserved to the owner and moving the count
+    # here would answer it in code. What was missing is that nobody could SEE the question: on a
+    # joint filing the other reporting owners were discarded before this function ran, so a reader
+    # comparing these counts against the filings had nothing to compare against. The declared
+    # population and the joint filings it comes from are stated beside the counts, so a count built
+    # on one convention is legible as such.
+    joint = sorted({t['acc'] for t in txs if len(t['owners']) > 1})
+    declared = sorted({n for t in txs for n in t['owners']})
     # v66 / P9.12: `planned` counted a stated 1 and read every other sale as not planned, which
     # buried the sales whose filing states NOTHING (plan is None). Those are the ones a reader has
     # to go and read, so they are counted separately instead of falling into the same silence.
     return dict(distinct_buyers=len(buyers), buyers=buyers, distinct_sellers=len(sellers), sellers=sellers,
                 withholding=sum(1 for t in txs if t['code'] == 'F'),
                 planned=sum(1 for t in txs if t['code'] == 'S' and t['plan'] is True),
-                plan_unstated=sum(1 for t in txs if t['code'] == 'S' and t['plan'] is None))
+                plan_unstated=sum(1 for t in txs if t['code'] == 'S' and t['plan'] is None),
+                reporting_persons=declared, declared_persons=len(declared), joint_filings=joint)
 
 # ------------------------------------------------------------------ 13D / 13G
 def _sched13_read(cik, s):

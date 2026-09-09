@@ -423,9 +423,23 @@ def _all_text(root):
 # P9.52-P9.55 among them. The label of an entry is its name in this module's vocabulary now,
 # so deleting one is a `CONTRADICTIONS.<label>` token vanishing and must be explained at the
 # site like any other loss.
+# v78 / P11.141: TWO MORE GATE TABLES STOOD OUTSIDE THIS TUPLE, so an entry could be taken out
+# of either with the entire gate green. `consistency.ENUMERATIONS` is C2's whole verdict and
+# `crossrules.GOVERNED_QUANTITIES` is limb 6's, and neither was named here — measured by
+# construction on the shipped tree: with C2's provenance-stamp entry cut, a WHOLE C2 CHECK, the
+# consistency gate reported zero failures, C13 zero problems and C11 zero problems; with the
+# ten-billion market-cap envelope floor cut out of the second, the same three reported zero.
+# Neither floor binds either: 13 governed quantities against a floor of 10, and a two-entry
+# enumeration table against a floor of 1 that P11.31's note deliberately holds at 1. C3b's
+# required-passage entry does not reach it either, because that guards the ANCHOR TEXT IN THE
+# CORPUS and not the entry that reads it, so the check vanishes while its guard reports clean.
+# Both are literal lists of tuples with a string label first, which is exactly the shape P11.52
+# taught the walker below to read, so both are seen the moment they are named — which is the
+# whole repair. This is the class OPEN row P11.69 records for a third table; unlike P11.138,
+# whose list is an `ast.Call` the walker cannot reach, these two ARE reachable by naming them.
 REGISTRY_DICTS = ("PROVIDERS", "REGISTRY", "COMPOSITES", "ROUTE_A_OVERRIDES",
                   "ROUTE_A_REQUESTS", "CERTIFIED_SLUGS", "SLUG_TRAPS", "REJECTED", "PAGE_MASKED",
-                  "CONTRADICTIONS", "DELETIONS")
+                  "CONTRADICTIONS", "DELETIONS", "ENUMERATIONS", "GOVERNED_QUANTITIES")
 
 
 def _parse(p, whose):

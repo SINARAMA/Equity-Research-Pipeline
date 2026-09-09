@@ -2656,5 +2656,124 @@ ok(_s121b is None and isinstance(_e121b, RuntimeError) and "NO FILER IDENTITY" i
 FIX["sub_320193.json"] = _SUB_SAVE
 
 
+# ---------------------------------------------------------------- P11.122 · the two silent []s
+print("\n-- v78 / P11.122 · rfiles and rfile_rows returned [] on a payload that matched nothing")
+# Both are PINNED providers — discrete quarterly cash flow comes by YTD subtraction from these
+# renders (data-sources.md:75) and the IFRS capex fallback is required to NAME the route it used
+# (data-sources.md:510) — and both carried ZERO assertions across all eleven suites, which is how a
+# silent [] survived in the one file whose own doctrine, one screen above them, reads "index first,
+# the regex as fallback, and RAISE on empty. Never return [] quietly."
+def _fsum(reports):
+    """A FilingSummary.xml. `reports` = [(HtmlFileName, LongName)]."""
+    return ('<?xml version="1.0"?><FilingSummary><MyReports>' + "".join(
+        f"<Report><HtmlFileName>{h}</HtmlFileName><LongName>{n}</LongName></Report>" for h, n in reports)
+        + "</MyReports></FilingSummary>")
+
+FIX["fs_9300-26-0001.xml"] = _fsum([("R2.htm", "0000002 - Statement - CONSOLIDATED BALANCE SHEETS"),
+                                    ("R7.htm", "0000007 - Statement - CONSOLIDATED STATEMENTS OF CASH FLOWS")])
+FIX["fs_9300-26-0002.xml"] = _fsum([])                       # landed clean, names nothing
+FIX["9300-26-0001_R7.htm"] = ("<html><body><table>"
+                              "<tr><th>CASH FLOWS</th><th>Six Months Ended</th></tr>"
+                              "<tr><td>Net cash provided by operating activities</td><td>1,234</td></tr>"
+                              "</table></body></html>")
+FIX["9300-26-0001_R9.htm"] = ("<html><body><table>"
+                              "<tr><td>Definition: the entity's policy for ...</td></tr>"
+                              "</table></body></html>")      # a named R-file with no data row
+_rf, _erf = call(lambda: E.rfiles(FIXCIK, "9300-26-0001", r"CASH FLOWS$"))
+ok(_erf is None and _rf == [("R7.htm", "0000007 - Statement - CONSOLIDATED STATEMENTS OF CASH FLOWS")],
+   "P11.122 (control) a pattern that MATCHES still returns exactly its report — the repair is a "
+   "raise on empty, not a change to what a match means", f"{_rf!r} {_erf!r}")
+_rf2, _erf2 = call(lambda: E.rfiles(FIXCIK, "9300-26-0001", r"SEGMENT REPORTING"))
+ok(_rf2 is None and isinstance(_erf2, RuntimeError)
+   and "none of its 2 named reports matched" in str(_erf2) and "SEGMENT REPORTING" in str(_erf2),
+   "P11.122 a FilingSummary that landed clean and matched NOTHING raises and names the pattern and "
+   "the reports it saw — it returned [], which is indistinguishable from an empty render, into the "
+   "IFRS capex fallback route that is required to name the route it used",
+   f"{_rf2!r} {type(_erf2).__name__ if _erf2 else None}: {str(_erf2)[:140]}")
+_rf3, _erf3 = call(lambda: E.rfiles(FIXCIK, "9300-26-0002", r"CASH FLOWS$"))
+ok(_rf3 is None and isinstance(_erf3, RuntimeError) and "NO <Report>" in str(_erf3),
+   "P11.122 and a summary carrying no named report at all is a DIFFERENT message from a pattern "
+   "miss — the document versus the caller, as damodaran_betas already separates its vintage miss "
+   "from its industry miss", f"{_rf3!r} {str(_erf3)[:140]}")
+_rr, _err = call(lambda: E.rfile_rows(FIXCIK, "9300-26-0001", "R7.htm"))
+ok(_err is None and _rr and _rr[0] == ["CASH FLOWS", "Six Months Ended"]
+   and _rr[1] == ["Net cash provided by operating activities", "1,234"],
+   "P11.122 (control) a render with data rows returns them unchanged", f"{_rr!r} {_err!r}")
+_rr2, _err2 = call(lambda: E.rfile_rows(FIXCIK, "9300-26-0001", "R9.htm"))
+ok(_rr2 is None and isinstance(_err2, RuntimeError) and "NO data row" in str(_err2)
+   and "<tr> block(s) seen" in str(_err2),
+   "P11.122 and a NAMED R-file that renders no data row raises, counting the <tr> blocks it saw — "
+   "it returned [] into the YTD subtraction that builds discrete quarterly cash flow, where an "
+   "empty list reads as a quarter with no data rather than as a render nobody could parse",
+   f"{_rr2!r} {type(_err2).__name__ if _err2 else None}: {str(_err2)[:140]}")
+
+
+# ---------------------------------------------------------------- P11.123 · the JOINT Form 4
+print("\n-- v78 / P11.123 · a joint Form 4 stamped the first reporting owner on every transaction")
+# Every Form 4 fixture in the corpus (_f4 above, and every use of it) builds a document with ONE
+# reporting-owner block, so the joint shape — a director and their family trust, two co-filing
+# funds, an officer and their LLC, all ordinary — was unconstructed, and the suite asserted the
+# distinct counts against a one-owner payload. It is constructed here.
+def _f4_joint(owners, txs):
+    """A Form 4 declaring SEVERAL <reportingOwner> blocks. `txs` = [(code, shares)]."""
+    body = "".join(
+        "<nonDerivativeTransaction>"
+        f"<transactionDate><value>2026-05-1{i}</value></transactionDate>"
+        f"<transactionCoding><transactionFormType>4</transactionFormType>"
+        f"<transactionCode>{c}</transactionCode><aff10b5One>0</aff10b5One></transactionCoding>"
+        f"<transactionAmounts><transactionShares><value>{sh}</value></transactionShares>"
+        "<transactionPricePerShare><value>10.00</value></transactionPricePerShare>"
+        "<transactionAcquiredDisposedCode><value>D</value></transactionAcquiredDisposedCode>"
+        "</transactionAmounts><postTransactionAmounts>"
+        "<sharesOwnedFollowingTransaction><value>5000</value></sharesOwnedFollowingTransaction>"
+        "</postTransactionAmounts><ownershipNature>"
+        "<directOrIndirectOwnership><value>D</value></directOrIndirectOwnership></ownershipNature>"
+        "</nonDerivativeTransaction>" for i, (c, sh) in enumerate(txs))
+    own = "".join(f"<reportingOwner><reportingOwnerId><rptOwnerName>{o}</rptOwnerName></reportingOwnerId>"
+                  "<reportingOwnerRelationship><officerTitle>EVP</officerTitle>"
+                  "</reportingOwnerRelationship></reportingOwner>" for o in owners)
+    return ('<?xml version="1.0"?><ownershipDocument>' + own +
+            "<nonDerivativeTable>" + body + "</nonDerivativeTable><footnotes></footnotes></ownershipDocument>")
+
+_OWN123 = ["MERIDIAN GAIL A", "MERIDIAN FAMILY TRUST"]
+FIX["9400-26-0001_f4.xml"] = _f4_joint(_OWN123, [("S", 4000), ("S", 6000)])
+FILES["9400-26-0001"] = ["9400-26-0001-index.htm", "f4.xml"]
+_use_sub(dict(form=["4"], filingDate=["2026-06-12"], accessionNumber=["9400-26-0001"],
+              primaryDocument=["f4.xml"], reportDate=["2026-06-11"], items=[""]))
+_t123, _e123 = call(lambda: E.form4s(FIXCIK, "2026-06-01", "2026-06-30"))
+_owners123 = [r["owners"] for r in (_t123 or []) if "owners" in r]
+ok(_e123 is None and len(_t123 or []) == 2 and _owners123 == [_OWN123, _OWN123],
+   "P11.123 EVERY ROW CARRIES THE FULL DECLARED POPULATION: the owner was ONE re.search and the "
+   "first name was stamped on every transaction while the other reporting owners were discarded, "
+   "so on a two-owner filing both transactions came back under the first owner and the second "
+   "owner appeared NOWHERE in the return",
+   f"{_e123!r} {[(r.get('owner'), sorted(r)) for r in (_t123 or [])]}")
+_seen123 = {n for r in (_t123 or []) if "owners" in r for n in r["owners"]}
+ok("MERIDIAN FAMILY TRUST" in _seen123,
+   "P11.123 and the second reporting person is IN the return — the trust on a director-and-trust "
+   "filing was invisible to every downstream reader, which is the P4.25 harm (understating the "
+   "scored distinct counts) at the sibling case P4.25 did not touch: P4.25 covers the pattern "
+   "MISSING and collapsing to '?', this is the pattern MATCHING and the rest being discarded",
+   f"{sorted(_seen123)}")
+_sum123, _es123 = call(lambda: E.form4_summary(_t123 or []))
+# read only where present: a summary that states none of this is a FAILED CHECK, never a KeyError
+# that aborts the file and prints no count (the _covers78 doctrine again).
+_pop123 = {k: _sum123[k] for k in ("declared_persons", "reporting_persons", "joint_filings")
+           if isinstance(_sum123, dict) and k in _sum123}
+ok(_es123 is None and _pop123 == dict(declared_persons=2, reporting_persons=sorted(_OWN123),
+                                      joint_filings=["9400-26-0001"]),
+   "P11.123 and the summary STATES the declared population and the filings it came from, so a "
+   "reader can compare the counts against the filings — the summary read one distinct seller "
+   "where the document declares two reporting persons, with nothing on the page saying so",
+   f"{_es123!r} {_pop123!r}")
+ok(_es123 is None and _sum123 is not None and _sum123["distinct_sellers"] == 1
+   and _sum123["sellers"] == ["MERIDIAN GAIL A"],
+   "P11.123 and the COUNTING RULE DOES NOT MOVE: whether a director and their own trust are one "
+   "seller or two is a rulebook question reserved to the owner, so distinct_sellers still counts "
+   "the first declared reporting person per transaction. The population is made visible; the rule "
+   "over it is not decided here", f"{_sum123 and (_sum123['distinct_sellers'], _sum123['sellers'])}")
+FIX["sub_320193.json"] = _SUB_SAVE
+
+
 print(f"\n  test_datalayer: {P}/{P+F}")
 sys.exit(1 if F else 0)

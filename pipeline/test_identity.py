@@ -1126,5 +1126,211 @@ check("P11.6 the paragraph both citations name by its OPENING WORDS is present i
       else "exit-plan paragraph not found")
 
 
+# =============================================================================
+# PASS 17 (v78) · five rows against pipeline/primitives.py. Every check below was
+# measured against the stashed original first: each one FAILS there and PASSES
+# here, which is the only reading that makes a fix a repair rather than a claim.
+# =============================================================================
+
+# ---- P11.125: one unit, read by all four readers of the per-share series ----------
+# per_share() filtered on ONE unit while per_share_normalized, per_share_convention_check
+# and per_share_or_raise's backstop each looped over `tags[tag]["units"].items()` and merged
+# every unit into one latest-filed-wins dict — so the PUBLISHED series could carry a period
+# the identity gate, which reads the single-unit view, structurally could not see.
+print("\nP11.125  the published per-share series and the identity gate read ONE unit")
+_P125_AS_OF = "2011-01-01"          # the as-of date at which ORLY's second unit is in scope
+_o_units = [t[_EPS]["units"] for t in _orly["facts"].values() if _EPS in t][0]
+check("P11.125 control · the shipped ORLY fixture really does carry diluted EPS in two units, "
+      "2 points in one and 121 in the other",
+      sorted((u, len(v)) for u, v in _o_units.items()) == [("USD/shares", 121), ("pure", 2)],
+      str({u: len(v) for u, v in _o_units.items()}))
+_ps125 = P.per_share(_orly, as_of=_P125_AS_OF)
+_k125, _n125 = _verdict(P.per_share_normalized, _orly, as_of=_P125_AS_OF)
+check("P11.125 the PUBLISHED series carries exactly the periods the identity gate reads — it "
+      "published 3 against the gate's 2, the extra period 2010-01-01..2010-06-30 arriving at "
+      "1.4 from the second unit",
+      _k125 == "value" and len(_ps125) == 2 and set(_n125["series"]) == set(_ps125),
+      (f"published {len(_n125['series'])} vs per_share {len(_ps125)}, extra "
+       f"{sorted(set(_n125['series']) - set(_ps125))}" if _k125 == "value" else f"{_k125}: {_n125}"))
+_k125c, _c125 = _verdict(P.per_share_convention_check, _orly, as_of=_P125_AS_OF)
+check("P11.125 the convention report counts the same 2 periods, not 3 — two units that "
+      "disagree ARE two conventions, which is this function's whole subject",
+      _k125c == "value" and _c125["periods_checked"] == 2
+      and _c125.get("unit_read") == "USD/shares",
+      (f"periods_checked {_c125['periods_checked']}, unit_read "
+       f"{_c125.get('unit_read', 'no unit_read in the receipt')}"
+       if _k125c == "value" else f"{_k125c}: {_c125}"))
+_k125r, _r125 = _verdict(P.per_share_or_raise, _orly, as_of=_P125_AS_OF)
+check("P11.125 and per_share_or_raise releases only what the identity gate verified (it "
+      "released 3 periods having verified 2, without raising)",
+      _k125r == "value" and len(_r125["series"]) == 2,
+      (f"released {len(_r125['series'])} period(s)" if _k125r == "value" else f"{_k125r}: {_r125}"))
+# The SHAPE, not the ticker: a tag carrying two units and neither of them the one asked for is
+# the question only the caller can answer, and P9.32 made stitch refuse exactly this.
+_p125b = _facts({_EPS: {"pure":      [("2025-01-01", "2025-12-31", 2.0)],
+                        "USD/share": [("2025-01-01", "2025-12-31", 30.0)]}})
+kind, r = _verdict(P.per_share_normalized, _p125b, as_of=SYN_AS_OF)
+check("P11.125 a per-share tag carrying two units, neither of them the one asked for, RAISES "
+      "tag.unit_ambiguous instead of merging them into one series",
+      kind == "raise" and r.code == "tag.unit_ambiguous",
+      (r.code if kind == "raise" else
+       f"{kind}: merged to {sorted(r['series'].values()) if kind == 'value' else r}"))
+kind, r = _verdict(P.per_share_normalized, _p125b, _EPS, "pure", as_of=SYN_AS_OF)
+check("P11.125 and a caller that NAMES the unit gets that unit's series — the parameter "
+      "per_share has always had, now on the reader that publishes",
+      kind == "value" and sorted(r["series"].values()) == [2.0],
+      (f"{sorted(r['series'].values())}" if kind == "value" else f"{kind}: {r}"))
+
+# ---- P11.128: the same-day restatement refusal, decided by the lattice not the array ----
+# The raise stood INSIDE the walk and compared against `out[k]`, the latest filing SEEN SO
+# FAR, so an ambiguous pair a later filing supersedes raised anyway when it happened to be
+# serialised first. Identical payload content, opposite verdicts, decided by array order.
+print("\nP11.128  a same-day restatement pair a later filing supersedes is superseded")
+_P128 = ("2022-01-01", "2022-12-31")
+_amb_a = (_P128[0], _P128[1], 1000.0, "2023-02-10")
+_amb_b = (_P128[0], _P128[1], 1100.0, "2023-02-10")   # same day, disagreeing
+_later = (_P128[0], _P128[1], 1200.0, "2026-02-10")   # the filing that supersedes both
+_early = (_P128[0], _P128[1], 900.0, "2020-02-10")
+
+
+def _p128(order):
+    """stitch over ONE period whose facts are presented in a stated order.
+    No fixture in the corpus permutes fact order, which is why nothing caught this."""
+    return _verdict(P.stitch, _facts({_REV: {"USD": list(order)}}), "revenue", as_of=SYN_AS_OF)
+
+
+_k1, _r1 = _p128([_amb_a, _amb_b, _later])
+_k2, _r2 = _p128([_amb_a, _later, _amb_b])
+check("P11.128 both serialisation orders return the superseding 1200.0 — presenting the "
+      "ambiguous pair first used to RAISE asof.restatement_ambiguous and refuse the filer's "
+      "whole series for nothing present in the data",
+      _k1 == "value" and _k2 == "value" and _r1["series"][_P128] == 1200.0
+      and _r2["series"][_P128] == 1200.0,
+      f"pair-first {_k1}:{_r1['series'][_P128] if _k1 == 'value' else _r1.code} · "
+      f"pair-split {_k2}:{_r2['series'][_P128] if _k2 == 'value' else _r2.code}")
+for _order, _lbl in (([_amb_a, _amb_b, _early], "pair serialised first"),
+                     ([_early, _amb_a, _amb_b], "pair serialised last")):
+    kind, r = _p128(_order)
+    check(f"P11.128 and a same-day disagreement standing at the TOP of the lattice still "
+          f"RAISES, {_lbl} — the refusal is kept, its trigger is the maximum filed date",
+          kind == "raise" and r.code == "asof.restatement_ambiguous",
+          (r.code if kind == "raise" else f"{kind}: {r['series'][_P128] if kind == 'value' else r}"))
+
+# ---- P11.129: ebit_series answers only the raises the derivation is defined for ----
+# `except SourcingRaise` with no code test answered EVERY refusal with the pretax+interest
+# bridge, the gross branch never certified against a tagged operating result even where one
+# was in the payload, and the derived series ran no staleness gate at all.
+print("\nP11.129  the derived EBIT bridge is gated on the code, on certification and on staleness")
+_OI, _IE = "OperatingIncomeLoss", "InterestExpense"
+_Y129 = [(f"{y}-01-01", f"{y}-12-31") for y in range(2018, 2027)]
+_BRIDGE = {_PT: {"USD": [(s, e, 1000.0) for s, e in _Y129]},
+           _IE: {"USD": [(s, e, 140.0) for s, e in _Y129]}}       # bridges to 1140.0
+p129a = _facts(dict(_BRIDGE, **{_OI: {"USD":        [(s, e, 1540.0) for s, e in _Y129],
+                                      "USD/shares": [(s, e, 3.1) for s, e in _Y129]}}))
+kind, r = _verdict(P.ebit_series, p129a, "2026-12-31", as_of=SYN_AS_OF)
+check("P11.129 a tag.unit_ambiguous from the reported branch is REPORTED, not answered with "
+      "the bridge — the reported operating income is 1540.0 and it published 1140.0, -26.0%, "
+      "certification not performed",
+      kind == "raise" and r.code == "tag.unit_ambiguous",
+      (r.code if kind == "raise" else
+       f"{kind}: {r['series'][_Y129[-1]] if kind == 'value' else r} basis "
+       f"{r.get('basis') if kind == 'value' else ''}"))
+# The PPG shape: the annual tag was discontinued in 2022, so the reported branch fails on
+# staleness and the derivation runs — with five tagged years sitting there to certify against.
+p129b = _facts(dict(_BRIDGE, **{_OI: {"USD": [(s, e, 1540.0) for s, e in _Y129[:5]]}}))
+kind, r = _verdict(P.ebit_series, p129b, "2026-12-31", as_of=SYN_AS_OF)
+check("P11.129 the GROSS bridge is certified against the issuer's own tagged operating result "
+      "wherever one exists, and a 26.0% miss REFUSES with a code (it was published)",
+      kind == "raise" and r.code == "ebit.gross_bridge_uncertified",
+      (r.code if kind == "raise" else
+       f"{kind}: published {r['series'][_Y129[-1]] if kind == 'value' else r} against a "
+       f"tagged 1540.0, basis {r.get('basis') if kind == 'value' else ''}"))
+p129c = _facts(dict(_BRIDGE, **{_OI: {"USD": [(s, e, 1140.0) for s, e in _Y129[:5]]}}))
+kind, r = _verdict(P.ebit_series, p129c, "2026-12-31", as_of=SYN_AS_OF)
+check("P11.129 a bridge that DOES reproduce the tagged years is returned, stamped CERTIFIED "
+      "with the overlap it was certified on — it used to be stamped neither way",
+      kind == "value" and r["series"][_Y129[-1]] == 1140.0 and "CERTIFIED" in r["basis"]
+      and r.get("certified", {}).get("overlap") == 5,
+      (r["basis"] if kind == "value" else f"{kind}: {r}"))
+# Limb two: the derivation stops in 2018 and the filer's own facts run to 2026.
+p129d = _facts({_PT: {"USD": [(s, e, 1000.0) for s, e in _Y129[:1]]},
+                _IE: {"USD": [(s, e, 140.0) for s, e in _Y129[:1]]},
+                _REV: {"USD": [(s, e, 9000.0) for s, e in _Y129]}})
+kind, r = _verdict(P.ebit_series, p129d, as_of=SYN_AS_OF)
+check("P11.129 a DERIVED series stopping eight years before the filer's own latest reported "
+      "period raises tag.series_stale — the gate the reported branch has always run",
+      kind == "raise" and r.code == "tag.series_stale",
+      (r.code if kind == "raise" else
+       f"{kind}: series ends {max(e for _, e in r['series']) if kind == 'value' else r} "
+       f"against a filer latest of 2026-12-31, no raise"))
+
+# ---- P11.131: check_entity refuses a payload that is not a submissions payload ----
+# `subs["filings"]["recent"]["form"]` with no shape guard: a vendor rate-limit note came out
+# as a bare KeyError with a `.code` of None, which interventions.Handler cannot route.
+print("\nP11.131  check_entity asks whether the submissions payload IS one")
+
+
+def _subs(forms, dates):
+    return {"name": "ACME Corp", "filings": {"recent": {"form": forms, "filingDate": dates}}}
+
+
+kind, r = _verdict(P.check_entity, "0000898173", _subs(["10-K", "8-K"],
+                                                       ["2026-02-14", "2026-04-01"]))
+check("P11.131 control · a normal submissions payload still returns its record",
+      kind == "value" and r["first_filing"] == "2026-02-14" and r["name"] == "ACME Corp",
+      f"{kind}: {r}")
+kind, r = _verdict(P.check_entity, "0002115436", _subs(["8-K12B"], ["2026-07-01"]))
+check("P11.131 control · the successor-registrant case still raises filer.successor_registrant",
+      kind == "raise" and r.code == "filer.successor_registrant",
+      (r.code if kind == "raise" else f"{kind}: {r}"))
+kind, r = _verdict(P.check_entity, "0000898173", _subs(["8-K"], ["2026-07-01"]))
+check("P11.131 control · a filer with no annual report still raises filer.no_annual_report",
+      kind == "raise" and r.code == "filer.no_annual_report",
+      (r.code if kind == "raise" else f"{kind}: {r}"))
+_RATE_LIMIT = {"note": "Your request originates from an undeclared automated tool. Please "
+                       "declare your traffic by updating your user agent."}
+for _bad, _lbl in ((_RATE_LIMIT, "a vendor rate-limit note"),
+                   ("<html>403 Forbidden</html>", "an error page that is a STRING"),
+                   ({"filings": {"recent": {}}}, "a payload whose columns are absent")):
+    kind, r = _verdict(P.check_entity, "0000898173", _bad)
+    check(f"P11.131 {_lbl} raises a CODED filer.submissions_unreadable — it escaped as a bare "
+          f"exception with a .code of None, which routes to the class that PERMITS promotion",
+          kind == "raise" and r.code == "filer.submissions_unreadable",
+          f"{kind}: {type(r).__name__} code={getattr(r, 'code', None)}")
+
+# ---- P11.132: the index fetch is coded like the exhibit fetch one screen below ----
+# The exhibit fetch is wrapped and codes exhibit.fetch_failed; the index fetch one line
+# earlier was not wrapped at all, so with the network blocked the FIRST thing that failed
+# raised a bare RuntimeError with a .code of None.
+print("\nP11.132  both transport boundaries in the exhibit path are classifiable")
+
+
+def _p1132(fn):
+    """`fn` against a blocked network: edgar._get raises the RuntimeError it really raises."""
+    _get = P.edgar._get
+
+    def _blocked(url, name=None, **kw):
+        raise RuntimeError(f"edgar: FETCH FAILED for {url} (URLError: <urlopen error "
+                           f"[Errno -3] Temporary failure in name resolution>). Nothing was "
+                           f"written to the cache.")
+
+    P.edgar._get = _blocked
+    try:
+        return _verdict(fn, "0000898173", "0000898173-26-000001")
+    finally:
+        P.edgar._get = _get
+
+
+kind, r = _p1132(P.filing_documents)
+check("P11.132 the filing-index fetch raises a CODED exhibit.index_fetch_failed offline, "
+      "where it raised a bare RuntimeError carrying no .code at all",
+      kind == "raise" and r.code == "exhibit.index_fetch_failed",
+      f"{kind}: {type(r).__name__} code={getattr(r, 'code', None)}")
+kind, r = _p1132(P.results_exhibit)
+check("P11.132 and results_exhibit, which reaches every exhibit THROUGH that call, carries "
+      "the same code out — its own fetch handler one screen below always coded its half",
+      kind == "raise" and r.code == "exhibit.index_fetch_failed",
+      f"{kind}: {type(r).__name__} code={getattr(r, 'code', None)}")
+
 print(f"\n{'='*58}\n  {ok} passed, {fail} failed\n{'='*58}")
 sys.exit(1 if fail else 0)

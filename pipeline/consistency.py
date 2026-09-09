@@ -461,6 +461,27 @@ FLOORS = {"C1 docs": 5, "C3 docs": 5,
           "C4 modules named": 5, "C5 mandated calls": 39, "C6 source modules": 12, "C6 fixtures": 8,
           "C8 files compared": 60, "C9 pinned fields": 20, "C10 composites": 2,
           "C12 header chars": 400, "C12 runtime chars": 300_000,
+          # v78 / P11.138 · THE PRICE-BLIND WALL FAILED OPEN WHEN A NAME LEFT THE LIST C12b
+          # WATCHES, AND NOTHING IN THE GATE COULD SEE THE LIST SHRINK. `C12 runtime chars` is
+          # the CHARACTER COUNT of what C12b opened — 698,659 of them — and not the number of
+          # names it watches, which is verbatim the P8.60 shape one limb over, where the declared
+          # denominator was the document count rather than a quantity the verdict depends on.
+          # Measured by construction on the shipped corpus: one contaminating line — a worked
+          # example stating a locked bear rail at a live price — appended to a Phase-0 mandated
+          # read, the package rebuilt and re-gated twice. With the name declared, C12b FAILS the
+          # build and names it; with the identical line still standing and ONE ENTRY TAKEN OUT
+          # of `KNOWN_TICKERS`, the consistency gate reported zero failures and C11 zero
+          # problems. C11 cannot reach it either, and NOT for P11.69's reason: the list is built
+          # by `"...".split()`, an ast.Call, and `regression._registry_keys` walks only the four
+          # literal container nodes, so naming that table in REGISTRY_DICTS would not touch it.
+          # This declares the WATCHED-NAME COUNT as its own denominator and nothing more — what
+          # C12b examines is untouched, because widening a gate check's scope is a decision C0
+          # must be told about in its own right (P10.41/P10.42) and declaring a denominator that
+          # already exists is not that. The floor is 46, TODAY'S MEASURED VALUE against the 46
+          # names the shipped list carries, and it RATCHETS: it rises when a name is added, in
+          # the same pass, exactly as `C14 prose rows named by a C1 entry` above rises with the
+          # entries that raise it. A release that drops a name fails here before C12b is reached.
+          "C12b names watched": 46,
           # v61: the register may not quietly shrink. A row deleted is a defect lost,
           # and losing findings between versions is this project's oldest failure.
           # v64 / P8.57: this floor was the WHOLE of that protection, and it could not bind —
@@ -1031,6 +1052,11 @@ def check(package=None, root=None, tree=TREE, verbose=True):
         say("\nC12b the RUNTIME-READ SURFACE — every Phase-0 document, not just the header")
         runtime_chars = sum(len(v) for v in docs.values())
         counts["C12 runtime chars"] = runtime_chars
+        # v78 / P11.138: the character count declared above is what this limb OPENED; the
+        # quantity its verdict depends on is how many names it watches, and that was declared
+        # nowhere, so `KNOWN_TICKERS` could lose an entry with the whole gate green. It is
+        # counted here, beside the characters, and held to a ratcheting floor at C0.
+        counts["C12b names watched"] = len(KNOWN_TICKERS)
         found = contaminated_names(root)
         undeclared = sorted(set(found) - set(DECLARED_WORKED_EXAMPLES))
         say(f"  {'PASS' if not undeclared else 'FAIL'}  {runtime_chars:,} runtime chars scanned; "

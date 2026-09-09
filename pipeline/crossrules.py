@@ -214,7 +214,15 @@ def check(verbose=True, with_decisions=False, root=None):
             # through. `receptivity.plan()` emitted `short_interest` PRE-LOCK on both routes
             # while rule 220 pinned it POST-LOCK -- two calls, both mandated by 217b, assigning
             # one field opposite phases -- and C13 passed because both named the right provider.
-            rowph = row.get("phase")
+            # v78 / P11.140: this was a defaulting lookup of a key the plan rows did not carry,
+            # so it answered None on every row and the branch below could not be entered — the
+            # limb was dead on all three routes while the receipt beside it counted rows the
+            # PROVIDER comparison had made, which is a check that cannot fire standing behind a
+            # count that says it ran. `receptivity.plan()` emits the phase on the row now, and
+            # this is INDEXED: a plan row with no phase is a broken plan, on the same footing as
+            # the `row["key"]` above it, and defaulting it back to None would restore exactly the
+            # silence this repair removes.
+            rowph = row["phase"]
             pinph = S.REGISTRY[f][2]
             if rowph and rowph != "any" and pinph != "any" and rowph != pinph:
                 problems.append(
