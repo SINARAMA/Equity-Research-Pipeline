@@ -1014,5 +1014,196 @@ for _bad_ep in ("ESTIMATES", "earnings_estimates_v2"):
           (_code(kind, r) or f"{kind}: {r}") if kind != "value" else f"stored {r['endpoint']}")
 
 
+# =============================================================================
+# v78 / PASS 18 — THE COMPOSITION BLOCKS. Every block above tests one numbered
+# verification alone. V2's own docstring names V4's surprise record as its consumer
+# and V5 is the gate its output has to cross to be cached, and not one check in this
+# file had ever fed a V2 result to either of them. Both defects below live only in
+# the composition and were invisible to the isolated tests. Every drive that can
+# write redirects CACHE_DIR into a scratch path first: this module writes its vendor
+# cache INSIDE the package (P7.10) and the ten shipped fixtures are read-only here.
+# =============================================================================
+import shutil as _shutil, tempfile as _tempfile
+
+_G_Q = C.load_cached("GOOGL", "EARNINGS")["payload"]["quarterlyEarnings"]
+_R_Q = C.load_cached("ROL", "EARNINGS")["payload"]["quarterlyEarnings"]
+
+
+def _row_tolerance_worst(rows):
+    """The largest V5 disagreement in `rows`, measured against the tolerance each row's OWN
+    prints earn — V5's own formula, half a tick per term, read off the row instead of off the
+    finest print in the whole payload. A rescale re-quantizes each row onto the tick that row
+    can support, so this is the scale on which a rescaled payload has to be judged; a value
+    above 1.0 is a row that disagrees with its own arithmetic by more than its own rounding
+    allows, which is what a difference field left on the pre-split convention looks like."""
+    worst, where = 0.0, None
+    for r in rows:
+        est, act = C._f(r.get("estimatedEPS")), C._f(r.get("reportedEPS"))
+        sur, pct = C._f(r.get("surprise")), C._f(r.get("surprisePercentage"))
+        if est is None or act is None or sur is None:
+            continue
+        t = {k: 10 ** (-C._printed_decimals(r[k]))
+             for k in ("estimatedEPS", "reportedEPS", "surprise", "surprisePercentage")
+             if C._f(r.get(k)) is not None}
+        d = abs((act - est) - sur) / (0.5 * (t["estimatedEPS"] + t["reportedEPS"]
+                                             + t["surprise"]))
+        if pct is not None and est:
+            tol_pct = (0.5 * t["surprise"] / abs(est)
+                       + abs(sur) * 0.5 * t["estimatedEPS"] / (est * est)) * 100.0 \
+                      + 0.5 * t["surprisePercentage"]
+            d = max(d, abs(sur / abs(est) * 100.0 - pct) / tol_pct)
+        if d > worst:
+            worst, where = d, r.get("fiscalDateEnding")
+    return worst, where
+
+
+# ---- P11.126: V4 may not read the vendor's precision off a float V2 computed ----
+# `r[k] = v / factor` wrote a BINARY FLOAT into the surprise record, and V4's resolution
+# floor is the count of digits after the dot. str(0.34 / 1.5) is '0.22666666666666668' —
+# seventeen digits of C-library formatting read as the vendor's quotation tick.
+print("\nP11.126  V4's resolution floor may not be read off a float this module computed")
+kind, r = _verdict(C._printed_decimals, 0.34 / 1.5)
+check("P11.126 the digit counter REFUSES a Python float the way it already refuses exponent "
+      "notation: a float carries no vendor print to count",
+      kind == "raise" and _code(kind, r) == "consensus.tick_unreadable",
+      (_code(kind, r) or f"{kind}: {r}") if kind != "value" else
+      f"counted {r} decimals of {0.34 / 1.5!r} and called it the vendor's precision")
+_rol_raw = C.bias_and_resolution(_R_Q, AS_OF)
+check("P11.126 the shipped ROL rows raw: bias -1.199% inside a +/-1.796% floor at 2 printed "
+      "decimals, so V4 does NOT assert it and the anchor takes no correction",
+      _rol_raw["decimals"] == 2 and _rol_raw["assertable"] is False
+      and abs(_rol_raw["resolution"] - 0.017963) < 5e-6,
+      f"decimals {_rol_raw['decimals']} bias {_rol_raw['bias']:+.4%} "
+      f"floor +/-{_rol_raw['resolution']:.4%} assertable {_rol_raw['assertable']}")
+_rol_n, _rol_t = C.normalize_estimate_history(_R_Q, [("2027-01-01", 1.5)])
+kind, _rol_v2 = _verdict(C.bias_and_resolution, _rol_n, AS_OF)
+check("P11.126 and running the SAME rows through V2 first does not flip that verdict: a "
+      "three-for-two rescale is uniform, so the floor holds or widens — it read 17 decimals, "
+      "a +/-0.000% floor and assertable TRUE, a bias correction V4 exists to refuse",
+      kind == "value" and _rol_v2["decimals"] == 2 and _rol_v2["assertable"] is False
+      and _rol_v2["resolution"] >= _rol_raw["resolution"],
+      f"{kind}: " + (f"decimals {_rol_v2['decimals']} bias {_rol_v2['bias']:+.4%} floor "
+                     f"+/-{_rol_v2['resolution']:.4%} assertable {_rol_v2['assertable']} "
+                     f"(raw floor +/-{_rol_raw['resolution']:.4%})"
+                     if kind == "value" else str(_rol_v2)))
+check("P11.126 every value V2 rescales comes back as a PRINTED decimal string quantized to a "
+      "tick, not as a float whose repr V4 would count",
+      all(isinstance(r.get(k), str) for r in _rol_n
+          for k in ("estimatedEPS", "reportedEPS")),
+      f"{_rol_n[0]['estimatedEPS']!r} / {_rol_n[0]['reportedEPS']!r}")
+_g_raw = C.bias_and_resolution(_G_Q, AS_OF)
+_g20, _ = C.normalize_estimate_history(_G_Q, [("2027-01-01", 20.0)])
+kind, _g20_v4 = _verdict(C.bias_and_resolution, _g20, AS_OF)
+check("P11.126 the real GOOGL 20-for-1 over the whole shipped record: the floor may only "
+      "hold or widen across a rescale, never tighten — it went +/-0.2157% -> +/-0.0431%, a "
+      "fivefold collapse bought with binary formatting",
+      kind == "value" and _g20_v4["resolution"] >= _g_raw["resolution"]
+      and _g20_v4["decimals"] == 3,
+      f"{kind}: " + (f"raw decimals {_g_raw['decimals']} floor +/-{_g_raw['resolution']:.4%} "
+                     f"-> V2 decimals {_g20_v4['decimals']} floor "
+                     f"+/-{_g20_v4['resolution']:.4%}" if kind == "value" else str(_g20_v4)))
+_g10, _ = C.normalize_estimate_history(_G_Q, [("2027-01-01", 10.0)])
+_g10_v4 = C.bias_and_resolution(_g10, AS_OF)
+check("P11.126 and on a ten-for-one — the one factor a decimal print can carry exactly — the "
+      "floor is EXACTLY invariant, which is what a uniform rescale of tick and scale owes",
+      abs(_g10_v4["resolution"] - _g_raw["resolution"]) < 1e-12
+      and abs(_g10_v4["bias"] - _g_raw["bias"]) < 1e-12,
+      f"raw +/-{_g_raw['resolution']:.6%} vs V2 +/-{_g10_v4['resolution']:.6%}")
+
+# ---- P11.127: V2's output must survive the gate its own sibling guards ----------
+# V2 divided estimatedEPS and reportedEPS and left `surprise` — actual MINUS estimate, the
+# same units — on the pre-split convention beside them, so the row's own redundancy was
+# broken by construction: 0 V5 failures on the raw GOOGL payload, 54 on V2's output, and
+# store() then refused its own sibling's work with consensus.cache_integrity.
+print("\nP11.127  V2's output must pass V5 and reach the cache it is built for")
+_g10c, _g10t = C.normalize_estimate_history(_G_Q, [("2022-07-18", 10.0)])
+check("P11.127 the composition is real: the shipped GOOGL record is 44 quarters and the "
+      "lattice cut rescales 27 of them",
+      len(_G_Q) == 44 and len(_g10t) == 27 and C.check_earnings_integrity(
+          {"quarterlyEarnings": _G_Q}) == [],
+      f"{len(_G_Q)} rows, {len(_g10t)} rescaled, raw V5 failures "
+      f"{len(C.check_earnings_integrity({'quarterlyEarnings': _G_Q}))}")
+kind, _f10 = _verdict(C.check_earnings_integrity, {"quarterlyEarnings": _g10c})
+check("P11.127 V5 reports ZERO failures on V2's own output — it reported 54, one example "
+      "being a printed surprise of -0.06 against an implied -0.003 at a tolerance of 5e-05",
+      kind == "value" and _f10 == [],
+      f"{kind}: " + (f"{len(_f10)} failures, first {_f10[0]}" if kind == "value" and _f10
+                     else str(_f10 if kind == "value" else _f10)))
+_row10 = [r for r in _g10c if r["fiscalDateEnding"] == "2022-03-31"][0]
+_rowraw = [r for r in _G_Q if r["fiscalDateEnding"] == "2022-03-31"][0]
+check("P11.127 the difference field is divided by the same factor as the two values it is a "
+      "difference OF — it was the one field of the four that nothing touched",
+      abs(C._f(_row10["surprise"]) - C._f(_rowraw["surprise"]) / 10.0) < 1e-9,
+      f"vendor surprise {_rowraw['surprise']} -> {_row10['surprise']} "
+      f"(actual {_row10['reportedEPS']} minus estimate {_row10['estimatedEPS']})")
+check("P11.127 and surprisePercentage is a RATIO of two amounts that both scale, so it is "
+      "left exactly as the vendor printed it — dividing it would be the mirror-image defect",
+      _row10["surprisePercentage"] == _rowraw["surprisePercentage"]
+      and all(r["surprisePercentage"] == q["surprisePercentage"]
+              for r, q in zip(_g10c, _G_Q) if "surprisePercentage" in q),
+      f"{_rowraw['surprisePercentage']} -> {_row10['surprisePercentage']}")
+_g20c, _ = C.normalize_estimate_history(_G_Q, [("2022-07-18", 20.0)])
+_w20, _w20where = _row_tolerance_worst(_g20c)
+_wraw, _ = _row_tolerance_worst(_G_Q)
+check("P11.127 and on the real 20-for-1, where a decimal print cannot carry a cent divided "
+      "by twenty, every rescaled row still satisfies its own arithmetic INSIDE the tolerance "
+      "its own prints earn; a difference field left unrescaled sits many times outside it",
+      _w20 <= 1.0 and _wraw <= 1.0,
+      f"worst row {_w20where} at {_w20:.2f} of its own tolerance (raw payload {_wraw:.2e})")
+# store() is the gate that refused V2's work, so the composition is driven all the way to
+# disk — into a scratch directory, because this module's cache lives inside the package.
+_scratch = _tempfile.mkdtemp(prefix="consensus-cache-")
+_ZZ127, _real_cache = "__ZZ11127", C.CACHE_DIR
+C.CACHE_DIR = _scratch
+try:
+    kind, r = _verdict(C.store, _ZZ127, "EARNINGS",
+                       {"symbol": "GOOGL", "quarterlyEarnings": _g10c})
+    _cached127 = C.load_cached(_ZZ127, "EARNINGS")
+finally:
+    C.CACHE_DIR = _real_cache
+check("P11.127 store() ACCEPTS V2's output and it reaches the cache with all 44 rows "
+      "verified — it used to refuse with consensus.cache_integrity naming 54 rows that "
+      "failed their own arithmetic, so V2's work could never be cached at all",
+      kind == "value" and _cached127 is not None
+      and _cached127["verified"]["redundancy_checked"] == 44,
+      (f"{_code(kind, r)}: {str(r)[:90]}" if kind != "value" else
+       f"verified {_cached127['verified']}"))
+check("P11.127 and the drive above wrote nothing into the shipped cache directory",
+      C.CACHE_DIR == _real_cache
+      and not os.path.exists(os.path.join(_real_cache, f"{_ZZ127}.EARNINGS.json")),
+      f"CACHE_DIR back to {os.path.basename(_real_cache)}")
+_shutil.rmtree(_scratch)
+
+# ---- P11.130: the report date that DECIDES staleness is read, not merely present -
+# `if _d(str(last_report_date)) > newest` sat three lines under a guard that tested the same
+# value for being None and for nothing else. Presence is not readability — P9.34's own words
+# — and this is the one date field that fix did not reach.
+print("\nP11.130  the report date that decides staleness is tested for READABILITY")
+for _bad in ("N/A", "", "2026-13-01"):
+    kind, r = _verdict(C.needs_refresh, "WSO", _bad)
+    check(f"P11.130 needs_refresh('WSO', {_bad!r}) refuses WITH a code — it came out as a "
+          f"bare ValueError from inside fromisoformat, and interventions.Handler buckets an "
+          f"uncoded raise where it can never group with its own recurrences",
+          kind == "raise" and _code(kind, r) == "consensus.report_date_unreadable",
+          f"{kind}: {type(r).__name__}: {str(r)[:64]} code={_code(kind, r)}")
+kind, r = _verdict(C.refresh_plan, ["WSO", "ROL"], {"WSO": "2026-07-29", "ROL": "N/A"})
+check("P11.130 the plan builder does it too, on a real two-ticker universe: the unreadable "
+      "dates are NAMED together and refused with a code, not died on inside the first symbol",
+      kind == "raise" and _code(kind, r) == "consensus.report_date_unreadable"
+      and "ROL" in str(r),
+      f"{kind}: {type(r).__name__}: {str(r)[:64]} code={_code(kind, r)}")
+kind, r = _verdict(C.needs_refresh, "WSO", None)
+check("P11.130 an ABSENT date keeps its own code — a calendar that did not return the name "
+      "and a calendar that returned it unreadable are two vendor faults, not one bucket",
+      kind == "raise" and _code(kind, r) == "consensus.report_date_unknown",
+      f"{kind}: {_code(kind, r)}")
+kind, r = _verdict(C.refresh_plan, ["WSO", "ROL"],
+                   {"WSO": "2026-07-29", "ROL": "2026-10-22"})
+check("P11.130 and a universe of readable dates still plans exactly as it did: ROL due, "
+      "WSO current",
+      kind == "value" and r["due"] == ["ROL"] and r["current"] == ["WSO"],
+      f"{kind}: {r if kind != 'value' else (r['due'], r['current'])}")
+
+
 print(f"\n{'='*58}\n  {ok} passed, {fail} failed\n{'='*58}")
 sys.exit(1 if fail else 0)

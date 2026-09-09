@@ -148,7 +148,7 @@ class Scenario:
         # engine fixture (rev0 1000, growth 6% / opm 14% / capex 4.5% / da 3.5%, term_opm 0.14,
         # r = 0.137, 590.1257 shares): a five-year growth path against seven-year opm, capex
         # and da paths gives 1.676745 per share over five rows where the seven-year run gives
-        # 1.764422 -- 4.97% of the cell, deleted without a word. mc() carries the same defect
+        # 1.764422 -- 4.97% of the cell, discarded without a word. mc() carries the same defect
         # one level up, where `blend()` zips two rails to the SHORTER: with a five-year base
         # against a seven-year bear rail the rule-212 quantile table moved p50 1.775691 ->
         # 1.685249 (-5.09%) and p5 1.330947 -> 1.290050 (-3.07%), and with a five-year BEAR

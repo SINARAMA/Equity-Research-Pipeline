@@ -745,7 +745,15 @@ SHELL_LEAK_RE = _re.compile(
     # non-word, so there is no boundary and `\b` fails. Only `PE` (ending in a word char)
     # ever matched. Market cap and share count sailed through the stripper untouched.
     # `(?!\w)` asserts the same intent without requiring a transition.
-    r"Intraday Range|Post-market|Volume|VWAP|Price Imp \(%\)|Price Impact \(%\)|"
+    # v78 · P11.134. THESE TWO ALTERNATIVES REQUIRED THE PERCENT SIGN IN PARENTHESES —
+    # `Price Imp \(%\)|Price Impact \(%\)` — and the only rendering of that column the corpus
+    # records from a certified live read writes it BARE: the GWW guidance-history header in
+    # references/data-sources.md ends `… Actual Surp % · Price Impact %`. Measured on that
+    # recorded header, the strip took one line, `assert_clean` PASSED and the price-impact
+    # column was still standing in pre-lock text, while the parenthesised variant of the same
+    # header raised `derived_price_leak`. The parentheses are OPTIONAL in both halves of the
+    # pair now, so the wall catches both renderings.
+    r"Intraday Range|Post-market|Volume|VWAP|Price Imp(?:act)?\s*\(?\s*%\s*\)?|"
     # v60 -- the four leg A watched survive on a real `price-summary` shell.
     r"Target Price|Price Target|Div(?:idend)? Yield|52[- ]?W(?:ee)?k (?:Range|High|Low)|"
     r"Enterprise Value|EV \(M\)|% of 52 Week High)(?!\w)[^\n]*"
@@ -905,7 +913,20 @@ DERIVED_PRICE = [
     (_re.compile(r"\bM(?:ar)?k?t\.?\s*Cap\b", _re.I), "market capitalisation"),
     (_re.compile(r"EV\s*/\s*(?:EBITDA|Sales)", _re.I), "an EV multiple"),
     (_re.compile(r"%\s*of\s*52\s*Week\s*High", _re.I), "the 52-week-high ratio"),
-    (_re.compile(r"Price\s+(?:Imp(?:act)?|Movement|Performance)\s*\(%\)", _re.I),
+    # v78 · P11.134. THE DETECTOR HALF OF THE SAME PAIR: this read `\s*\(%\)` and therefore
+    # required the parenthesised rendering, so on the one header the corpus records from a
+    # certified live read — the GWW guidance-history frame, whose column list ends with a BARE
+    # `Price Impact %` — the strip passed, the cleanliness assertion PASSED, and the
+    # price-impact column stood in pre-lock text on a page the registry pins pre_lock and holds
+    # by MASKING rather than by deferral, which makes the masking the whole wall there. It
+    # failed OPEN on the one rendering there is evidence for. WHICH TRANSCRIPTION IS TRUE IS
+    # NOT DECIDED HERE, and it is worth saying plainly: either the workstation prints the bare
+    # form and this pattern was wrong, or it prints the parenthesised form and the recorded
+    # column list is mis-transcribed — the two disagree and both are in the corpus. Making the
+    # parentheses optional is the fail-closed reading and is right under either transcription,
+    # so it decides nothing it is not entitled to decide. The percent sign is still REQUIRED:
+    # a run's prose about "the price impact of the guidance" is not a rendered column.
+    (_re.compile(r"Price\s+(?:Imp(?:act)?|Movement|Performance)\s*\(?\s*%\s*\)?", _re.I),
      "a price-impact/performance column"),
     # v60. The strip/detect PAIR failed open together: `strip_quote_banner` removed the LABEL
     # `Mkt Cap (M)` -- the only token `DERIVED_PRICE` could match -- and left `USD 63,410.2`

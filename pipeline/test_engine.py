@@ -546,7 +546,13 @@ _P836_CALLS = {
     "Inputs":          lambda **kw: VM.Inputs(**_merge(dict(r=0.10, g=0.02, shares=1000.0,
                                                             tax=0.25), kw)),
     "dcf":             lambda **kw: VM.dcf(_P836_INP, _P836_SCEN, **kw),
-    "residual_income": lambda **kw: VM.residual_income(_P836_INP, [0.15]*5, [5.0]*5, 0.60, **kw),
+    # v78 / P11.116: `omega` moved from the positional 0.60 to a merged keyword. The
+    # enumeration now drives this entry point at omega as well as at r (P11.117 put omega's
+    # name in VM.RATE_PARAMS), and injecting a keyword the call already passes positionally is
+    # a TypeError, which `raised(..., ValueError)` would have reported as a coverage failure
+    # rather than as what it is. The rate injection and the 0.60 fade are both unchanged.
+    "residual_income": lambda **kw: VM.residual_income(_P836_INP, [0.15]*5, [5.0]*5,
+                                                       **_merge(dict(omega=0.60), kw)),
     "epv":             lambda **kw: VM.epv(_P836_INP, {"normalized EBIT": 4000.0}, **kw),
     "epv_floor":       lambda **kw: VM.epv_floor(**_merge(
         dict(ebit_8q_sum=8000.0, tax=0.25, wacc=0.075, net_cash=0.0, shares=1000.0), kw)),
@@ -1595,6 +1601,48 @@ ok(holds(_p11_119),
    "is a pinned 40c construction and still clamps everything inside the domain (0.55 -> 0.50, "
    "0.05 -> 0.10), and P4.8's eps_cut = -0.30 still returns the 12.00 ceiling",
    f"{attempt(lambda: VM.bear_exit_multiple(12.5, 12.0, 8.0, 0.25, 40.0))[1]}"[:170])
+
+print("\n-- P11.116 · rule 205's mandatory line takes guarded rates, and the enumeration binds it")
+def _p11_116():
+    _er = VM.expected_return_decomposition
+    targets = _p8_36_targets()
+    bound = {(n, p) for n, p in targets}
+    return (# the all-decimal line is unchanged, to the digit it published
+            abs(_er(0.05, 0.03, 0.00, 0.01)["total"] - 0.09) < 1e-12
+            # every one of the four terms refuses a percent, singly and together
+            and raised(lambda: _er(0.05, 3.0, 0.00, 0.01), ValueError, "growth")
+            and raised(lambda: _er(5.0, 0.03, 0.00, 0.01), ValueError, "oe_yield")
+            and raised(lambda: _er(0.05, 0.03, 2.0, 0.01), ValueError, "mult_change")
+            and raised(lambda: _er(0.05, 0.03, 0.00, 1.0), ValueError, "net_buyback_yield")
+            and raised(lambda: _er(5.0, 3.0, 0.0, 1.0), ValueError, "oe_yield")
+            # the SIGNED readings stay admissible: a de-rating, a net issuer, a company
+            # earning nothing. _assert_decimal_rate would have refused all three.
+            and abs(_er(0.05, 0.03, -0.02, -0.01)["total"] - 0.05) < 1e-12
+            and abs(_er(0.0, 0.03, 0.00, 0.01)["total"] - 0.04) < 1e-12
+            # and the BLINDNESS, which is the finding: the enumeration that discovers entry
+            # points through inspect.signature must actually bind these four English-named
+            # rates, and the two other call sites the same list could not see
+            and {("expected_return_decomposition", p) for p in
+                 ("oe_yield", "growth", "mult_change", "net_buyback_yield")} <= bound
+            and ("residual_income", "omega") in bound
+            and ("bear_exit_multiple", "eps_cut") in bound
+            and ("bear_exit_multiple", "full_scale_cut") in bound
+            and ("exit_multiples", "eps_cut") in bound
+            and ("Scenario", "growth") in bound
+            and len(targets) >= 39)
+ok(holds(_p11_116),
+   "P11.116  rule 205's mandatory post-lock line RAISES on a percent in any of its four "
+   "terms, and the P8.6 enumeration BINDS it — it took four decimal rates with zero unit "
+   "guards, the eighth rate entry point in a module that had fixed the same boundary at "
+   "seven, and the check written to stop exactly that was structurally blind to it: "
+   "VM.RATE_PARAMS was a hand-written list of parameter NAMES (r, rf, erp, crp, size, illiq, "
+   "kd_pretax, wacc, tax, g, g_term) and this function names its rates in English, so the "
+   "intersection was EMPTY, the enumeration returned 28 pairs and contributed none for it, "
+   "and a floor of fifteen targets cannot detect an absence. Measured: all-decimal inputs "
+   "give 0.09, the growth term alone as a percent gave 3.06 — a 306% expected return printed "
+   "as the mandatory line — and all four as percent gave 9.0. residual_income() intersected "
+   "on r alone with omega unguarded beside it, and bear_exit_multiple() on nothing",
+   str(attempt(lambda: VM.expected_return_decomposition(0.05, 3.0, 0.00, 0.01))[1])[:170])
 
 print(f"\n  test_engine: {P}/{P+F}")
 sys.exit(1 if F else 0)

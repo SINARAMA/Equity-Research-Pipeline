@@ -1044,17 +1044,29 @@ if os.path.exists(_V66):
             _k66 = R._registry_keys(_r66x)
         finally:
             shutil.rmtree(_t66x, ignore_errors=True)
+        # v78 / P11.141 MOVES THIS EXPECTATION A SECOND TIME, and it is stated the same way
+        # P11.52 stated it: as a decomposition, never re-baselined to a fresh literal. The
+        # prior-side denominator goes 110 -> 111 on the SAME package because
+        # `consistency.ENUMERATIONS` and `crossrules.GOVERNED_QUANTITIES` are in REGISTRY_DICTS
+        # now — v66 ships one enumeration entry and no governed-quantity table at all, which is
+        # why the widening on THIS package is exactly one. The three terms are asserted apart, so
+        # a widening can still never be mistaken for the extractor counting something it should
+        # not: 88 as it always was, plus P11.52's 22 C1/C3 entries, plus P11.141's gate tables.
         _newtab = sorted(x for x in _k66 if x.startswith(("CONTRADICTIONS.", "DELETIONS.")))
-        _prev88 = len(_k66) - len(_newtab)
-        ok(_c939["registry key"][0] == 110 and _c939["registry key"][1] == 1,
-           "P9.39 the receipt reads 110 pins in the prior release with 1 gone — 88 as before "
+        _gatetab = sorted(x for x in _k66
+                          if x.startswith(("ENUMERATIONS.", "GOVERNED_QUANTITIES.")))
+        _prev88 = len(_k66) - len(_newtab) - len(_gatetab)
+        ok(_c939["registry key"][0] == 111 and _c939["registry key"][1] == 1,
+           "P9.39 the receipt reads 111 pins in the prior release with 1 gone — 88 as before, "
            "plus C1's 21 CONTRADICTIONS entries and C3's 1 DELETIONS entry, which P11.52 put "
-           "inside the comparison. The count was never wrong; the EXCUSE was",
+           "inside the comparison, plus the one C2 ENUMERATIONS entry v66 ships, which P11.141 "
+           "put inside it. The count was never wrong; the EXCUSE was",
            str(_c939["registry key"]))
-        ok(_prev88 == 88 and len(_newtab) == 22,
-           "P9.39/P11.52 and the pre-existing denominator is UNCHANGED at 88 — the widening is "
-           "exactly the 22 C1/C3 table entries that were added, not the extractor starting to "
-           "count something else", f"old={_prev88} new={len(_newtab)}")
+        ok(_prev88 == 88 and len(_newtab) == 22 and len(_gatetab) == 1,
+           "P9.39/P11.52/P11.141 and the pre-existing denominator is UNCHANGED at 88 — the two "
+           "widenings are exactly the 22 C1/C3 table entries and the 1 C2 enumeration entry that "
+           "were named, not the extractor starting to count something else",
+           f"old={_prev88} c1c3={len(_newtab)} gate={len(_gatetab)}")
 
         # THE EXCUSE PATH MUST STILL WORK. A marker that names the pin in the form the pin is
         # written — `REGISTRY['beta_industry']` — still ships the deletion. The fix is a

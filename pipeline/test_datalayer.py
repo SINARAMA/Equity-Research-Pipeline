@@ -1811,7 +1811,9 @@ _xa, errxa = call(lambda: DD.exclusions(AD, AP))
 ok(erra is None and errxa is None and len(_xa or []) == 18
    and abs(min(b["depth"] for b in _xa) + 0.1284) < 1e-9,
    "P10.18 subject A's blind-exclusion receipt is 18 episodes, deepest -0.1284",
-   f"{erra!r} {errxa!r} {None if _xa is None else (len(_xa), round(min(b['depth'] for b in _xa), 4))}")
+   # the deepest is read only where there IS one: an EMPTY receipt is a failed assertion here, not
+   # a min() over an empty sequence that aborts the file and prints no count (the _covers78 rule).
+   f"{erra!r} {errxa!r} {None if not _xa else (len(_xa), round(min(b['depth'] for b in _xa), 4))}")
 _ec, errc = call(lambda: DD.episodes(CD, CP, segment_share_at=_seg_all))
 _xc, errxc = call(lambda: DD.exclusions(CD, CP))
 _xa2, errxa2 = call(lambda: DD.exclusions(AD, AP))

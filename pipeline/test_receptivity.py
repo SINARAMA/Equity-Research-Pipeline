@@ -398,5 +398,104 @@ ok(_lax48["weight"] == "half" and set(_lax48["missing"]) == {"short", "percentil
    "P9.48  and a genuinely ABSENT leg is still None-and-missing, not a raise — the half-score "
    "still exists for the case it was written for")
 
+print("\n-- v78 · P11.139: read_revisions was the ONE reader here that skipped `_asof`")
+# THE MEASURED REPRO, ON THE REAL GOOGL CACHE. `asof = str(as_of)` accepted whatever the caller
+# handed it while every filter in this module is a STRING comparison, which is the hazard
+# `_asof`'s own message names — so the unpadded month sorts after the padded end of the month and
+# selects NEXT YEAR's fiscal row. Both sibling readers already refused the same malformed date
+# and this one refused nothing, which is the thing no check in this suite asserted: that the
+# three readers refuse the SAME date.
+_g139 = json.load(open(os.path.join(CACHE, "GOOGL.EARNINGS_ESTIMATES.json")))
+_good139 = R.read_revisions(_g139, as_of="2026-08-30")
+ok(_good139["fy_end"] == "2026-12-31" and _good139["breadth"] == 1.0,
+   "P11.139 the well-formed as-of still reads the current fiscal year at breadth +1.00 — the "
+   "repair may not buy its refusal with the reading",
+   f"{_good139['fy_end']} {_good139['breadth']}")
+raises(lambda: R.read_revisions(_g139, as_of="2026-8-30"), "receptivity.bad_as_of",
+       "P11.139 an UNPADDED as-of is refused by the module's own validator — it returned fiscal "
+       "year 2027-12-31 and breadth 0.4667 against the correct 1.0, which is the identical wrong "
+       "number this function's own docstring records as the defect it was written to fix")
+for _sib139, _call139 in (
+        ("read_multiple_percentile", lambda: R.read_multiple_percentile(payload, as_of="2026-8-30")),
+        ("read_short_interest", lambda: R.read_short_interest({"data": {"results": rows}}, as_of="2026-8-30")),
+        ("read_revisions", lambda: R.read_revisions(_g139, as_of="2026-8-30"))):
+    raises(_call139, "receptivity.bad_as_of",
+           f"P11.139 all three readers refuse the SAME malformed as-of — {_sib139}")
+# THE SECOND LIMB: the payload's own date. An unpadded fiscal-row date sorts BEFORE the true year
+# end, so the row is selected as the year CONTAINING an as-of seven months after it ended.
+raises(lambda: R.read_revisions({"payload": {"estimates": [
+    {"horizon": "fiscal year", "date": "2026-1-31",
+     "eps_estimate_revision_up_trailing_30_days": 3,
+     "eps_estimate_revision_down_trailing_30_days": 1,
+     "eps_estimate_analyst_count": 20}]}}, as_of="2026-08-30"),
+    "receptivity.no_fy_date",
+    "P11.139 a fiscal-year row carrying an UNPADDED date is refused, in the shape "
+    "`no_settlement_date` and `undated_series` already use — it was selected as the FY "
+    "containing a date seven months after that year ended, and nothing raised")
+ok(R.read_revisions({"payload": {"estimates": [
+    {"horizon": "fiscal year", "date": "2026-12-31",
+     "eps_estimate_revision_up_trailing_30_days": 3,
+     "eps_estimate_revision_down_trailing_30_days": 1,
+     "eps_estimate_analyst_count": 20}]}}, as_of="2026-08-30")["fy_end"] == "2026-12-31",
+   "P11.139 and a well-formed ISO fiscal-row date is still read — the requirement is the ISO "
+   "form, not a new restriction on which years are admissible")
+
+print("\n-- v78 · P11.143: an unparsable vendor cell escaped with no code")
+# MEASURED ON THE REAL GOOGL CACHE with one vendor field made unparsable at a time: a revision
+# count of 'N/A', an estimate average of the string 'None' and an analyst count of '--' each gave
+# a bare ValueError whose `.code` read None, so `interventions.Handler` had nothing to route on,
+# where both sibling readers raise coded refusals. `_n`'s guard covered the absent and empty
+# cases only.
+import copy as _copy143
+
+
+def _garbage143(field, value):
+    """The real payload with ONE cell of the SELECTED fiscal-year row made unparsable."""
+    d = _copy143.deepcopy(_g139)
+    body = d.get("payload", d)
+    for row in body["estimates"]:
+        if str(row.get("horizon", "")).strip().lower() == "fiscal year" \
+                and str(row.get("date", "")) == "2026-12-31":
+            row[field] = value
+    return d
+
+
+def _coded143(fn, code, name):
+    """Like `raises`, but it also catches the UNCODED exception this defect was made of.
+
+    A bare ValueError out of the cast used to abort this file with a traceback rather than
+    register a verdict, and a crash is not a verdict (the P8.57 rule `_has` states)."""
+    try:
+        fn()
+        ok(False, name, "no raise at all")
+    except R.Raise as e:
+        ok(e.code == code, name, f"got {e.code} want {code}")
+    except Exception as e:                       # the defect itself: uncoded, unroutable
+        ok(False, name,
+           f"{type(e).__name__} with code {getattr(e, 'code', None)!r} — an unclassified "
+           f"exception cannot be routed by interventions.Handler")
+
+
+for _f143, _v143 in (("eps_estimate_revision_up_trailing_30_days", "N/A"),
+                     ("eps_estimate_average", "None"),
+                     ("eps_estimate_analyst_count", "--")):
+    _coded143(lambda f=_f143, v=_v143: R.read_revisions(_garbage143(f, v), as_of="2026-08-30"),
+              "receptivity.unreadable_estimate_cell",
+              f"P11.143 an unparsable {_f143} is a CODED refusal naming the key and the value")
+_det143 = None
+try:
+    R.read_revisions(_garbage143("eps_estimate_average", "None"), as_of="2026-08-30")
+except R.Raise as _e143:
+    _det143 = _e143.detail
+except Exception as _e143:
+    _det143 = f"UNCODED {type(_e143).__name__}"
+ok(_det143 is not None and "eps_estimate_average" in _det143 and "'None'" in _det143,
+   "P11.143 and the refusal NAMES the key and the value, so a caller knows which vendor cell to "
+   "go and read rather than being handed a bare cast failure", str(_det143)[:120])
+ok(R.read_revisions(_garbage143("eps_estimate_average", ""), as_of="2026-08-30")["drift"] is None,
+   "P11.143 an EMPTY cell is still an absence and still reports breadth with a named drift "
+   "basis — the coded refusal is for a cell that carries something nobody can parse, which is a "
+   "different state from a cell that carries nothing")
+
 print(f"\n  test_receptivity: {P}/{P+F}")
 sys.exit(1 if F else 0)
