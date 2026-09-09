@@ -432,6 +432,38 @@ def adequacy(bear_iv, floor, analogue, mib, price):
                 f"replaced_with={_name!r}. Rule 209 needs THREE measured references; measure "
                 f"this one or report the raise -- an unmeasurable reference is not a "
                 f"reference, and it is not the other two either.")
+    # v78 / P11.114. THE LOOP ABOVE GUARDED ARGUMENTS TWO THROUGH FOUR AND NOT ARGUMENT ONE:
+    # the SUBJECT of the two-sided test -- the locked bear intrinsic -- was consumed unchecked,
+    # and a NaN compares False against every one of the three comparisons that follow, so
+    # control fell through the `deepest <= bear_iv <= shallowest` band, fell through
+    # `bear_iv < deepest`, and landed on the replaced_shallowest arm, where the bear rail was
+    # rebuilt at the MOST FAVOURABLE of the three references. Measured on the shipped engine
+    # fixture (floor 70.00 / analogue 82.00 / mib 88.00, locked bear 78.00 on the measured
+    # input): a bear cell of NaN -- the upstream division by zero P4.5 and P9.2 both name --
+    # returned outcome='replaced_shallowest' with bear 88.00, and the run then published F1 7.1
+    # against 6.0, 1.1 of F1 and about 0.77 of Investment Opportunity Score, under a rails note
+    # asserting a rebuild that was never grounded. Plus and minus infinity take the same two
+    # arms. It is P4.5 in reverse: _interp refuses a NaN because scoring it 0.0 would be
+    # maximally UNFAVOURABLE, and this one landed on the favourable side, where nothing was
+    # watching. It is the same finiteness test as the references get, extended to the one input
+    # whose measurement this function exists to defend, and it is checked AFTER them so P9.2's
+    # naming of an unmeasurable reference is unchanged wherever both are non-finite.
+    if (isinstance(bear_iv, bool) or not isinstance(bear_iv, (int, float))
+            or not _math.isfinite(bear_iv)):
+        err = ValueError(
+            f"rule 209 (adequacy): the locked bear intrinsic bear_iv = {bear_iv!r} is not a "
+            f"finite number, so there is nothing for the two-sided test to test. Until v78 the "
+            f"finiteness loop covered floor/analogue/mib only and this one fell through all "
+            f"three comparisons -- a NaN is False against every one of them -- onto the "
+            f"replaced_shallowest arm, which handed the bear rail the SHALLOWEST, i.e. the most "
+            f"favourable, of the three references: 88.00 against a locked 78.00 on the shipped "
+            f"fixture, F1 7.1 against 6.0. The bear intrinsic comes from the locked blend; a "
+            f"NaN here means an upstream cell divided by zero or was never measured. Re-derive "
+            f"that cell and re-submit the bear, or report this raise -- rule 209 replaces a "
+            f"bear that FAILS the test, and a bear that cannot be compared has not failed it.")
+        err.code = "F1-209-BEAR-UNMEASURABLE"   # routable by interventions.Handler
+        err.klass = "JUDGMENT"                  # a per-name measurement, never promotable
+        raise err
     # v68 / P10.1. WHICH REFERENCE BOUND WAS DECIDED BY DICT INSERTION ORDER, ON A TIE.
     # All three replacement branches below named the binding reference with
     # `max(refs, key=refs.get)` / `min(...)` / `max(below, ...)` over the dict literal above,

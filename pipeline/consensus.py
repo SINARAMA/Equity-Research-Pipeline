@@ -54,6 +54,7 @@ comfortably inside the free tier. The cost is the one-time BACKFILL, which is a
 scheduling problem, not a rate-limit problem.
 """
 import json, os, calendar as _calendar, datetime as _dt
+from decimal import Decimal, ROUND_HALF_UP
 from statistics import mean, pstdev
 
 import sys
@@ -167,7 +168,29 @@ def _printed_decimals(x):
 
     Exponent notation carries no readable decimal count at all ("4e-2" would count 0 and
     read as a $1 tick), so it RAISES rather than returning a number that means nothing.
+
+    v78 / P11.126: A PYTHON FLOAT WAS COUNTED AS THOUGH IT WERE A VENDOR PRINT. `str(x)` on a
+    binary float shows whatever repr needs to round-trip it — `str(0.34 / 1.5)` is
+    '0.22666666666666668', eighteen digits after the dot — and that count was then read as
+    the vendor's quotation precision. It is not a print by the vendor at all; it is this
+    package's own division rendered by the C library. The one producer of such values inside
+    the package was normalize_estimate_history (V2), whose output the year-1 bias term is
+    measured on, so composing V2 with V4 collapsed the resolution floor to zero: on the
+    shipped ROL rows the measured bias -1.199% went from 2 printed decimals and a floor of
+    +/-1.796% (NOT assertable) to 17 decimals and a floor of +/-0.000% (assertable), and the
+    anchor took a -1.20% bias correction that V4 exists to refuse. A float carries no
+    formatting evidence, exactly as an exponent print carries none, so it is the same
+    refusal. V2 re-emits its rescaled rows as quantized decimal STRINGS (see
+    _rescaled_print) so that what V4 counts is a print with a defensible tick behind it.
     """
+    if isinstance(x, float):
+        raise SourcingRaise(
+            f"the decimal granularity of {x!r} was asked for, but a Python float carries no "
+            f"printed precision — str() renders whatever round-trips it (0.34/1.5 shows 17 "
+            f"digits after the dot), and counting those digits reads a computed value as the "
+            f"vendor's quotation tick. Supply the vendor's own printed string for this field, "
+            f"or a value quantized to a stated tick and re-emitted as a string",
+            "STRUCTURAL", "consensus", code="consensus.tick_unreadable")
     s = str(x)
     if "e" in s or "E" in s:
         raise SourcingRaise(
@@ -176,6 +199,32 @@ def _printed_decimals(x):
             f"Re-serialise the payload in plain decimal notation before caching it",
             "STRUCTURAL", "consensus", code="consensus.tick_unreadable")
     return len(s.split(".")[1]) if "." in s else 0
+
+
+def _rescaled_print(printed, factor):
+    """One vendor print divided by a split factor, RE-PRINTED on a tick that survives V4.
+
+    v78 / P11.126: V2 wrote `v / factor` — a bare Python float — back into the row, and V4
+    then counted the digits of its repr as the vendor's precision. The rescale itself is
+    right; what was missing was the PRINT. A value quoted to 10**-dp and divided by `factor`
+    is known to 10**-dp / factor, and that is generally not a power of ten (a cent divided by
+    20 is $0.0005), so no decimal string can state it exactly. A printed decimal count is
+    ONE-SIDED evidence — k digits proves AT LEAST k, never at most (see _printed_decimals) —
+    so the count is rounded to the side that cannot overstate the vendor: dp plus
+    floor(log10(factor)), which is `Decimal.adjusted()` and is exact where math.log10 on a
+    float is not. The printed tick is then always COARSER than or equal to the true rescaled
+    tick, so V4's floor after a rescale can only hold or widen, never collapse — it moves by
+    at most the factor's leading digit (20:1 widens the floor 2x) and it is never a
+    formatting artefact. The value is quantized onto the tick it claims, so the row keeps
+    saying only what it can support, and half-tick ties round away from zero rather than to
+    even, which is how the vendor prints its own restated history.
+    """
+    dp = _printed_decimals(printed)          # refuses a float or an exponent print
+    f = Decimal(str(factor))
+    out_dp = max(0, dp + f.adjusted())
+    q = (Decimal(str(printed)) / f).quantize(Decimal(1).scaleb(-out_dp),
+                                             rounding=ROUND_HALF_UP)
+    return format(q, "f")
 
 
 def _field_tick(rows, key):
@@ -508,7 +557,26 @@ def needs_refresh(symbol, last_report_date):
             f"answered 'current' and the name was then never refreshed. Pass the date the "
             f"bulk EARNINGS_CALENDAR call gives for this symbol, or refresh it unconditionally",
             "STRUCTURAL", "consensus", code="consensus.report_date_unknown")
-    if _d(str(last_report_date)) > newest:
+    # v78 / P11.130: this line read `_d(str(last_report_date))` on a value guarded three lines
+    # above for being None and for nothing else, so PRESENCE was checked and READABILITY was
+    # not — the exact split _date_or_none() was written to close (P9.34), at the one date
+    # field that fix did not reach. The vendor's "N/A", an empty string and an impossible
+    # month (2026-13-01) each came out of here as a bare ValueError from inside
+    # datetime.date.fromisoformat, with `.code` None, from the staleness test and from
+    # refresh_plan alike; per P9.46 interventions.Handler buckets an uncoded raise by its
+    # traceback site and an unclassified raise defaults to the class that PERMITS promotion.
+    # An unreadable report date decides staleness no better than a missing one, so it is the
+    # same refusal, with a code of its own so the two vendor faults do not pool.
+    supplied = _date_or_none(last_report_date)
+    if supplied is None:
+        raise SourcingRaise(
+            f"{symbol}: the last-report date supplied is {last_report_date!r}, which does not "
+            f"read as a date, so whether the cache (through {newest}) is current cannot be "
+            f"decided — this used to escape as an uncoded ValueError from inside "
+            f"fromisoformat. Pass an ISO date from the bulk EARNINGS_CALENDAR call, or "
+            f"refresh this symbol unconditionally",
+            "STRUCTURAL", "consensus", code="consensus.report_date_unreadable")
+    if supplied > newest:
         return True, f"reported {last_report_date}, cache holds {newest}"
     return False, f"cached through {newest} — current"
 
@@ -1042,6 +1110,7 @@ def anchor_from_quarters(estimates, fy_label=None, as_of=None):
 
 def normalize_estimate_history(rows, split_effectives, date_key="fiscalDateEnding",
                                value_keys=("estimatedEPS", "reportedEPS"),
+                               diff_keys=("surprise",),
                                published_key="reportedDate"):
     """Rescale per-share history onto the CURRENT convention using tagged split factors
     and the FILED-DATE LATTICE — never a ratio between consecutive periods, which cannot
@@ -1049,6 +1118,12 @@ def normalize_estimate_history(rows, split_effectives, date_key="fiscalDateEndin
 
     split_effectives: [(EX_DATE, factor)] — EXACTLY TWO ELEMENTS PER ENTRY, factor > 1 for
     a forward split.
+
+    `value_keys` are per-share AMOUNTS and divide by the factor. `diff_keys` are DIFFERENCES
+    of those amounts — Alpha Vantage's `surprise` is reportedEPS minus estimatedEPS — and
+    divide by the same factor for the same reason; they were left behind (v78 / P11.127, see
+    the site below). `surprisePercentage` is a RATIO of two amounts that both scale, so it is
+    invariant and appears in neither list: rescaling it would be the mirror-image defect.
 
     IT CUT ON THE ROW'S FISCAL PERIOD END, NOT ON THE DATE THE ROW WAS PUBLISHED (v64 /
     P8.63). A quarter's estimate and actual are printed on the convention in force when
@@ -1136,10 +1211,30 @@ def normalize_estimate_history(rows, split_effectives, date_key="fiscalDateEndin
             if pub_d < _d(eff):
                 factor *= f
         if factor != 1.0:
-            for k in value_keys:
-                v = _f(r.get(k))
-                if v is not None:
-                    r[k] = v / factor
+            # v78 / P11.127: ONLY `value_keys` WERE RESCALED, and Alpha Vantage prints FOUR
+            # facts per quarter. `surprise` is actual MINUS estimate — a difference of two
+            # per-share amounts, so it carries the same units and divides by the same factor
+            # — and it was left on the pre-split convention beside two post-split values.
+            # That made V2's own output fail the within-row identity V5 checks, by
+            # construction: on the shipped GOOGL EARNINGS payload across its 20:1, V5 reports
+            # 0 failures on the raw payload and 54 on V2's output (2022-03-31 printing a
+            # surprise of -0.06 against an implied -0.003 at a tolerance of 5e-05), and
+            # store() then refused V2's work with consensus.cache_integrity — the one place a
+            # bad number is stopped cheaply, stopping its own sibling. `surprisePercentage`
+            # is the fourth fact and is deliberately NOT here: a ratio of two amounts that
+            # both divide by the factor is scale-invariant, and dividing it would corrupt the
+            # one field a split cannot touch. This is arithmetic, not a judgement: the
+            # difference scales, the percentage does not.
+            for k in tuple(value_keys) + tuple(diff_keys):
+                if _f(r.get(k)) is None:
+                    continue
+                # v78 / P11.126: this was `r[k] = _f(r.get(k)) / factor`, which wrote a
+                # BINARY FLOAT into the surprise record. _printed_decimals counted the digits
+                # of its repr as the vendor's quotation precision and V4's resolution floor
+                # collapsed on formatting alone. The rescaled value is re-emitted as a
+                # decimal string quantized to a tick that cannot overstate the vendor's;
+                # _rescaled_print carries the argument for which tick that is.
+                r[k] = _rescaled_print(r[k], factor)
             touched.append((d, factor))
         out.append(r)
     return out, touched
@@ -1414,6 +1509,21 @@ def refresh_plan(universe, report_dates, budget=25, calendar_calls=1):
             f"so these cannot be scheduled — they used to be classified CURRENT and never "
             f"refreshed. Supply their dates, or drop them from the universe explicitly",
             "STRUCTURAL", "consensus", code="consensus.report_date_unknown")
+    # v78 / P11.130: the guard above tested PRESENCE only, so a calendar row printing "N/A",
+    # "" or an impossible month reached needs_refresh and died there inside fromisoformat
+    # with an uncoded ValueError — on the FIRST such symbol, which also meant the plan never
+    # said how many of the universe were affected. Unreadable dates are named together here
+    # for the same reason the unknown ones are: one plan built on a name whose staleness
+    # nobody can read is not a plan.
+    unreadable = [(s, report_dates[s]) for s in universe
+                  if _date_or_none(report_dates[s]) is None]
+    if unreadable:
+        raise SourcingRaise(
+            f"{len(unreadable)} symbol(s) carry a last-report date that does not read as a "
+            f"date ({unreadable[:8]}): staleness is decided by the report date and nothing "
+            f"else, so these cannot be scheduled. An uncoded ValueError used to come out of "
+            f"the first one. Supply ISO dates, or drop them from the universe explicitly",
+            "STRUCTURAL", "consensus", code="consensus.report_date_unreadable")
     due, current = [], []
     for sym in universe:
         stale, why = needs_refresh(sym, report_dates[sym])

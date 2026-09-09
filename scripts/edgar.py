@@ -18,9 +18,12 @@ Functions
     exhibit_text(cik, acc, pattern)     -> plain text of the first matching exhibit (ex99 / earnings)
     grep_lines(text, pattern, n)        -> matching lines (operating bullets, guidance)
     form4s(cik, since, as_of)           -> classified Section 16 transactions (cause, 10b5-1 flag/adoption)
-    sched13(cik, since, as_of)          -> latest 13D/13G per filer with names / % / shares / purpose
+    sched13(cik, since, as_of)          -> latest 13D/13G per REPORTING PERSON with names / % /
+                                           shares / purpose
                                            (v67 / P10.15: `as_of` is REQUIRED — this line read
-                                           sched13(cik, since) and the function had NO upper bound at all)
+                                           sched13(cik, since) and the function had NO upper bound at all;
+                                           v78 / P11.121: this line said "per filer" and the reduction
+                                           keyed on the accession prefix, i.e. the transmitting agent)
     latest_results_8k(cik, start, end)  -> (acc, exhibit_name) of the results 8-K (item 2.02) in a window
 All fetches sleep 0.35 s (SEC fair-use). Nothing here is ticker-specific.
 """
@@ -724,9 +727,73 @@ def form4_summary(txs):
                 plan_unstated=sum(1 for t in txs if t['code'] == 'S' and t['plan'] is None))
 
 # ------------------------------------------------------------------ 13D / 13G
+def _sched13_read(cik, s):
+    """One Schedule 13D/13G filing, read into its published shape. Raises rather than guessing.
+
+    v78 / P11.121. This block used to sit inside sched13's SECOND loop, i.e. it ran only on the
+    filings that had already survived the latest-per-key reduction — which is why the reduction had
+    nothing to key on but the accession, and keyed on the wrong entity. It is lifted out so the
+    reporting person is known BEFORE the reduction runs. The cost is stated rather than hidden:
+    every 13D/G in the window is now fetched, where before only the survivor of each key was. That
+    is the price of grouping by who filed instead of by who transmitted, and the alternative is the
+    measured one — an activist stake deleted from the record with no raise and no receipt.
+    """
+    every = filing_files(cik, s['acc'])
+    files = [f for f in every if f.endswith('.xml')]
+    # v61 / P4.22: `continue` dropped the whole FILER from the ownership/activism record with no
+    # trace — a 13D with no XML document read as "no 13D from that filer".
+    if not files:
+        raise RuntimeError(f"sched13: {s['form']} {s['acc']} filed {s['date']} carries no .xml "
+                           f"document (files: {every[:12]}) — a pre-2024 paper/HTML schedule. Read "
+                           f"it by hand and record the filer; it must not drop out silently.")
+    x = _text(_get(_accdir(cik, s['acc']) + f"/{files[0]}", f"{s['acc']}_{files[0]}"))
+    names = [html.unescape(n) for n in re.findall(r'<(?:reportingPersonName|name)>(.*?)</(?:reportingPersonName|name)>', x)]
+    # v78 / P11.121. The reporting person is the KEY now, so a filing that does not state one
+    # cannot be grouped at all. It must not fall back to the accession prefix — that fallback IS
+    # the defect this row records, and a key that silently means something else deletes the filer
+    # it collides with. An unreadable identity is reported, per rule 217b.
+    if not names:
+        raise RuntimeError(f"sched13: {s['form']} {s['acc']} filed {s['date']} ({files[0]}) states no "
+                           f"<reportingPersonName> and no <name>, so THERE IS NO FILER IDENTITY to "
+                           f"reduce latest-per-filer on. Read the schedule by hand and record the "
+                           f"reporting person — this must not be keyed on the accession prefix, which "
+                           f"is the EDGAR transmitting agent and collapses two filers who share one.")
+    pct = re.findall(r'<percentOfClass>(.*?)</percentOfClass>', x)
+    amt = re.findall(r'<aggregateAmountOwned>(.*?)</aggregateAmountOwned>', x)
+    ev = re.findall(r'<(?:eventDateRequiringFilingOfThisStatement|dateOfEvent|eventDate)>(.*?)</', x)
+    purpose = re.findall(r'<(?:purposeOfTransaction|item4)>(.*?)</(?:purposeOfTransaction|item4)>', x, flags=re.S)
+    ptxt = html.unescape(re.sub(r'\s+', ' ', re.sub('<[^>]+>', ' ', purpose[0])))[:600] if purpose else ''
+    # v78 / P11.121. THE PUBLISHED KEY USED TO BE `filer_cik=k`, WHERE k WAS `acc.split('-')[0]` —
+    # the accession prefix, which is the EDGAR transmitting agent and not the filer. Over this
+    # repo's own harvest fixtures 5 of 11 prefixes differ from the filing entity's CIK and one
+    # prefix is shared by three different subjects, so the field asserted an identity it did not
+    # hold, under a docstring reading "per filer CIK". The field it names is withdrawn rather than
+    # re-pointed: this key is a REPORTING PERSON, normalised for grouping only, and calling it a
+    # CIK would be the same false assertion with a different value in it. The accession is on the
+    # row as `acc` for anyone who wants the transmitting prefix.
+    return dict(form=s['form'], filed=s['date'], filer_key=_sched13_key(names), names=names[:3],
+                pct=pct[:2], shares=amt[:2], event=ev[:1], purpose=ptxt, acc=s['acc'])
+
+
+def _sched13_key(names):
+    """The grouping identity of a 13D/G: its reporting person(s), whitespace- and case-normalised.
+
+    v78 / P11.121. A group filing declares several reporting persons and they are one filer, so
+    the key is the whole declared set in document order, not the first name. Normalisation is
+    limited to case and internal whitespace — anything more (stripping 'LP', matching on a prefix)
+    would be a judgement about when two names are one holder, which is a rulebook question and is
+    NOT decided here.
+    """
+    return ' | '.join(re.sub(r'\s+', ' ', n).strip().upper() for n in names)
+
+
 def sched13(cik, since, as_of):
-    """Latest Schedule 13D/13G per filer CIK in [since, as_of]: names, percent, amount, event date,
-    purpose snippet. `as_of` is REQUIRED (v67 / P10.15)."""
+    """Latest Schedule 13D/13G per REPORTING PERSON in [since, as_of]: names, percent, amount,
+    event date, purpose snippet. `as_of` is REQUIRED (v67 / P10.15).
+
+    v78 / P11.121: this line read "per filer CIK" and the reduction was keyed on the accession
+    prefix, which is the transmitting agent — see the key in the loop below.
+    """
     # v67 / P10.15. THIS WAS THE FOURTH WINDOWED FUNCTION IN THIS MODULE AND THE ONLY ONE WITH NO
     # as_of. form4s, mar_article19 and mar_governance all run their window through _window(), whose
     # docstring says a wall-clock upper bound "puts filings dated AFTER the as-of date into the
@@ -744,7 +811,21 @@ def sched13(cik, since, as_of):
     seen = {}
     for s in submissions(cik, since=since):
         if re.match(r'(SC 13|SCHEDULE 13)', s['form']) and since <= s['date'] <= as_of:
-            k = s['acc'].split('-')[0]
+            # v78 / P11.121. THE KEY WAS `k = s['acc'].split('-')[0]`, THE ACCESSION PREFIX, WHICH
+            # IS THE EDGAR TRANSMITTING AGENT AND NOT THE FILER. Two 13D/G filers who happen to
+            # file through the same agent collapsed into one key and the loser was deleted from the
+            # activism record with no raise and no receipt. Measured on a three-filer window: two
+            # rows came back, and the one deleted was the ACTIVIST — a 13D/A at 9.8% and 19,000,000
+            # shares stating an intent to seek board representation and a sale of the company —
+            # because it was transmitted through the same agent as a later PASSIVE 13G/A from a
+            # different holder, whose date and accession sorted higher. This is the sole pinned
+            # source for activism (data-sources.md:323), and P10.16 fixed WHICH filing wins inside
+            # a key while leaving the key naming the wrong entity. The key is the REPORTING PERSON
+            # declared in the document, which means the document is read first — _sched13_read
+            # above does that, and raises where no reporting person is stated rather than falling
+            # back to the prefix.
+            rec = _sched13_read(cik, s)
+            k = rec['filer_key']
             # v67 / P10.16. `if k not in seen: seen[k] = s` is "latest" ONLY IF submissions()
             # returns newest-first, and P9.24 established at the sibling site (latest_results_8k,
             # above) that only ONE of that function's two return paths guarantees it: the shard path
@@ -757,27 +838,12 @@ def sched13(cik, since, as_of):
             # 21,000,000 shares, "intends to seek BOARD REPRESENTATION and a sale of the company" —
             # the activism record reading passive or activist according to EDGAR's array order. It
             # TAKES A MAX over the filer's own candidates now, the same reduction P9.24 applied.
-            if k not in seen or (s['date'], s['acc']) > (seen[k]['date'], seen[k]['acc']):
-                seen[k] = s
-    out = []
-    for k, s in seen.items():
-        every = filing_files(cik, s['acc'])
-        files = [f for f in every if f.endswith('.xml')]
-        # v61 / P4.22: `continue` dropped the whole FILER from the ownership/activism record with no
-        # trace — a 13D with no XML document read as "no 13D from that filer".
-        if not files:
-            raise RuntimeError(f"sched13: {s['form']} {s['acc']} filed {s['date']} carries no .xml "
-                               f"document (files: {every[:12]}) — a pre-2024 paper/HTML schedule. Read "
-                               f"it by hand and record the filer; it must not drop out silently.")
-        x = _text(_get(_accdir(cik, s['acc']) + f"/{files[0]}", f"{s['acc']}_{files[0]}"))
-        names = [html.unescape(n) for n in re.findall(r'<(?:reportingPersonName|name)>(.*?)</(?:reportingPersonName|name)>', x)]
-        pct = re.findall(r'<percentOfClass>(.*?)</percentOfClass>', x)
-        amt = re.findall(r'<aggregateAmountOwned>(.*?)</aggregateAmountOwned>', x)
-        ev = re.findall(r'<(?:eventDateRequiringFilingOfThisStatement|dateOfEvent|eventDate)>(.*?)</', x)
-        purpose = re.findall(r'<(?:purposeOfTransaction|item4)>(.*?)</(?:purposeOfTransaction|item4)>', x, flags=re.S)
-        ptxt = html.unescape(re.sub(r'\s+', ' ', re.sub('<[^>]+>', ' ', purpose[0])))[:600] if purpose else ''
-        out.append(dict(form=s['form'], filed=s['date'], filer_cik=k, names=names[:3], pct=pct[:2], shares=amt[:2], event=ev[:1], purpose=ptxt, acc=s['acc']))
-    return sorted(out, key=lambda r: r['filed'], reverse=True)
+            # v78 / P11.121: the candidates compared under one key are now RECORDS, already read,
+            # so the max is taken over (filed date, accession) of the rows themselves. The
+            # reduction rule P10.16 certified is unchanged — only what it groups by moved.
+            if k not in seen or (rec['filed'], rec['acc']) > (seen[k]['filed'], seen[k]['acc']):
+                seen[k] = rec
+    return sorted(seen.values(), key=lambda r: r['filed'], reverse=True)
 
 if __name__ == '__main__':
     import sys

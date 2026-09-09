@@ -140,6 +140,48 @@ class Scenario:
                 "documented 'use the discount rate' sentinel, 218z row 18), 0.0 here is not a "
                 "sentinel -- it is a claim. State the terminal margin explicitly; state 0.0 "
                 "only where the terminal really carries no operating margin.")
+        # v78 / P11.118. THIS DATACLASS VALIDATED term_opm AND NOTHING AT ALL ABOUT THE FOUR
+        # PATHS, and dcf() sizes the explicit period from `len(s.growth)` alone -- so a
+        # Scenario whose margin, capex and D&A paths ran longer than its growth path had every
+        # year beyond the growth path SILENTLY DISCARDED, with nothing in the returned `rows`
+        # a reader could compare against the Scenario they wrote. Measured on the shipped
+        # engine fixture (rev0 1000, growth 6% / opm 14% / capex 4.5% / da 3.5%, term_opm 0.14,
+        # r = 0.137, 590.1257 shares): a five-year growth path against seven-year opm, capex
+        # and da paths gives 1.676745 per share over five rows where the seven-year run gives
+        # 1.764422 -- 4.97% of the cell, deleted without a word. mc() carries the same defect
+        # one level up, where `blend()` zips two rails to the SHORTER: with a five-year base
+        # against a seven-year bear rail the rule-212 quantile table moved p50 1.775691 ->
+        # 1.685249 (-5.09%) and p5 1.330947 -> 1.290050 (-3.07%), and with a five-year BEAR
+        # rail against a seven-year base the same call died with a bare IndexError -- so which
+        # of the two happened was decided by which rail the draw picked, i.e. by the seed. It
+        # is the doctrine this module already states for the sibling site (P10.3): a cell value
+        # naming a cell that does not exist is a mis-specification, not a new cell, and picking
+        # the last one written is not a rule. Four paths over one explicit period are ONE
+        # statement about that period; the identity is checked here, at the construction site,
+        # and the raise names all four lengths because the caller's error is which one is odd.
+        _paths = (("growth", self.growth), ("opm", self.opm),
+                  ("capex", self.capex), ("da", self.da))
+        for _pname, _p in _paths:
+            if isinstance(_p, (str, bytes)) or not isinstance(_p, (list, tuple)):
+                raise ValueError(
+                    f"Scenario(): {_pname} = {_p!r} is not a PATH. All four of growth, opm, "
+                    f"capex and da are per-year sequences over the explicit period (rule "
+                    f"20(c): cause, revenue, margin and cash paths -- never a haircut), and a "
+                    f"scalar written for a path reached dcf() unchecked until v78, where it "
+                    f"either sized the explicit period through len() or was subscripted. "
+                    f"State the year-by-year path, one entry per explicit year.")
+        _lens = {_pname: len(_p) for _pname, _p in _paths}
+        if len(set(_lens.values())) != 1 or not self.growth:
+            raise ValueError(
+                f"Scenario(): the four operating paths do not state one explicit period -- "
+                f"growth {_lens['growth']} years, opm {_lens['opm']}, capex {_lens['capex']}, "
+                f"da {_lens['da']}. dcf() sizes the explicit period from the GROWTH path alone "
+                f"and until v78 every year of the other three beyond it was silently discarded "
+                f"(1.076138 per share over five rows against 1.129786 over seven on the "
+                f"shipped fixture, 4.99%), while mc()'s blend zipped two rails to the shorter "
+                f"and moved the mandatory rule-212 quantile table p50 -4.88% on one "
+                f"arrangement and raised a bare IndexError on another. State all four paths "
+                f"over the same years; an explicit period of zero years is not a DCF.")
 
 # ---------------------------------------------------------------- units guard (v61 / P4.15)
 
@@ -287,6 +329,53 @@ def residual_income(inp: Inputs, roe_path, payout_path, omega, r=None):
     # second leg of the pass measured the same boundary one term further on: the terminal
     # omega/(1 + r - omega) INVERTS on a percent r, so both halves of the construction move.
     _assert_decimal_rate("residual_income(): r", r)
+    # v78 / P11.117. OMEGA -- THE PERSISTENCE FACTOR THAT SETS THE ENTIRE TERMINAL OF ONE OF
+    # THE FOUR CENTRAL METHOD CELLS -- CARRIED NO UNIT GUARD AND NO RANGE GUARD. It is the
+    # third fraction on the boundary `_assert_unit_fraction` was written for (v64 / P8.6: a tax
+    # rate and a capital weight are FRACTIONS, and until v64 nothing said so), in this module,
+    # and it was not on that list either -- the P8.6 enumeration drives this function through
+    # the parameter named `r` alone and never varies omega. Measured on Inputs(r=0.10, g=0.02,
+    # shares=1000, book0=400, tax=0.25) with roe_path [0.15]x5 and payout_path [5.0]x5:
+    # omega = 0.6 gives ps 0.522713 and the same fade written as a PERCENT, omega = 60.0,
+    # gives 0.476243 -- minus 8.9%, no raise, a number that reads like a valuation; omega = 1.5
+    # INVERTS the terminal denominator (1 + r - omega < 0) and returned 0.419036 built on a
+    # series that does not converge; and omega = 1.10, i.e. exactly 1 + r, was a bare
+    # ZeroDivisionError carrying no code an interventions.Handler could route. The unit guard
+    # is the binding one here and the divergence guard is stated as well, because they say two
+    # different things: the fraction bound is a UNIT (0.6, never 60), the 1 + r bound is the
+    # actual mathematical domain of `omega / (1 + r - omega)`, and with r > 0 the fraction
+    # bound sits strictly inside it -- so the second cannot fire today and is written so that
+    # widening the first can never silently re-open a divergent terminal.
+    _assert_unit_fraction("residual_income(): omega", omega, allow_one=True)
+    if omega >= 1.0 + r:
+        raise ValueError(
+            f"residual_income(): omega = {omega!r} is at or above 1 + r = {1.0 + r:.6f}, so the "
+            f"terminal `last RI x omega / (1 + r - omega)` is a series that does not converge: "
+            f"the denominator is zero at omega = 1 + r (a bare ZeroDivisionError until v78) and "
+            f"NEGATIVE above it, which silently flips the sign of the whole terminal block and "
+            f"still returns a per-share number (0.419036 measured at omega = 1.5). A "
+            f"persistence factor states how much of the last residual income survives each "
+            f"year; state it as a fraction.")
+    # v78 / P11.117, second limb. AN EMPTY roe_path ESCAPED AS UnboundLocalError ON `ri` -- the
+    # accumulator the terminal is built from -- which was this module's only unnamed crash and
+    # names neither the argument nor the caller's remedy. payout_path is checked against it on
+    # the same line because `payout_path[i]` on a shorter path is the same class of unnamed
+    # crash (IndexError) and the two paths are one statement about one explicit period.
+    if not roe_path:
+        raise ValueError(
+            "residual_income(): roe_path is empty, so there is no explicit period, no residual "
+            "income to persist, and no last RI for the terminal to capitalise. Until v78 this "
+            "left the loop without ever binding `ri` and escaped as an UnboundLocalError naming "
+            "an internal accumulator instead of the argument. State the ROE path; a method cell "
+            "with no explicit years is not a method cell.")
+    if len(payout_path) != len(roe_path):
+        raise ValueError(
+            f"residual_income(): payout_path has {len(payout_path)} years and roe_path has "
+            f"{len(roe_path)}. They are one statement about one explicit period -- the book "
+            f"rolls forward as B + NI - payout, year by year -- so a mismatch is a "
+            f"mis-specification, not a shorter path: until v78 a short payout_path escaped as "
+            f"an IndexError naming a subscript and a long one had its extra years silently "
+            f"ignored. State both paths over the same years.")
     B, pv = inp.book0, 0.0
     for i, roe in enumerate(roe_path):
         ni = B * roe
@@ -588,6 +677,42 @@ def lattice(values: dict, leg_probs: dict, base_value, cond: dict = None, overri
                 f"evidence (SKILL.md:794). State ONE conditioner for {a!r}, or model the joint "
                 f"explicitly as its own leg; the engine will not compose them.")
         _conditioners[a] = b
+    # v78 / P11.115. FIVE GUARDS STOOD ON THE KEYS OF `values`, `overrides` AND `cond` (P4.16,
+    # P8.42, P10.2, P10.3) AND NOT ONE ON THE VALUES, so nothing in this function ever asked
+    # whether a stated leg probability was a probability. A percent written for a fraction ran
+    # clean and multiplied through the weight loop below: on values {'g':200,'m':150,'gm':300}
+    # with base_value 100, p(g)=p(m)=0.50 gives composite 187.500000 with four weights of 0.25,
+    # and the SAME lattice with the two probabilities written as percent -- 50 for 0.50, the
+    # way every probability table prints them -- gives 132600.000000, 707x, with no raise. A
+    # leg above one turns `(1 - pl)` NEGATIVE: p(g)=1.40 gives composite 300.000000 with the
+    # empty cell and the m cell both carrying weight -0.200000, and those negative weights
+    # stand in `table`, which is the object rule 211's memo PRINTS. A conditional branch above
+    # one does the same through `paired`: p(m|g)=1.7 against a stated 0.9 moves the composite
+    # 202.500000 -> 242.500000 (19.8%). The renormaliser cannot see any of it, because
+    # Z = sum(w.values()) is still 1.0 in every one of these cases -- the weights sum to one
+    # and are not a distribution. mc()'s sibling _chol3 has refused a rho outside [-1, 1] since
+    # v61/P4.10 and assert_distribution has refused a scenario prior that is not a distribution
+    # since P4.7; this entry point to the same locked-blend arithmetic refused neither, and the
+    # same test is now applied to leg_probs and to BOTH branches of every stated conditional.
+    # The endpoints 0.0 and 1.0 are admitted: a leg stated as certain is a degenerate lattice
+    # but it is not an impossible number, and refusing it would be deciding something about
+    # evidence (SKILL.md:840's ceiling for an unevidenced leg) that this function does not own.
+    _probs_stated = [(f"leg_probs[{_k!r}]", _v) for _k, _v in leg_probs.items()]
+    for (_a, _b), (_pg, _png) in paired.items():
+        _probs_stated.append((f"cond[({_a!r}, {_b!r})] = p({_a} | {_b})", _pg))
+        _probs_stated.append((f"cond[({_a!r}, {'!' + _b!r})] = p({_a} | not {_b})", _png))
+    for _what, _p in _probs_stated:
+        if (isinstance(_p, bool) or not isinstance(_p, (int, float))
+                or _p != _p or not 0.0 <= _p <= 1.0):
+            raise ValueError(
+                f"lattice(): {_what} = {_p!r} is not a probability (0 <= p <= 1 is required). "
+                f"Until v78 this function checked the KEYS of values, overrides and cond five "
+                f"different ways and never the VALUES, so a percent written for a fraction ran "
+                f"straight through the weight loop: p 50 for p 0.50 on both legs took the "
+                f"composite 187.500000 -> 132600.000000 (707x), and p = 1.40 made `1 - p` "
+                f"NEGATIVE, printing cell weights of -0.200000 in the table the memo shows a "
+                f"reader. The renormaliser cannot catch it -- the weights still sum to 1.0. "
+                f"State each leg and each conditional branch as a FRACTION: 50% is 0.50.")
     w = {}
     for cell in cells:
         p = 1.0
@@ -786,6 +911,32 @@ def mc(inp: Inputs, scen: dict, corr: dict = None, n: int = 10000,
         _seen[_pair] = _k
     rng = random.Random(seed)
     base, bear, bull = scen["base"], scen["bear"], scen["bull"]
+    # v78 / P11.118, the second site. `blend()` below is a zip, and a zip stops at the SHORTER
+    # sequence -- so three rails stating explicit periods of different lengths produced a drawn
+    # Scenario whose paths were truncated to whichever rail the draw happened to lean on. v78's
+    # length identity inside Scenario cannot see this: each of the three rails is internally
+    # consistent, and it is the SET of them that is not one explicit period. Measured on
+    # Inputs(r=0.10, g=0.02, shares=1000, tax=0.25), n=400 seed=7, a seven-year base against a
+    # seven-year bull and a FIVE-year bear: the call died with a bare IndexError out of dcf(),
+    # because the growth path was mixed against the seven-year bull while the margin path was
+    # mixed against the five-year bear. The same three rails with the base cut to five years
+    # instead returned a full, clean rule-212 quantile table with p50 1.095815 against 1.152034
+    # (-4.88%) and p5 0.881795 against 0.904695 (-2.53%) -- so WHICH of the two happened was
+    # decided by which rail each draw picked, i.e. by the seed: one seed truncated the
+    # mandatory table silently and another crashed on the same inputs. Both are refused here,
+    # before any draw, for the reason the correlation factorisation above is checked before any
+    # draw: a bad input must stop the run before it has produced 10,000 plausible numbers.
+    _rail_lens = {_k: len(scen[_k].growth) for _k in ("base", "bear", "bull")}
+    if len(set(_rail_lens.values())) != 1:
+        raise ValueError(
+            f"mc(): the three locked rails state explicit periods of different lengths -- base "
+            f"{_rail_lens['base']} years, bear {_rail_lens['bear']}, bull {_rail_lens['bull']}. "
+            f"Every draw interpolates the base cell against one rail path by path, and until "
+            f"v78 that interpolation was a zip: it stopped at the shorter rail, truncating the "
+            f"drawn scenario silently (rule-212 p50 -4.88%, p5 -2.53% measured) on the "
+            f"arrangements where the truncation was consistent and raising a bare IndexError "
+            f"out of dcf() on the arrangements where it was not, with the seed deciding which. "
+            f"Lock the three rails over the same explicit period.")
     rho = {tuple(sorted(k)): v for k, v in (corr or {}).items()}
     # Factor ONCE, before any draw: the correlation set is an input, not a per-path event,
     # and a bad one must stop the run before it has produced 10,000 plausible numbers.

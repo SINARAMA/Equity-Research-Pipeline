@@ -207,6 +207,31 @@ def _coverage_deadline(as_of, month):
     return None if deadline < dt.date(int(month[:4]), int(month[4:6]), 1) else deadline
 
 
+def _payload_covers(text, as_of, month):
+    """None if THESE BYTES can answer for `as_of`; else why they cannot. Provenance-free.
+
+    v78 / P11.120. The coverage verdict used to be reachable only through _month_file_covers,
+    i.e. only through a PATH, and treasury_series only ever handed it a path that already held a
+    cached payload — so a payload that arrived by fetch inside the call was never tested at all
+    (see the cache gate in treasury_series). The test itself never needed a file: it is a question
+    about a document's contents, so it is asked of the document. _month_file_covers is kept as the
+    file-shaped caller of this, because the P11.78/P11.79 assertions drive it by path.
+    """
+    deadline = _coverage_deadline(as_of, month)
+    if deadline is None:
+        return None            # nothing in this month can be required yet; see _coverage_deadline
+    prints = re.findall(r'<d:NEW_DATE[^>]*>(\d{4}-\d{2}-\d{2})', text)
+    latest = max(prints) if prints else None
+    if latest is not None and latest >= deadline.isoformat():
+        return None
+    # v74 / P11.79. The mtime limb stood at this point in _month_file_covers and is deleted, not
+    # narrowed. The verdict is a function of the BYTES ALONE, so it is the same on the run that
+    # wrote the file and on every run after it — which is the property the parameter was trying to
+    # buy and could not. v78 / P11.120 makes that literal: this function never sees a path.
+    return (f"its latest <d:NEW_DATE> is {latest or 'absent'} but this call needs coverage through "
+            f"{deadline.isoformat()}, so the {month} payload does not carry the prints this call needs")
+
+
 def _month_file_covers(path, as_of, month):
     """None if the cached ust_YYYYMM.xml can answer for `as_of`; else why it cannot.
 
@@ -254,19 +279,13 @@ def _month_file_covers(path, as_of, month):
     A month the source genuinely never published through — a real outage in the last week — now
     RAISES rather than being served, on every run. That is the intended direction: a raise is
     REPORTED (217b) and a wrong risk-free rate is not.
+
+    v78 / P11.120. The verdict itself moved into _payload_covers, which takes the BYTES; this
+    reads the file and asks that question of what it read. The split exists because the verdict
+    was only ever reachable through a path, and the payload treasury_series serves is not always
+    on a path it has read — a cold cache fetched and served one with no coverage test at all.
     """
-    deadline = _coverage_deadline(as_of, month)
-    if deadline is None:
-        return None            # nothing in this month can be required yet; see _coverage_deadline
-    prints = re.findall(r'<d:NEW_DATE[^>]*>(\d{4}-\d{2}-\d{2})', open(path, encoding='utf-8', errors='ignore').read())
-    latest = max(prints) if prints else None
-    if latest is not None and latest >= deadline.isoformat():
-        return None
-    # v74 / P11.79. The mtime limb stood here and is deleted, not narrowed. The verdict is now a
-    # function of the BYTES ALONE, so it is the same on the run that wrote the file and on every
-    # run after it — which is the property the parameter was trying to buy and could not.
-    return (f"its latest <d:NEW_DATE> is {latest or 'absent'} but this call needs coverage through "
-            f"{deadline.isoformat()}, so the {month} file does not carry the prints this call needs")
+    return _payload_covers(open(path, encoding='utf-8', errors='ignore').read(), as_of, month)
 
 def treasury_series(as_of, month=None):
     """[(YYYY-MM-DD, 10-year %)] for as_of's month, TRUNCATED AT as_of. Ascending.
@@ -288,13 +307,59 @@ def treasury_series(as_of, month=None):
            f"?data=daily_treasury_yield_curve&field_tdr_date_value_month={month}")
     name, expect = f"ust_{month}.xml", r'<feed[\s>]|<d:NEW_DATE'
     p = os.path.join(_C, name)
-    # v64 / P8.72. THE CACHE GATE IS HERE, not in _fetch, because the question "is this payload
-    # old?" is only answerable by the caller that knows what as_of it needs. _fetch re-used
+
+    def _entries(text):
+        """The <entry> blocks, or the coded feed-shape raise. Called again after a re-fetch,
+        because the bytes parsed must be the bytes served (v78 / P11.120)."""
+        ents = re.findall(r'<entry\b.*?</entry>', text, flags=re.S)
+        if not ents and re.search(r'<d:NEW_DATE', text):
+            # v66 / P9.17: uncoded. A feed-shape change is the recurring, machine-identifiable
+            # class the taxonomy exists to carry, and it must not be counted with a fetch failure.
+            raise MacroRaise(f"treasury_series({month}): the feed carries <d:NEW_DATE> elements but no "
+                             f"<entry> blocks — the feed shape changed. Do NOT fall back to zipping the "
+                             f"two element lists (P4.11): that misaligns every later date silently.",
+                             code="macro.treasury_feed_shape")
+        return ents
+
+    # v64 / P8.72. THE COVERAGE GATE IS HERE, not in _fetch, because the question "is this payload
+    # old?" is only answerable by the caller that knows what as_of it needs. _fetch re-uses
     # ust_YYYYMM.xml on the `expect` marker alone, and that marker matches on day 1 of the month.
-    # A stale-but-valid month file is refused and re-fetched; a re-fetch that cannot happen is a
+    # A stale-but-valid month payload is refused and re-fetched; a re-fetch that cannot happen is a
     # CODED raise, never a silently truncated series — that is the "a missing input RAISES"
     # doctrine, and it is load-bearing in the one input that reprices every scenario.
-    stale = _month_file_covers(p, a, month) if _payload_ok(p, expect) else None
+    #
+    # v78 / P11.120. THE GATE WAS CONDITIONED ON A CACHE EXISTING and this is where that was
+    # written: `stale = _month_file_covers(p, a, month) if _payload_ok(p, expect) else None`. With
+    # no readable payload on the box the verdict was None, the whole re-fetch-and-re-test block was
+    # skipped, and the download went straight out through _get with NO COVERAGE TEST OF ANY KIND —
+    # so the FIRST run in any fresh session served whatever the feed handed it. Measured with an
+    # empty cache directory, identical source bytes and one fetch: run 1 returned the 2026-08-04
+    # print for an as_of of 2026-08-28 (24 days short, up to 79bp of risk-free rate into Ke and
+    # every DCF) and runs 2 and 3 RAISED macro.treasury_cache_stale on that same payload — identical
+    # bytes, identical as_of, opposite verdicts, decided by whether the box happened to hold a
+    # cache. The default cache root is a temp directory, so in a fresh container every run is run 1
+    # and the raise never fired; P8.72, P9.9, P11.78 and P11.79 all repaired the CACHED path.
+    # The verdict is now taken from the BYTES SERVED, after the fetch, wherever they came from:
+    # `served` is the text this call will parse, and _payload_covers is asked about IT. `cached`
+    # records only whether a re-fetch is still worth making — a payload this call just downloaded
+    # cannot be improved by downloading it again, so that case raises here rather than fetching
+    # twice. It is NOT a completeness signal and no mtime enters the decision (P11.79).
+    cached = _payload_ok(p, expect)
+    served = _get(url, name, expect)
+    entries = _entries(served)
+    stale = _payload_covers(served, a, month)
+    if stale and not cached:
+        raise MacroRaise(
+            f"treasury_series({month}): the {name} payload FETCHED BY THIS CALL is short for as_of "
+            f"{a} ({stale}). It was NOT served: the treasury monthly file GROWS THROUGH THE MONTH, "
+            f"so serving it returns a print dated before as_of as though it were the last one at or "
+            f"before as_of — in this module's own fixture up to 79bp of risk-free rate into Ke and "
+            f"every DCF. There was no cached copy to re-fetch over, so a second download of the "
+            f"same bytes would prove nothing. Either treasury.gov has not published through that "
+            f"date yet, or the feed is being served from an intermediary cache; state in the memo "
+            f"which print date was used and why. Never hand-source around this — report it "
+            f"(rule 217b).",
+            code="macro.treasury_cache_stale")
     if stale:
         try:
             _download(url, p, expect)
@@ -323,7 +388,12 @@ def treasury_series(as_of, month=None):
         # above, where the NEXT run read the stamp this one left and served the short file with no
         # re-fetch and no raise. The re-test is unchanged in what it does — it asks the same
         # contents question the first call asked, of the bytes that just arrived.
-        still = _month_file_covers(p, a, month)
+        # v78 / P11.120: it asks it of the bytes that will actually be PARSED — the re-fetched
+        # payload is re-read and re-parsed here, where the old code re-tested the file and then
+        # fell through to a `x = _get(...)` that read it a second time.
+        served = _get(url, name, expect)
+        entries = _entries(served)
+        still = _payload_covers(served, a, month)
         if still:
             raise MacroRaise(
                 f"treasury_series({month}): the cached {name} was STALE for as_of {a} ({stale}), the "
@@ -335,15 +405,6 @@ def treasury_series(as_of, month=None):
                 f"served from an intermediary cache; state in the memo which print date was used and "
                 f"why. Never hand-source around this — report it (rule 217b).",
                 code="macro.treasury_cache_stale")
-    x = _get(url, name, expect)
-    entries = re.findall(r'<entry\b.*?</entry>', x, flags=re.S)
-    if not entries and re.search(r'<d:NEW_DATE', x):
-        # v66 / P9.17: uncoded. A feed-shape change is the recurring, machine-identifiable class
-        # the taxonomy exists to carry, and it must not be counted with a fetch failure.
-        raise MacroRaise(f"treasury_series({month}): the feed carries <d:NEW_DATE> elements but no "
-                         f"<entry> blocks — the feed shape changed. Do NOT fall back to zipping the "
-                         f"two element lists (P4.11): that misaligns every later date silently.",
-                         code="macro.treasury_feed_shape")
     rows = []
     for ent in entries:
         d = re.search(r'<d:NEW_DATE[^>]*>(.*?)</d:NEW_DATE>', ent)

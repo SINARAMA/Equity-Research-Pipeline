@@ -138,7 +138,21 @@ def _as_filed(pts, cutoff, tag, code="asof.fact_undated"):
     so this fires only where the payload really cannot support an as-of read (P9.38's note
     on `_filed_or_raise` records the same reasoning for the split lattice).
     """
-    out, undated = {}, []
+    # THE SAME-DAY AMBIGUITY WAS TESTED AGAINST WHATEVER WAS CURRENTLY THE BEST FACT, SO THE
+    # ORDER THE SEC SERIALISED THE ARRAY DECIDED THE VERDICT (v78 / P11.128). The raise stood
+    # inside the walk, on `fl == out[k][0] and x["val"] != out[k][1]`, and `out[k]` is only
+    # ever "the latest filing SEEN SO FAR": on three facts for one period — two disagreeing
+    # values filed on one day and a third filed three years later — the order presenting the
+    # ambiguous pair first RAISED asof.restatement_ambiguous, and the order presenting the
+    # later restatement in between RETURNED the superseding value cleanly. Identical payload
+    # content, opposite verdicts, and this walk sits behind stitch, quarterly, annual,
+    # per_share and both series readers, so one of the two orders refused an entire filer's
+    # series for nothing present in the data. The answer was never in doubt: the fact that
+    # stands is the latest filing at or before the cutoff, which is the same value under both
+    # orders. Candidates are collected per (period, filing date) and the ambiguity is decided
+    # AFTER the walk, on the MAXIMUM filed date alone — a same-day disagreement a later filing
+    # supersedes is superseded, and one that stands at the top of the lattice still refuses.
+    cands, undated = {}, []
     for x in pts:
         if not x.get("end"):
             continue
@@ -149,20 +163,27 @@ def _as_filed(pts, cutoff, tag, code="asof.fact_undated"):
         if fl > cutoff or x["end"] > cutoff:
             continue
         k = (x.get("start"), x["end"])
-        if k not in out or fl > out[k][0]:
-            out[k] = (fl, x["val"])
-        elif fl == out[k][0] and x["val"] != out[k][1]:
-            # Two facts for one period, filed the SAME DAY, disagreeing. The filed-date
-            # lattice is the only instrument this module has for choosing between them and
-            # it cannot separate these, so nothing here may pick — the serialisation order
-            # used to.
+        cands.setdefault(k, {}).setdefault(fl, []).append(x["val"])
+    out = {}
+    for k, by_filed in cands.items():
+        top = max(by_filed)
+        distinct = []
+        for v in by_filed[top]:
+            if v not in distinct:
+                distinct.append(v)
+        if len(distinct) > 1:
+            # Two facts for one period, filed the SAME DAY, disagreeing, AND NOTHING FILED
+            # LATER. The filed-date lattice is the only instrument this module has for
+            # choosing between them and it cannot separate these, so nothing here may pick —
+            # the serialisation order used to.
             raise SourcingRaise(
-                f"tag {tag} reports period {k[0]}..{k[1]} twice, both filed {fl}, with "
-                f"different values ({out[k][1]} and {x['val']}). The filed-date lattice "
-                f"cannot order two facts filed the same day, and the last one serialised "
-                f"used to win silently. Name the accession this run reads, or source the "
-                f"period elsewhere",
+                f"tag {tag} reports period {k[0]}..{k[1]} twice, both filed {top}, with "
+                f"different values ({distinct[0]} and {distinct[1]}), and no later filing "
+                f"supersedes them. The filed-date lattice cannot order two facts filed the "
+                f"same day, and the last one serialised used to win silently. Name the "
+                f"accession this run reads, or source the period elsewhere",
                 "STRUCTURAL", tag, code="asof.restatement_ambiguous")
+        out[k] = (top, distinct[0])
     if undated:
         raise SourcingRaise(
             f"{len(undated)} fact(s) on tag {tag} carry no `filed` date (e.g. "
@@ -255,8 +276,31 @@ def check_entity(cik, subs):
     Detects and RAISES rather than auto-following: resolving the predecessor CIK is a
     lookup, and a lookup done once and promoted is exactly what the handler is for.
     """
-    forms = set(subs["filings"]["recent"]["form"])
-    dates = subs["filings"]["recent"]["filingDate"]
+    # `subs["filings"]["recent"]["form"]` STOOD HERE WITH NOTHING ASKING WHETHER `subs` WAS A
+    # SUBMISSIONS PAYLOAD AT ALL (v78 / P11.131). Measured on four payloads: the normal one
+    # returned its record, the successor case raised filer.successor_registrant, the empty
+    # case raised filer.no_annual_report — and a vendor rate-limit note, a small object
+    # carrying a courtesy sentence and nothing else, came out as a bare KeyError with a `.code`
+    # of None, which interventions.Handler can only log as unclassified and which per P9.46
+    # then routes to the class that PERMITS promotion. This is P4.22's class, and the
+    # shape-check pattern is written out in the module this one is read beside
+    # (scripts/edgar.py's `_sub_rows`, which refuses a submissions block missing a column
+    # rather than defaulting it). One shape check, one coded refusal, naming what was missing.
+    filings = subs.get("filings") if isinstance(subs, dict) else None
+    recent = filings.get("recent") if isinstance(filings, dict) else None
+    if not isinstance(recent, dict) or not isinstance(recent.get("form"), (list, tuple)) \
+            or not isinstance(recent.get("filingDate"), (list, tuple)):
+        raise SourcingRaise(
+            f"CIK {cik}: this is not a readable submissions payload — it carries no "
+            f"filings.recent.form / filings.recent.filingDate arrays (top level "
+            f"{sorted(subs)[:6] if isinstance(subs, dict) else type(subs).__name__}). A "
+            f"vendor error page or a rate-limit note reaches this line looking exactly like "
+            f"this and used to escape as a bare KeyError with no code, which cannot be "
+            f"routed. Re-fetch this filer's submissions JSON before any entity check is read "
+            f"off it",
+            "STRUCTURAL", None, code="filer.submissions_unreadable")
+    forms = set(recent["form"])
+    dates = recent["filingDate"]
     first = min(dates) if dates else None
     if "8-K12B" in forms:
         raise SourcingRaise(
@@ -780,6 +824,21 @@ def _raw(facts, tags, cutoff, unit="USD"):
     return None, {}
 
 
+# THE ONLY TWO REPORTED-BRANCH FAILURES THE DERIVATION MAY ANSWER (v78 / P11.129). `except
+# SourcingRaise` with no code test stood at the head of ebit_series, so EVERY refusal the
+# strict reader made was answered with the pretax-plus-interest bridge — including
+# tag.unit_ambiguous, whose own message asks the CALLER to name the unit the concept is
+# measured in, and which the derivation answers by discarding the tag. `tag.none_found` is
+# RC3b, the issuer that presents no operating-income subtotal at all (CASY, ADP, RKT), and
+# `tag.series_stale` is the PPG shape this module documents in annual_tag_discontinued: the
+# annual tag was discontinued but the history exists, which is exactly the population the
+# overlap certification is defined on. Every other code — a two-unit tag, a cross-unit blend,
+# an undated fact, a same-day restatement, a candidate list wholly rejected as variants — is
+# a question about which facts to read, and doctrine 217b says a raise is REPORTED, never
+# hand-sourced around. Those re-raise unchanged, carrying their own code.
+_EBIT_DERIVABLE_FROM = ("tag.none_found", "tag.series_stale")
+
+
 def ebit_series(facts, latest_period=None, net_interest_sign=None, *, as_of=None):
     """EBIT, reported where the issuer presents it and DERIVED where it does not.
 
@@ -788,12 +847,32 @@ def ebit_series(facts, latest_period=None, net_interest_sign=None, *, as_of=None
     INCOME (the taxonomy's own credit-balance convention). It is never guessed, and it is
     only consulted where the sign cannot be certified against the issuer's own tagged
     operating result.
+
+    v78 / P11.129: the reported branch's handler CAUGHT EVERY SourcingRaise AND ANSWERED IT
+    WITH THE BRIDGE, the gross-interest bridge was never certified even where the issuer's own
+    tagged operating result sat in the payload, and the derived series ran no staleness gate
+    at all. Measured: on a filer whose operating-income tag carries two units the strict
+    reader raised tag.unit_ambiguous and this function published 1140.0 against a reported
+    1540.0 for the same year — -26.0%, certification not performed, in the series that feeds
+    the year-1 anchor and the terminal margin. All three limbs are gated below.
     """
     cutoff = as_of_str(as_of, "primitives.ebit_series")
     try:
         s = stitched_or_raise(facts, "ebit", latest_period, as_of=cutoff)
         return dict(series=s["series"], basis="REPORTED", tags=s["tags_used"], stitch=s)
     except SourcingRaise as first:
+        if first.code not in _EBIT_DERIVABLE_FROM:
+            raise
+        # THE TAGGED OPERATING RESULT, READ ONCE AND USED BY BOTH BRANCHES. `except
+        # SourcingRaise: tagged = {}` stood further down and served the net branch alone, so
+        # the gross branch returned an uncertified bridge even on the PPG shape, where five
+        # tagged years are sitting right there to certify it against. Where the reported
+        # branch failed on staleness the stitch itself SUCCEEDED — stitched_or_raise stitches
+        # first and tests the staleness of the result — so the tagged series is available and
+        # is not swallowed; where it failed on tag.none_found there is no tagged series and
+        # the overlap is empty, which certify_annual_bridge already reports as n=0.
+        tagged = (stitch(facts, "ebit", as_of=cutoff)["series"]
+                  if first.code == "tag.series_stale" else {})
         pt, pre = _raw(facts, _PRETAX, cutoff)
         it, inte = _raw(facts, _INTEREST, cutoff)
         if not pre or not inte:
@@ -807,13 +886,73 @@ def ebit_series(facts, latest_period=None, net_interest_sign=None, *, as_of=None
             raise SourcingRaise(
                 f"pretax ({pt}) and interest ({it}) share no period — cannot derive EBIT",
                 "STRUCTURAL", "ebit", code="ebit.derivation_no_overlap")
+
+        # THE DERIVED SERIES RAN NO STALENESS GATE AT ALL (v78 / P11.129, limb two). The
+        # reported branch is gated by stitched_or_raise on exactly this test, and the
+        # derivation — the branch with NOTHING to check its answer against, which is why RC3b
+        # stamps it DERIVED — was returned unexamined: measured, a filer whose latest reported
+        # period is 2026-12-31 got a derived series stopping at 2018-12-31, eight years short,
+        # with no raise, where the strict reader raises tag.series_stale. It is run on every
+        # return path below because all three publish the same period keys, and against the
+        # same 400-day bound and the same caller-or-derived basis stitched_or_raise uses, so
+        # one branch of this function cannot be staler than the other.
+        derived_end = max(e for _, e in common)
+        stale_against, stale_basis = ((latest_period, "supplied by the caller")
+                                      if latest_period is not None else
+                                      (filer_latest_period(facts, cutoff),
+                                       "derived from the filer's own facts"))
+        if (_d(str(stale_against)[:10]) - _d(derived_end)).days > 400:
+            raise SourcingRaise(
+                f"the DERIVED EBIT series (pretax {pt} + interest {it}) stops at "
+                f"{derived_end} against a latest reported period of {stale_against} "
+                f"({stale_basis}) — the reported branch is gated on this test and the "
+                f"derivation used to be returned without it. Source EBIT elsewhere for the "
+                f"missing years, or state that this filer's EBIT ends there. Original: "
+                f"{first.reason}",
+                "STRUCTURAL", "ebit", code="tag.series_stale")
+
         if it not in _INTEREST_NET:
             # A gross-expense element is DEBIT-balance and unambiguous: a positive value is
-            # an expense and EBIT = pretax + interest expense. Unchanged, and deliberately
-            # so — the defect below is specific to the NET names.
-            return dict(series={k: pre[k] + inte[k] for k in common}, sign=1,
-                        basis=f"DERIVED: pretax + gross interest ({it})",
-                        tags=[pt, it], stitch=None)
+            # an expense and EBIT = pretax + interest expense. The ARITHMETIC is unchanged and
+            # deliberately so — the P5.3 defect below is specific to the NET names.
+            #
+            # WHAT WAS MISSING IS THE CERTIFICATION (v78 / P11.129, limb one). This branch
+            # returned the bridge the moment the reported branch failed for any reason, and
+            # never once compared it against a tagged operating result even where one was in
+            # the payload — measured, 1140.0 published against a reported 1540.0 for the same
+            # year, -26.0%, on the same order as the 8.8-63.1% PPG errors annual_tag_
+            # discontinued() says disqualify this bridge outright. That function states this
+            # module's standing rule in full: a bridge that cannot reproduce the years where
+            # BOTH sides exist may not be used for the years where only one does — certify on
+            # the overlap or refuse. So where the issuer tagged an operating result over three
+            # or more of the derived periods the bridge is certified against them and a miss
+            # REFUSES; where no such overlap exists (RC3b — CASY, ADP, RKT present no
+            # operating subtotal at all) there is nothing to certify against, which is the
+            # population this derivation was written for, and the basis says so in as many
+            # words instead of leaving a reader to assume it was checked.
+            gross = {k: pre[k] + inte[k] for k in common}
+            ok_g, worst_g, n_g = certify_annual_bridge(tagged, gross)
+            if n_g >= 3 and not ok_g:
+                raise SourcingRaise(
+                    f"the pretax ({pt}) + gross interest ({it}) bridge does not reproduce "
+                    f"this issuer's own tagged operating result: worst error "
+                    f"{'n/a' if worst_g is None else format(worst_g, '.1%')} over {n_g} "
+                    f"overlapping tagged period(s), against a tolerance of "
+                    f"{ANNUAL_BRIDGE_TOL:.0%}. A bridge that cannot reproduce the years where "
+                    f"both sides exist may not be used for the years where only one does, and "
+                    f"this one used to be published uncertified whenever the reported branch "
+                    f"raised for any reason at all. Read the reported series (its raise names "
+                    f"what stopped it: {first.reason}), or state that this filer's EBIT may "
+                    f"not be bridged",
+                    "STRUCTURAL", "ebit", code="ebit.gross_bridge_uncertified")
+            return dict(series=gross, sign=1,
+                        basis=(f"DERIVED: pretax + gross interest ({it}) — "
+                               + (f"CERTIFIED on {n_g} overlapping tagged period(s), worst "
+                                  f"{worst_g:.2%}" if ok_g and worst_g is not None else
+                                  f"certification NOT PERFORMED: {n_g} overlapping tagged "
+                                  f"period(s), fewer than the 3 certify_annual_bridge needs")),
+                        tags=[pt, it], stitch=None,
+                        certified=dict(overlap=n_g, worst=worst_g, ok=ok_g))
 
         # THE NET BRANCH ADDED A NET FIGURE AS IF IT WERE A GROSS EXPENSE (P5.3).
         # `_INTEREST_NET` existed for exactly one purpose — to print the word 'NET' into the
@@ -856,10 +995,11 @@ def ebit_series(facts, latest_period=None, net_interest_sign=None, *, as_of=None
                               f"interest ({it}) — sign SUPPLIED by the caller, not certified "
                               f"against a tagged operating result",
                         tags=[pt, it], stitch=None)
-        try:
-            tagged = stitch(facts, "ebit", as_of=cutoff)["series"]
-        except SourcingRaise:
-            tagged = {}                      # no operating-income tag anywhere: no overlap
+        # `try: tagged = stitch(...) except SourcingRaise: tagged = {}` STOOD HERE (v78 /
+        # P11.129). The swallow is gone with it: `tagged` is read once at the head of this
+        # handler, where the reported branch's own code says whether a tagged series exists,
+        # and the gross branch above certifies against the same object rather than against
+        # nothing at all.
         ok_p, worst_p, n_ov = certify_annual_bridge(tagged, plus)
         ok_m, worst_m, _ = certify_annual_bridge(tagged, minus)
         if ok_p or ok_m:
@@ -1182,20 +1322,63 @@ def next_fy_end(facts, as_of, concept="revenue"):
 #         filed 2025-11-07. A 2021 price of ~560 over 1.5687 is a trailing P/E of 357 against
 #         23.8 — the ORLY 15x error this module's header says it exists to eliminate, arrived
 #         at from the other side.
+# ---- AND ALL FOUR READERS OF THIS SERIES MUST READ THE SAME UNIT (v78 / P11.125) ---------
+# `per_share` filtered on ONE unit (`unit not in tags[tag]["units"]: continue`) while
+# `per_share_normalized`, `per_share_convention_check` and `per_share_or_raise`'s backstop
+# each looped `for unit, pts in tags[tag]["units"].items()` and MERGED every unit into one
+# latest-filed-wins dict. So the series that is published and the series the identity gate
+# verifies were not the same series: measured on the shipped ORLY payload, which genuinely
+# carries diluted EPS in two units (2 points in one, 121 in the other), at an as-of of
+# 2011-01-01 per_share returns 2 periods and per_share_normalized returns 3 — the extra
+# period was published at 1.4, per_share_or_raise returned without raising, and that period
+# could not appear in the eps leg of per_share_identity at all, because the gate reads the
+# single-unit view. A period the identity gate structurally cannot see is a period rule 40c's
+# denominator carries unverified.
+#
+# This is the artefact P9.32 made stitch() REFUSE, on the stated ground that which series is
+# meant is not implied by the data and is a question only the caller can answer; the per-share
+# path never received that fix. It receives it here, in stitch's own shape: the named unit
+# wins where the tag carries it, a tag carrying several units and not the named one is
+# REFUSED with the counts in the message rather than merged, and a tag carrying one other unit
+# contributes nothing — which reaches the caller as per_share.no_facts naming the unit asked
+# for, not as a silent substitution of a unit nobody named.
+def _per_share_pts(tags, tag, unit, where):
+    """The fact list for ONE unit of `tag` in one taxonomy block, or None where there is none."""
+    if tag not in tags:
+        return None
+    units = tags[tag]["units"]
+    if unit in units:
+        return units[unit]
+    if len(units) > 1:
+        raise SourcingRaise(
+            f"{where}: tag {tag} carries facts in more than one unit "
+            f"({ {u: len(v) for u, v in units.items()} }) and none of them is the {unit!r} "
+            f"this reader was asked for, so which series is meant is not implied by the data "
+            f"— the units used to be merged into one latest-filed-wins dict, which published "
+            f"periods the accounting identity could not see. Pass unit= naming the unit this "
+            f"per-share concept is measured in",
+            "STRUCTURAL", tag, code="tag.unit_ambiguous")
+    return None
+
+
 def per_share(facts, tag="EarningsPerShareDiluted", unit="USD/shares", *, as_of=None):
     """Per-share series on ONE split convention: latest filing AS OF `as_of` wins, per period.
 
     `as_of` is REQUIRED (P10.9). `filed = x.get("filed", "")` also stood here — a silent
     default on the one field the whole convention argument turns on — and it is `_as_filed`'s
     coded refusal now.
+
+    `unit` is the view the whole per-share path reads (v78 / P11.125): this function had the
+    parameter and the three functions that publish and verify the same series did not.
     """
     cutoff = as_of_str(as_of, "primitives.per_share")
     t = facts.get("facts", facts)
     best = {}
     for tax, tags in t.items():
-        if tag not in tags or unit not in tags[tag]["units"]:
+        pts = _per_share_pts(tags, tag, unit, "primitives.per_share")
+        if pts is None:
             continue
-        for k, fv in _as_filed(tags[tag]["units"][unit], cutoff, tag,
+        for k, fv in _as_filed(pts, cutoff, tag,
                                code="per_share.fact_undated").items():
             if not k[0]:                             # flows only; an EPS instant is meaningless
                 continue
@@ -1203,39 +1386,48 @@ def per_share(facts, tag="EarningsPerShareDiluted", unit="USD/shares", *, as_of=
                 best[k] = fv
     if not best:
         raise SourcingRaise(
-            f"no {tag} facts FILED on or before {cutoff}", "STRUCTURAL", tag,
+            f"no {tag} facts in {unit!r} FILED on or before {cutoff}", "STRUCTURAL", tag,
             code="per_share.no_facts")
     return {k: v for k, (f, v) in best.items()}
 
 
-def per_share_convention_check(facts, tag="EarningsPerShareDiluted", *, as_of=None):
+def per_share_convention_check(facts, tag="EarningsPerShareDiluted", unit="USD/shares", *,
+                               as_of=None):
     """Report periods where companyfacts carries more than one split convention.
 
     `as_of` is REQUIRED (P10.9): a period looks "mixed" only because the payload carries both
     the as-filed and the restated value, and whether the restated one exists YET is exactly
     what the analysis date decides.
+
+    `unit` is REQUIRED IN THE SAME SENSE (v78 / P11.125). `for unit, pts in
+    tags[tag]["units"].items()` stood here, so this report merged every unit on the tag while
+    per_share read one — two units that disagree are two conventions by construction, and this
+    function's whole subject is periods carrying more than one convention. It reads the same
+    single-unit view the published series and the identity gate do, and `unit_read` rides out
+    with the receipt so a caller can see which one.
     """
     cutoff = as_of_str(as_of, "primitives.per_share_convention_check")
     t = facts.get("facts", facts)
     seen = {}
     for tax, tags in t.items():
-        if tag not in tags:
+        pts = _per_share_pts(tags, tag, unit, "primitives.per_share_convention_check")
+        if pts is None:
             continue
-        for unit, pts in tags[tag]["units"].items():
-            for x in pts:
-                if x.get("start") and x.get("end"):
-                    fl = _filed_or_raise(x, tag, f"period {x['start']}..{x['end']}")
-                    if fl > cutoff or x["end"] > cutoff:
-                        continue
-                    seen.setdefault((x["start"], x["end"]), set()).add(round(x["val"], 4))
+        for x in pts:
+            if x.get("start") and x.get("end"):
+                fl = _filed_or_raise(x, tag, f"period {x['start']}..{x['end']}")
+                if fl > cutoff or x["end"] > cutoff:
+                    continue
+                seen.setdefault((x["start"], x["end"]), set()).add(round(x["val"], 4))
     mixed = {k: sorted(v) for k, v in seen.items() if len(v) > 1
              and max(map(abs, v)) > 1.15 * min(map(abs, v))}
-    return dict(periods_checked=len(seen), mixed=mixed,
+    return dict(periods_checked=len(seen), mixed=mixed, unit_read=unit,
                 factors=sorted({round(max(map(abs, v)) / max(min(map(abs, v)), 1e-9), 2)
                                 for v in mixed.values()}))
 
 
-def per_share_normalized(facts, tag="EarningsPerShareDiluted", *, as_of=None):
+def per_share_normalized(facts, tag="EarningsPerShareDiluted", unit="USD/shares", *,
+                         as_of=None):
     """One split convention across the WHOLE series, using FILED DATES — not ratios.
 
     First attempt used the ratio between consecutive years and matched it to a tagged
@@ -1256,31 +1448,38 @@ def per_share_normalized(facts, tag="EarningsPerShareDiluted", *, as_of=None):
     the fact taken for each period is the latest one FILED by then. FAST FY2022 comes back
     1.89 at any as-of before 2025-05-21's ex-date, where it used to come back 0.945 on every
     date including 2021.
+
+    v78 / P11.125: AND IT MERGED EVERY UNIT ON THE TAG WHILE per_share() FILTERED ON ONE. This
+    is the function that PUBLISHES the series, and the one that VERIFIES it reads the
+    single-unit view, so any period reaching here from a second unit was published without the
+    identity gate ever being able to see it. It takes the same `unit` parameter now.
     """
     cutoff = as_of_str(as_of, "primitives.per_share_normalized")
     t = facts.get("facts", facts)
     ev = split_events(facts, as_of=cutoff)        # [(context_end, factor, first_filed)]
     best = {}
     for tax, tags in t.items():
-        if tag not in tags:
+        # `fl = x.get("filed", "") if not ev` STOOD INSIDE A `for unit, pts in
+        # tags[tag]["units"].items()` LOOP HERE (P9.38's residual, and P11.125's site). An
+        # undated per-share fact both won the latest-filing comparison on the wrong evidence
+        # and then sat out the rescale test below, which was guarded on the same truthiness —
+        # and the `if ev` made the whole guard conditional on the filer having tagged a
+        # split, so a filer with none was read on empty strings. The wall is not optional
+        # and neither is the date: `_as_filed` refuses an undated fact whatever the
+        # lattice looks like, and it cuts on the as-of date (P10.9). The UNIT was not
+        # optional either and this loop was where the merge happened: v78 / P11.125.
+        pts = _per_share_pts(tags, tag, unit, "primitives.per_share_normalized")
+        if pts is None:
             continue
-        for unit, pts in tags[tag]["units"].items():
-            # `fl = x.get("filed", "") if not ev` STOOD HERE (P9.38's residual). An undated
-            # per-share fact both won the latest-filing comparison on the wrong evidence and
-            # then sat out the rescale test below, which was guarded on the same truthiness —
-            # and the `if ev` made the whole guard conditional on the filer having tagged a
-            # split, so a filer with none was read on empty strings. The wall is not optional
-            # and neither is the date: `_as_filed` refuses an undated fact whatever the
-            # lattice looks like, and it cuts on the as-of date (P10.9).
-            for k, fv in _as_filed(pts, cutoff, tag,
-                                   code="per_share.fact_undated").items():
-                if not k[0]:
-                    continue
-                if k not in best or fv[0] > best[k][0]:
-                    best[k] = fv
+        for k, fv in _as_filed(pts, cutoff, tag,
+                               code="per_share.fact_undated").items():
+            if not k[0]:
+                continue
+            if k not in best or fv[0] > best[k][0]:
+                best[k] = fv
     if not best:
         raise SourcingRaise(
-            f"no {tag} facts FILED on or before {cutoff}", "STRUCTURAL", tag,
+            f"no {tag} facts in {unit!r} FILED on or before {cutoff}", "STRUCTURAL", tag,
             code="per_share.no_facts")
 
     series, applied = {}, []
@@ -1303,7 +1502,7 @@ def per_share_normalized(facts, tag="EarningsPerShareDiluted", *, as_of=None):
                 normalized=bool(applied))
 
 
-def per_share_or_raise(facts, tag="EarningsPerShareDiluted", *, as_of=None):
+def per_share_or_raise(facts, tag="EarningsPerShareDiluted", unit="USD/shares", *, as_of=None):
     """Detect, normalize where the metadata settles it, RAISE where it does not.
 
     Per the exception-handler design: code detects reliably and hands the LLM a fully
@@ -1314,9 +1513,14 @@ def per_share_or_raise(facts, tag="EarningsPerShareDiluted", *, as_of=None):
     `as_of` is REQUIRED and threaded to every limb below (P10.9). This is the function rule
     40c divides a split-adjusted price by, and it is the one harvest/probe6.py called with no
     date in the same run in which it called next_fy_end(facts, '2026-08-30').
+
+    `unit` is REQUIRED IN EXACTLY THE SAME SENSE AND IS THREADED THE SAME WAY (v78 / P11.125).
+    The normalizer, the identity gate and the unresolved-period backstop below were reading
+    two different views of one tag — the gate one unit, the other two all of them merged — so
+    this function could release a series carrying a period the gate had never tested.
     """
     cutoff = as_of_str(as_of, "primitives.per_share_or_raise")
-    r = per_share_normalized(facts, tag, as_of=cutoff)
+    r = per_share_normalized(facts, tag, unit, as_of=cutoff)
     # The consecutive-year ratio check that stood here is DELETED. It is the exact
     # instrument this module's docstring bans — real earnings changes ride on top of
     # the factor — and it duly false-positived on AOS (a 0.648 ratio in 2009 tripping
@@ -1361,7 +1565,7 @@ def per_share_or_raise(facts, tag="EarningsPerShareDiluted", *, as_of=None):
         # rule 40c divides a split-ADJUSTED price by it whether or not the filer ever split.
         # So the raise is UNCONDITIONAL now and keeps the code the swallowed one carried.
         try:
-            ident = per_share_identity(facts, tag, as_of=cutoff)
+            ident = per_share_identity(facts, tag, as_of=cutoff, unit=unit)
         except SourcingRaise as no_inputs:
             raise SourcingRaise(
                 f"'{tag}': the accounting identity (EPS x diluted shares == net income) "
@@ -1403,24 +1607,31 @@ def per_share_or_raise(facts, tag="EarningsPerShareDiluted", *, as_of=None):
         t = facts.get("facts", facts)
         filed = {}
         for tax, tags in t.items():
-            if tag in tags:
-                for unit, pts in tags[tag]["units"].items():
-                    for x in pts:
-                        if x.get("start") and x.get("end"):
-                            k = (x["start"], x["end"])
-                            # `x.get("filed", "")` here too, and `due` below was guarded on
-                            # `f and d2` (P9.38): the backstop that exists to catch a period
-                            # the normalizer did not rescale reported NOTHING on exactly the
-                            # input that disables the normalizer. Both dates are required.
-                            fl = _filed_or_raise(x, tag, f"period {k[0]}..{k[1]}")
-                            # AND IT COMPARED EVERY FILING IN THE PAYLOAD (P10.9). This
-                            # backstop took the max filing date over facts the filer had not
-                            # made yet, so a period whose only post-as-of filing was a
-                            # restatement looked "already restated through" the split and the
-                            # residual it exists to find was never reported.
-                            if fl > cutoff or x["end"] > cutoff:
-                                continue
-                            filed[k] = max(filed.get(k, ""), fl)
+            # `for unit, pts in tags[tag]["units"].items()` STOOD HERE (v78 / P11.125), so the
+            # backstop that decides whether a PUBLISHED period was rescaled through every
+            # split it was due took its filing dates from units the published series does not
+            # contain — a fact in the other unit could supply a later filing date for a period
+            # and retire a residual the single-unit series still carries. It reads the unit the
+            # series was built from.
+            pts = _per_share_pts(tags, tag, unit, "primitives.per_share_or_raise")
+            if pts is None:
+                continue
+            for x in pts:
+                if x.get("start") and x.get("end"):
+                    k = (x["start"], x["end"])
+                    # `x.get("filed", "")` here too, and `due` below was guarded on
+                    # `f and d2` (P9.38): the backstop that exists to catch a period
+                    # the normalizer did not rescale reported NOTHING on exactly the
+                    # input that disables the normalizer. Both dates are required.
+                    fl = _filed_or_raise(x, tag, f"period {k[0]}..{k[1]}")
+                    # AND IT COMPARED EVERY FILING IN THE PAYLOAD (P10.9). This
+                    # backstop took the max filing date over facts the filer had not
+                    # made yet, so a period whose only post-as-of filing was a
+                    # restatement looked "already restated through" the split and the
+                    # residual it exists to find was never reported.
+                    if fl > cutoff or x["end"] > cutoff:
+                        continue
+                    filed[k] = max(filed.get(k, ""), fl)
         for k in r["annual"]:
             if k not in filed:
                 raise SourcingRaise(
@@ -1462,8 +1673,30 @@ _TD = r'<t[dh][^>]*>(.*?)</t[dh]>'
 def filing_documents(cik, acc):
     """[(seq, description, filename, type, size)] from the filing's own index."""
     import re as _re
-    p = edgar._get(edgar._accdir(cik, acc) + f"/{acc}-index.htm", f"rc2ix_{acc}.htm")
-    html = open(p, encoding="utf-8", errors="ignore").read()
+    # THE TRANSPORT BOUNDARY ONE SCREEN BELOW WAS CODED AND THIS ONE WAS NOT (v78 / P11.132).
+    # `edgar._get` raises a bare RuntimeError on a refused CONNECT, a 403 or a reset, and
+    # results_exhibit() reaches EVERY exhibit through this call — so with the network blocked
+    # the FIRST thing that failed produced exactly the unclassifiable raise the handler at
+    # :1515 was written to prevent: measured, a RuntimeError with a `.code` of None from the
+    # index call, where the exhibit call one screen below codes exhibit.fetch_failed. An
+    # unclassified exception cannot be routed by interventions.Handler, and per P9.46 it then
+    # routes to the class that PERMITS promotion. Registered at its own resolution: it
+    # NEIGHBOURS P10.29, which covers the bare RuntimeErrors raised inside the sourcing module
+    # itself, and if the wider repair lands there this stays true anyway — the asymmetry
+    # between two adjacent calls in ONE function is a defect here whatever is decided there.
+    try:
+        p = edgar._get(edgar._accdir(cik, acc) + f"/{acc}-index.htm", f"rc2ix_{acc}.htm")
+        html = open(p, encoding="utf-8", errors="ignore").read()
+    except SourcingRaise:
+        raise
+    except Exception as e:
+        raise SourcingRaise(
+            f"the filing index for {acc} (CIK {cik}) could not be fetched "
+            f"({type(e).__name__}: {str(e)[:120]}), so no document in the filing is known and "
+            f"results_exhibit() cannot select one — this used to escape as a bare "
+            f"{type(e).__name__} carrying no code, which cannot be routed. Restore access to "
+            f"the EDGAR filing index, or supply the document list",
+            "STRUCTURAL", "exhibit", code="exhibit.index_fetch_failed") from e
     out = []
     for row in _re.findall(_TR, html, _re.S):
         cells = [_re.sub(r"\s+", " ", _re.sub("<[^>]+>", "", c)).replace("&nbsp;", " ").strip()
@@ -1636,12 +1869,18 @@ def _print_decimals(vals, minimum=EPS_MIN_DECIMALS):
 
 
 def per_share_identity(facts, tag="EarningsPerShareDiluted", window_years=IDENTITY_WINDOW_YEARS,
-                       *, as_of=None):
+                       *, as_of=None, unit="USD/shares"):
     """Verify EPS x diluted shares == net income, period by period.
 
     `as_of` is REQUIRED (P10.9). All three legs are read as of that date; a run that read
     them off the whole payload verified a series no analyst standing at the analysis date
     could have assembled.
+
+    `unit` is the EPS unit this gate reads, and it is keyword-only so the window argument
+    keeps its position (v78 / P11.125). It exists so a caller cannot verify one view of the
+    tag and publish another: per_share() has always filtered on a single unit and the
+    functions that publish the same series merged every unit on it, so the published series
+    could carry a period this gate structurally could not see.
 
     Three refinements, each forced by a control name rather than anticipated:
 
@@ -1665,7 +1904,7 @@ def per_share_identity(facts, tag="EarningsPerShareDiluted", window_years=IDENTI
         restated through the 2019 split, shares left as filed.
     """
     cutoff = as_of_str(as_of, "primitives.per_share_identity")
-    eps = per_share(facts, tag, as_of=cutoff)
+    eps = per_share(facts, tag, unit, as_of=cutoff)
     st, sh = _series(facts, _SHARES_D, "shares", cutoff)
     nt, ni = _series(facts, _NETINC, "USD", cutoff)
     if not sh or not ni:

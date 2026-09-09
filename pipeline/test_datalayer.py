@@ -190,11 +190,20 @@ raises(lambda: E.mar_governance(FIXCIK, "2026-05-01"), TypeError,
 print("\n-- P4.11 · the yield feed is parsed per <entry>, never by zipping two scraped lists")
 HOLE = _ust([("2026-03-02", 4.10), ("2026-03-10", None), ("2026-03-20", 4.99)])
 M._get = lambda url, name, expect=None: HOLE
-s, err = call(lambda: M.treasury_series("2026-03-31"))
+# v78 / P11.120, AND THE ADJUSTMENT IS REPORTED, NOT SILENT. These two assertions ran at an as_of
+# of 2026-03-31 against a March payload whose last print is 2026-03-20 — eleven days short of the
+# 2026-03-27 coverage deadline — and passed only because the coverage verdict was computed solely
+# when a cached payload already sat on the box, which under this monkeypatched `_get` it never
+# does. That is P11.120 itself, so the old as_of was reading the defect. WHAT IS ASSERTED HAS NOT
+# MOVED: the expected series and the expected (date, yield) pair are unchanged to the byte, and
+# the claim is still that one missing BC_10YEAR drops that DAY and shifts nothing. Only the
+# as-of moves, to a date the fixture's own prints actually cover, so this block tests alignment
+# and the coverage gate below tests coverage.
+s, err = call(lambda: M.treasury_series("2026-03-23"))
 ok(err is None and s == [("2026-03-02", 4.10), ("2026-03-20", 4.99)],
    "P4.11 one missing BC_10YEAR drops that DAY; zip() gave 2026-03-10 the NEXT day's 4.99 and lost 03-20",
    f"{s!r} {err!r}")
-last, err = call(lambda: M.treasury_10y("2026-03-31"))
+last, err = call(lambda: M.treasury_10y("2026-03-23"))
 ok(err is None and last == ("2026-03-20", 4.99),
    "P4.11 so treasury_10y's s[-1] is the right (date, yield) pair — it was ('2026-03-10', 4.99)",
    f"{last!r} {err!r}")
@@ -2483,6 +2492,168 @@ ok(all(v is None and isinstance(e, RuntimeError)
 M.subprocess = _real_sub
 os.environ["SEC_CACHE"] = TMP
 importlib.reload(M)
+
+
+# ---------------------------------------------------------------- P11.120 · the COLD cache is gated
+print("\n-- v78 / P11.120 · the coverage verdict is taken from the bytes SERVED, cache or no cache")
+# Every repair of this gate so far — P8.72, P9.9, P11.78, P11.79 — worked on the CACHED path, and
+# every fixture for it (including the three blocks above) writes the short payload to disk BEFORE
+# the first call. The verdict was computed only where a readable cached payload existed, so with an
+# empty cache directory the whole re-fetch-and-re-test block was skipped and the download was
+# served straight out with no coverage test of any kind. The default cache root is a temp
+# directory, so in a fresh container EVERY run is run 1. The state is constructed here: nothing is
+# written to the cache dir, the same short body is served, and the same three runs are made.
+_U120 = tempfile.mkdtemp(prefix="test_ust120_")
+os.environ["SEC_CACHE"] = _U120
+importlib.reload(M)
+_SHORT120 = _ust([("2026-08-03", 4.10), ("2026-08-04", 4.21)])         # stops 24 days before as_of
+_FULL120 = _ust([("2026-08-03", 4.10), ("2026-08-04", 4.21), ("2026-08-27", 4.99)])
+
+class _Curl120:
+    """A feed that comes back short, and counts how often it is asked. No process is spawned."""
+    CalledProcessError = subprocess.CalledProcessError
+    body, fetches = _SHORT120, 0
+    @staticmethod
+    def run(cmd, **kw):
+        _Curl120.fetches += 1
+        open(cmd[cmd.index("-o") + 1], "w", encoding="utf-8").write(_Curl120.body)
+        return subprocess.CompletedProcess(cmd, 0)
+M.subprocess = _Curl120
+ok(not os.path.exists(os.path.join(_U120, "ust_202608.xml")),
+   "P11.120 (control) the cache directory is EMPTY before the first call — this is the state no "
+   "fixture in the corpus had constructed, and it is the state every run in a fresh container is in",
+   os.listdir(_U120))
+_runs120 = []
+for _r in (1, 2, 3):
+    _b = _Curl120.fetches
+    _v120, _e120 = call(lambda: M.treasury_10y("2026-08-28"))
+    _runs120.append((_v120, _e120, _Curl120.fetches - _b))
+ok(_runs120[0][0] is None and isinstance(_runs120[0][1], RuntimeError)
+   and getattr(_runs120[0][1], "code", None) == "macro.treasury_cache_stale",
+   "P11.120 THE FIRST RUN ON A FRESH BOX RAISES: a payload fetched by this call and short for its "
+   "as_of is refused exactly as a cached one is. It returned ('2026-08-04', 4.21) for an as_of of "
+   "2026-08-28 — a print 24 days before as_of, up to 79bp of risk-free rate into Ke and every DCF — "
+   "because the verdict was computed only where a cache already existed",
+   f"{_runs120[0][0]!r} {type(_runs120[0][1]).__name__ if _runs120[0][1] else None}: {str(_runs120[0][1])[:140]}")
+ok(all(v is None and getattr(e, "code", None) == "macro.treasury_cache_stale" for v, e, _f in _runs120),
+   "P11.120 and all three runs return the SAME verdict on the same bytes and the same as_of — the "
+   "defect was that run 1 served and runs 2 and 3 raised, one payload with two verdicts decided by "
+   "whether the box happened to hold a cache",
+   " | ".join(f"run {i+1}: {'RAISED ' + str(getattr(e, 'code', None)) if e else repr(v)}"
+              for i, (v, e, _f) in enumerate(_runs120)))
+ok(_runs120[0][2] == 1,
+   "P11.120 and the cold run fetches ONCE, not twice — there was no cached copy to re-fetch over, "
+   "so a second download of the same bytes would prove nothing and the refusal is immediate",
+   f"fetches on run 1: {_runs120[0][2]}")
+# THE CONTROL, on the same cold state: the gate is a coverage test, not a blanket refusal of a
+# fetched payload. A cold box whose fetch comes back COMPLETE is served, in one fetch.
+_U120b = tempfile.mkdtemp(prefix="test_ust120b_")
+os.environ["SEC_CACHE"] = _U120b
+importlib.reload(M)
+M.subprocess = _Curl120
+_Curl120.body = _FULL120
+_b120 = _Curl120.fetches
+_v120b, _err = call(lambda: M.treasury_10y("2026-08-28"))
+ok(_err is None and _v120b == ("2026-08-27", 4.99) and _Curl120.fetches - _b120 == 1,
+   "P11.120 (control) a COLD box whose fetch comes back complete is served on the first run in one "
+   "fetch — the gate reads the coverage of the bytes, so it cannot turn a fresh container into a "
+   "box that can never build a risk-free rate",
+   f"{_v120b!r} {_err!r} fetches+{_Curl120.fetches - _b120}")
+# THE VERDICT IS PROVENANCE-FREE BY CONSTRUCTION, not by a second copy of the rule: one function
+# takes the bytes and both routes ask it. _month_file_covers is the file-shaped caller of it, which
+# is why the P11.78/P11.79 assertions above still drive it by path.
+_A120 = M._as_of_date("2026-08-28", "t")
+def _covers120(text):
+    """The bytes-shaped coverage test, with a MISSING function reported as a failed check rather
+    than an AttributeError that aborts the file and prints no count — the same doctrine as
+    _covers78 above, where a rejected parameter is a failed assertion and not a crash."""
+    fn = getattr(M, "_payload_covers", None)
+    return "FUNCTION ABSENT" if fn is None else fn(text, _A120, "202608")
+ok(_covers120(_SHORT120) is not None and _covers120(_FULL120) is None,
+   "P11.120 the coverage test is answerable about a DOCUMENT, with no path and no filesystem "
+   "anywhere in it — it was reachable only through a path, and treasury_series only ever handed it "
+   "a path that already held a cached payload",
+   f"{_covers120(_SHORT120)!r} / {_covers120(_FULL120)!r}")
+_ser120 = _code74(M.treasury_series)
+ok("_month_file_covers" not in _ser120,
+   "P11.120 and treasury_series decides from the payload it is about to parse, never from a file "
+   "it may or may not find: the gate read `_month_file_covers(p, a, month) if _payload_ok(p, "
+   "expect) else None`, and the else-branch of that conditional was the cold path serving "
+   "untested bytes", _ser120[:200])
+M.subprocess = _real_sub
+os.environ["SEC_CACHE"] = TMP
+importlib.reload(M)
+
+
+# ---------------------------------------------------------------- P11.121 · who filed, not who sent
+print("\n-- v78 / P11.121 · sched13's latest-per-filer key was the EDGAR transmitting agent")
+# The P10.15/P10.16 fixture above uses two accessions under ONE prefix and ONE reporting person and
+# asserts a length of one against a payload that has only one filer, so the collision was
+# unconstructed. It is constructed here: THREE filings, TWO reporting persons, and a prefix SHARED
+# by two different holders — the shape the repo's own harvest fixtures show is ordinary (5 of 11
+# prefixes differ from the filing entity's CIK, and one prefix is shared by three subjects).
+FIX["9100-26-0001_sc13.xml"] = _sc13("GREENFIELD CAPITAL LLC", "9.8", "19000000", "2026-05-04",
+                                     "The Reporting Person intends to seek BOARD REPRESENTATION and a sale of the company.")
+FIX["9100-26-0002_sc13.xml"] = _sc13("NORTHSTAR INDEX FUNDS", "6.1", "12000000", "2026-05-29",
+                                     "Held for investment in the ordinary course. PASSIVE.")
+FIX["9200-26-0001_sc13.xml"] = _sc13("GREENFIELD CAPITAL LLC", "4.4", "8000000", "2026-01-30",
+                                     "Held for investment. PASSIVE; no plans or proposals.")
+FIX["9200-26-0002_sc13.xml"] = ('<?xml version="1.0"?><edgarSubmission><formData><coverPageHeader>'
+                                "<percentOfClass>7.7</percentOfClass>"
+                                "<aggregateAmountOwned>15000000</aggregateAmountOwned>"
+                                "</coverPageHeader></formData></edgarSubmission>")   # states NO reporting person
+for _a in ("9100-26-0001", "9100-26-0002", "9200-26-0001", "9200-26-0002"):
+    FILES[_a] = [f"{_a}-index.htm", "sc13.xml"]
+# 9100-26-0001 and 9100-26-0002 went out through ONE agent and are TWO different holders; the
+# activist is the earlier of the two. 9200-26-0001 is the SAME holder as 9100-26-0001, filing
+# earlier through a DIFFERENT agent — so the two keys disagree in both directions at once.
+_SC121 = dict(
+    form=["SC 13D/A", "SC 13G/A", "SC 13G"],
+    filingDate=["2026-05-10", "2026-06-01", "2026-02-03"],
+    accessionNumber=["9100-26-0001", "9100-26-0002", "9200-26-0001"],
+    primaryDocument=["sc13.xml", "sc13.xml", "sc13.xml"],
+    reportDate=["2026-05-10", "2026-06-01", "2026-02-03"],
+    items=["", "", ""])
+_use_sub(_SC121)
+_s121, _e121 = call(lambda: E.sched13(FIXCIK, "2026-01-01", "2026-06-30"))
+_act121 = [r for r in (_s121 or []) if "BOARD REPRESENTATION" in r.get("purpose", "")]
+ok(_e121 is None and len(_act121) == 1 and _act121[0]["pct"] == ["9.8"]
+   and _act121[0]["shares"] == ["19000000"],
+   "P11.121 THE ACTIVIST IS IN THE RECORD: the reduction keyed on `acc.split('-')[0]`, the EDGAR "
+   "TRANSMITTING AGENT, so a 13D/A at 9.8% and 19,000,000 shares stating an intent to seek board "
+   "representation and a sale of the company was deleted — with no raise and no receipt — because "
+   "it was transmitted through the same agent as a later PASSIVE 13G/A from a DIFFERENT holder, "
+   "whose date and accession sorted higher. This is the sole pinned source for activism",
+   f"{_e121!r} {[(r['filed'], r['pct'], r['purpose'][:30]) for r in (_s121 or [])]}")
+_gf121 = [r for r in (_s121 or []) if "GREENFIELD" in " ".join(r.get("names", []))]
+ok(_e121 is None and len(_gf121) == 1 and _gf121[0]["filed"] == "2026-05-10"
+   and _gf121[0]["pct"] == ["9.8"],
+   "P11.121 and the SAME holder filing through two different agents is ONE key, reduced to its "
+   "latest: the prefix key published GREENFIELD's superseded 4.4% January 13G as its current "
+   "stake, because that one went out through another agent. Two filers merged and one filer split, "
+   "off the same key, on one payload",
+   f"{[(r['filed'], r['pct']) for r in _gf121]}")
+# keys are read only where present: a row that carries none is a FAILED CHECK here, never a
+# KeyError that aborts the file and prints no count (the _covers78 doctrine, one screen up).
+_keys121 = sorted(r["filer_key"] for r in (_s121 or []) if "filer_key" in r)
+ok(_e121 is None and len(_s121 or []) == 2
+   and _keys121 == ["GREENFIELD CAPITAL LLC", "NORTHSTAR INDEX FUNDS"]
+   and all("filer_cik" not in r for r in (_s121 or [])),
+   "P11.121 the key is published as what it IS — the reporting person the document declares — and "
+   "the field asserting a CIK it did not hold is withdrawn: `filer_cik` carried the transmitting "
+   "prefix under a docstring reading 'per filer CIK'. The accession is still on the row",
+   f"keys={_keys121!r} fields={[sorted(r) for r in (_s121 or [])]}")
+_SC121B = dict(_SC121, form=["SC 13D/A"], filingDate=["2026-05-10"],
+               accessionNumber=["9200-26-0002"], primaryDocument=["sc13.xml"],
+               reportDate=["2026-05-10"], items=[""])
+_use_sub(_SC121B)
+_s121b, _e121b = call(lambda: E.sched13(FIXCIK, "2026-01-01", "2026-06-30"))
+ok(_s121b is None and isinstance(_e121b, RuntimeError) and "NO FILER IDENTITY" in str(_e121b),
+   "P11.121 and a schedule that states no reporting person RAISES rather than being keyed on the "
+   "prefix — the fallback to the transmitting agent IS the defect, so a filing whose identity "
+   "cannot be read is reported (217b), not grouped under a name it never gave",
+   f"{_s121b!r} {type(_e121b).__name__ if _e121b else None}: {str(_e121b)[:140]}")
+FIX["sub_320193.json"] = _SUB_SAVE
 
 
 print(f"\n  test_datalayer: {P}/{P+F}")

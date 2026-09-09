@@ -1361,5 +1361,185 @@ ok(holds(_p11_32),
    str(attempt(lambda: E.sensitivities(INPUTS(with_sensitivities=True,
                                               band_locked_cells=BAND)))[1])[:170])
 
+print("\n-- P11.114 · the bear the two-sided test is ABOUT is guarded like the three references")
+_nan114 = float("nan")
+def _p11_114():
+    # The three arms a non-finite bear used to reach, one call each: NaN and both infinities
+    # fall through `deepest <= bear_iv <= shallowest` and through `bear_iv < deepest` onto
+    # replaced_shallowest, which is the FAVOURABLE end of the three references.
+    for _b in (_nan114, float("inf"), float("-inf"), None, "78.0", True):
+        if not raised(lambda b=_b: E.adequacy(b, 70.0, 82.0, 88.0, 100.0),
+                      ValueError, "bear_iv"):
+            return False
+    _exc = attempt(lambda: E.adequacy(_nan114, 70.0, 82.0, 88.0, 100.0))[1]
+    return (getattr(_exc, "code", None) == "F1-209-BEAR-UNMEASURABLE"   # routable, not bare
+            and getattr(_exc, "klass", None) == "JUDGMENT"
+            # the whole run refuses too, where it used to publish 7.1 against 6.0
+            and raised(lambda: E.run(INPUTS(bear_horizon_override=95.0,
+                                            g1_cells=dict(bear=_nan114, base=125.0,
+                                                          bull=170.0))),
+                       ValueError, "bear_iv")
+            # ...and every measurable case is untouched: the fixture still stands at 78.00,
+            # a bear below the deepest reference is still replaced by it, and P9.2's three
+            # reference raises still name the REFERENCE and not the bear
+            and E.adequacy(78.0, 70.0, 82.0, 88.0, 100.0)["outcome"] == "stands"
+            and E.adequacy(60.0, 70.0, 82.0, 88.0, 100.0)["bear"] == 70.0
+            and E.adequacy(95.0, 70.0, 82.0, 88.0, 100.0)["outcome"] == "replaced_shallowest"
+            and raised(lambda: E.adequacy(78.0, 70.0, _nan114, 88.0, 100.0),
+                       ValueError, "analogue")
+            and E.run(INPUTS())["core"]["f1"] == 6.0
+            and E.run(INPUTS(bear_horizon_override=95.0))["core"]["f1"] == 6.0)
+ok(holds(_p11_114),
+   "P11.114  a non-finite locked bear intrinsic RAISES at adequacy(), carrying a routable "
+   "code — the finiteness loop P9.2 installed at this site covered arguments two through "
+   "four (floor, analogue, mib) and never argument one, the bear the test is ABOUT. NaN "
+   "compares False against all three comparisons that follow, so it fell through the "
+   "in-band arm, fell through the below-deepest arm, and landed on replaced_shallowest, "
+   "where the rail was rebuilt at the MOST FAVOURABLE of the three references: measured on "
+   "this fixture (floor 70.00 / analogue 82.00 / mib 88.00, locked bear 78.00) a NaN bear "
+   "cell gave outcome='replaced_shallowest' with bear 88.00 and run() published F1 7.1 "
+   "against 6.0 — 1.1 of F1, about 0.77 of Investment Opportunity Score — under rails.note "
+   "asserting a rebuild that was never grounded. Both infinities took the same two arms. It "
+   "is P4.5 in reverse: _interp refuses a NaN because 0.0 would be maximally UNFAVOURABLE, "
+   "and this one landed on the favourable side",
+   str(attempt(lambda: E.adequacy(_nan114, 70.0, 82.0, 88.0, 100.0))[1])[:170])
+
+print("\n-- P11.115 · a leg probability is checked to BE a probability, not only to be keyed right")
+_V115 = {"g": 200, "m": 150, "gm": 300}
+_L115 = {"g": 0.5, "m": 0.5}
+def _p11_115():
+    return (# the four readings the register measured, each a legal call before the fix
+            raised(lambda: VM.lattice(_V115, {"g": 50, "m": 50}, 100.0),
+                   ValueError, "leg_probs['g']")
+            and raised(lambda: VM.lattice(_V115, {"g": 1.4, "m": 0.5}, 100.0),
+                       ValueError, "not a probability")
+            and raised(lambda: VM.lattice(_V115, {"g": -0.1, "m": 0.5}, 100.0),
+                       ValueError, "not a probability")
+            and raised(lambda: VM.lattice(_V115, {"g": float("nan"), "m": 0.5}, 100.0),
+                       ValueError, "not a probability")
+            # BOTH branches of a stated conditional, which reach the same weight loop
+            and raised(lambda: VM.lattice(_V115, _L115, 100.0,
+                                          cond={("m", "g"): 1.7, ("m", "!g"): 0.3}),
+                       ValueError, "p(m | g)")
+            and raised(lambda: VM.lattice(_V115, _L115, 100.0,
+                                          cond={("m", "g"): 0.9, ("m", "!g"): 30}),
+                       ValueError, "p(m | not g)")
+            # every admissible lattice is untouched, endpoints included
+            and abs(VM.lattice(_V115, _L115, 100.0)["composite"] - 187.5) < 1e-9
+            and abs(VM.lattice(_V115, _L115, 100.0,
+                               cond={("m", "g"): 0.9, ("m", "!g"): 0.3})["composite"]
+                    - 202.5) < 1e-9
+            and abs(VM.lattice(_V115, {"g": 0.0, "m": 1.0}, 100.0)["composite"] - 150.0) < 1e-9
+            # and no weight in a passing table is negative, which is what an out-of-range leg
+            # printed into the memo: p(g) = 1.40 gave weights of -0.200000 on two cells
+            and all(wt >= 0.0 for _, wt, _ in VM.lattice(_V115, _L115, 100.0)["table"]))
+ok(holds(_p11_115),
+   "P11.115  lattice() RAISES on a leg probability or a conditional branch outside [0, 1] — "
+   "five guards stood on the KEYS of values, overrides and cond (P4.16, P8.42, P10.2, P10.3) "
+   "and none on the VALUES. Measured on values {'g':200,'m':150,'gm':300} with base_value "
+   "100: p(g) = p(m) = 0.50 gives composite 187.500000 with four weights of 0.25, and the "
+   "same two probabilities written as PERCENT — 50 for 0.50 — gave 132600.000000, 707x, with "
+   "no raise; p(g) = 1.40 gave 300.000000 with the empty cell and the m cell both at weight "
+   "-0.200000, negative weights standing in the table rule 211's memo prints; a stated "
+   "p(m | g) of 1.7 against 0.9 moved the composite 202.500000 -> 242.500000, 19.8%. The "
+   "renormaliser cannot see any of it: Z is 1.0 in every one of those cases, so the weights "
+   "sum to one and are not a distribution. _chol3 has refused a rho outside [-1, 1] since "
+   "P4.10 and assert_distribution a non-distribution prior since P4.7",
+   str(attempt(lambda: VM.lattice(_V115, {"g": 50, "m": 50}, 100.0))[1])[:170])
+
+print("\n-- P11.117 · the persistence factor is a FRACTION, and an empty explicit period is named")
+_RI117 = VM.Inputs(r=0.10, g=0.02, shares=1000.0, net_cash=0.0, book0=400.0, tax=0.25)
+_ri117 = lambda om, roe=5, pay=5: VM.residual_income(_RI117, [0.15] * roe, [5.0] * pay, om)
+def _p11_117():
+    return (# the fade written as a percent — the reading that returned a valuation
+            raised(lambda: _ri117(60.0), ValueError, "omega")
+            # the divergent series and the exact 1 + r bare ZeroDivisionError
+            and raised(lambda: _ri117(1.5), ValueError, "omega")
+            and raised(lambda: _ri117(1.10), ValueError, "omega")
+            and raised(lambda: _ri117(-0.1), ValueError, "omega")
+            and raised(lambda: _ri117(float("nan")), ValueError, "omega")
+            # neither of the two unnamed crashes survives: no UnboundLocalError on `ri`, no
+            # IndexError on a subscript
+            and raised(lambda: _ri117(0.60, roe=0, pay=0), ValueError, "roe_path is empty")
+            and raised(lambda: _ri117(0.60, roe=5, pay=3), ValueError, "payout_path")
+            and raised(lambda: _ri117(0.60, roe=4, pay=5), ValueError, "payout_path")
+            # the admissible cases are untouched, the no-fade endpoint included
+            and abs(_ri117(0.60)["ps"] - 0.5227130575097328) < 1e-12
+            and abs(_ri117(1.0)["ps"] - 0.7070271412471821) < 1e-12
+            # and the guard order is load-bearing: a PERCENT r still raises on the UNIT
+            # (P8.6), not on omega, so _p8_36's enumerated reading keeps testing its own guard
+            and raised(lambda: VM.residual_income(_RI117, [0.15] * 5, [5.0] * 5, 0.60, r=7.5),
+                       ValueError, "DECIMAL rate"))
+ok(holds(_p11_117),
+   "P11.117  residual_income() RAISES on an omega that is not a fraction, on an omega at or "
+   "above 1 + r, and on an empty roe_path — omega sets the whole terminal of one of the four "
+   "central method cells and carried no unit guard and no range guard. Measured on "
+   "Inputs(r=0.10, g=0.02, shares=1000, book0=400, tax=0.25), roe_path [0.15]x5, payout_path "
+   "[5.0]x5: omega 0.6 gives ps 0.522713 and the same fade as a PERCENT, omega 60.0, gave "
+   "0.476243 — minus 8.9%, no raise; omega 1.5 inverted the terminal denominator and returned "
+   "0.419036 on a series that does not converge; omega 1.10, exactly 1 + r, was a bare "
+   "ZeroDivisionError with no code an interventions.Handler could route; and an empty "
+   "roe_path escaped as UnboundLocalError on the accumulator `ri`, this module's only unnamed "
+   "crash. It is the third fraction on the boundary _assert_unit_fraction was written for "
+   "(P8.6), and the P8.6 enumeration drives this function through `r` alone",
+   str(attempt(lambda: _ri117(60.0))[1])[:170])
+
+print("\n-- P11.118 · four paths over one explicit period, and three rails over one too")
+_I118 = VM.Inputs(r=0.10, g=0.02, shares=1000.0, net_cash=0.0, tax=0.25)
+def _S118(n, g, o, c, d, t):
+    return VM.Scenario(rev0=1000.0, growth=[g]*n, opm=[o]*n, capex=[c]*n, da=[d]*n,
+                       capex_pct=True, da_pct=True, term_opm=t)
+_MCK118 = dict(n=400, seed=7, locked_base=1.0, single_method_reason="fixture")
+def _p11_118():
+    ragged = lambda: VM.Scenario(rev0=1000.0, growth=[0.05]*5, opm=[0.12]*7, capex=[0.05]*7,
+                                 da=[0.04]*7, capex_pct=True, da_pct=True, term_opm=0.12)
+    # the three rails, each internally consistent, stating three different explicit periods:
+    # the arrangement that used to CRASH and the arrangement that used to truncate silently
+    crash = {"base": _S118(7, 0.05, 0.12, 0.05, 0.04, 0.12),
+             "bear": _S118(5, 0.02, 0.10, 0.06, 0.04, 0.10),
+             "bull": _S118(7, 0.08, 0.15, 0.045, 0.04, 0.15)}
+    quiet = {"base": _S118(5, 0.05, 0.12, 0.05, 0.04, 0.12),
+             "bear": _S118(7, 0.02, 0.10, 0.06, 0.04, 0.10),
+             "bull": _S118(5, 0.08, 0.15, 0.045, 0.04, 0.15)}
+    full = {"base": _S118(7, 0.05, 0.12, 0.05, 0.04, 0.12),
+            "bear": _S118(7, 0.02, 0.10, 0.06, 0.04, 0.10),
+            "bull": _S118(7, 0.08, 0.15, 0.045, 0.04, 0.15)}
+    return (# the raise names all four lengths, because which one is odd is the caller's error
+            raised(ragged, ValueError, "growth 5 years, opm 7, capex 7, da 7")
+            and raised(lambda: VM.Scenario(rev0=1000.0, growth=[0.05]*5, opm=[0.12]*5,
+                                           capex=[0.05]*4, da=[0.04]*5, term_opm=0.12),
+                       ValueError, "capex 4")
+            # a scalar written for a path, and an explicit period of zero years
+            and raised(lambda: VM.Scenario(rev0=1000.0, growth=7.5, opm=[0.12]*5,
+                                           capex=[0.05]*5, da=[0.04]*5, term_opm=0.12),
+                       ValueError, "is not a PATH")
+            and raised(lambda: VM.Scenario(rev0=1000.0, term_opm=0.12), ValueError, "growth 0")
+            # both mc() arrangements refuse BEFORE the draws, so neither the seed-dependent
+            # IndexError nor the silently-moved quantile table can happen
+            and raised(lambda: VM.mc(_I118, crash, **_MCK118), ValueError, "different lengths")
+            and raised(lambda: VM.mc(_I118, quiet, **_MCK118), ValueError, "different lengths")
+            # and the well-formed cases are untouched, to the last digit
+            and abs(VM.dcf(_I118, _S118(5, 0.05, 0.12, 0.05, 0.04, 0.12))["ps"]
+                    - 1.076138) < 5e-7
+            and abs(VM.dcf(_I118, _S118(7, 0.05, 0.12, 0.05, 0.04, 0.12))["ps"]
+                    - 1.129786) < 5e-7
+            and len(VM.dcf(_I118, _S118(7, 0.05, 0.12, 0.05, 0.04, 0.12))["rows"]) == 7
+            and abs(VM.mc(_I118, full, **_MCK118)["p50"] - 1.152034) < 5e-7
+            and abs(VM.dcf(INP, SBASE)["ps"] - 2.43) < 5e-3)
+ok(holds(_p11_118),
+   "P11.118  a Scenario whose four paths state different explicit periods RAISES, naming all "
+   "four lengths, and mc() RAISES where the three rails state different ones — dcf() sizes "
+   "the explicit period from len(s.growth) ALONE and silently discarded every year of margin, "
+   "capex and D&A beyond it: measured on rev0 1000 at r 0.10, a five-year growth path against "
+   "seven-year opm/capex/da paths gives 1.076138 per share over five rows where the "
+   "seven-year run gives 1.129786, 4.99% of the cell, with nothing in `rows` a reader could "
+   "compare against the Scenario they wrote. mc()'s blend is a zip and stopped at the shorter "
+   "rail: a five-year base against seven-year rails moved the mandatory rule-212 quantile "
+   "table p50 1.152034 -> 1.095815 (-4.88%) and p5 -2.53%, while a five-year BEAR against a "
+   "seven-year base died with a bare IndexError on the same inputs — the seed decided which. "
+   "Scenario validated term_opm and nothing about the four paths",
+   str(attempt(lambda: VM.Scenario(rev0=1000.0, growth=[0.05]*5, opm=[0.12]*7,
+                                   capex=[0.05]*7, da=[0.04]*7, term_opm=0.12))[1])[:170])
+
 print(f"\n  test_engine: {P}/{P+F}")
 sys.exit(1 if F else 0)
