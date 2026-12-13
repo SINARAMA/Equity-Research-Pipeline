@@ -77,6 +77,7 @@ pipeline/
   test_*.py              The 11 test suites
 harvest/                 SEC company-facts fixtures used by the tests
 docs/evolution.md        How the system changed from version to version, and why
+docs/milestones/         Working documents from the turning points: audits, handoffs, defect register
 samples/                 A complete sample memo (Microsoft backtest)
 CHANGELOG.md             Every release and every rule change, v6 to v78
 stock-analysis-v*.skill  Built release packages; the regression suites test against earlier ones

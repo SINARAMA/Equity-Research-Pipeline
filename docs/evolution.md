@@ -4,6 +4,8 @@ This project went from a written rulebook to a tested, gated codebase in about f
 (mid August to early September 2026). Every release is logged in [`CHANGELOG.md`](../CHANGELOG.md);
 this page is the short version: what changed at each stage and why.
 
+The working documents written at the turning points are in [milestones/](milestones/).
+
 The pattern that repeats through all of it: **run the system on a real company, find where it
 broke, and write the fix as a rule or a test so it cannot break the same way twice.**
 
@@ -45,7 +47,7 @@ model to fit the past. v20 turned open questions into a counted hypothesis regis
 
 ### 4. Retrospective and coverage (v21 to v28)
 
-A review of the first five analyses (RKT, MSFT, BSX, TMUS, NVO) added support for foreign filers
+A [review of the first five analyses](milestones/RETROSPECTIVE-entries-1-5.md) (RKT, MSFT, BSX, TMUS, NVO) added support for foreign filers
 and required three independent sources for industry beta (Damodaran, Fama-French 49 industries,
 and a named peer set).
 
@@ -78,9 +80,9 @@ Each failure traced back to arithmetic written in prose and re-derived by hand o
 
 ### 8. System audit (v59 to v64)
 
-An audit of the shipped package found 89 defects across 67 files. A negative control
+[An audit of the shipped package](milestones/AUDIT-v59.md) found 89 defects across 67 files. A negative control
 (deliberately deleting a data source and checking that the gate catches it) showed the gate
-itself was not honest. The defect register became code: a defect can only be marked fixed when
+itself was not honest. The [defect register](milestones/DEFECT-REGISTER-v61.md) became code: a defect can only be marked fixed when
 it names a test that fails on the old code and passes on the new.
 
 ### 9. Release engineering and the audit loop (v65 to v78)
