@@ -26,6 +26,9 @@ reproducible by machine from that run's saved inputs.
 **How it got here:** [docs/evolution.md](docs/evolution.md) walks through the versions, from a
 written rulebook to a tested codebase, and what each failed test changed.
 
+**See it in action:** [samples/](samples/) has a full research memo on Microsoft, run as a
+backtest as of 1 April 2026.
+
 ## Why it is built this way
 
 - **Anchoring is the enemy.** Seeing the price first pulls every estimate toward it, so the
@@ -74,6 +77,7 @@ pipeline/
   test_*.py              The 11 test suites
 harvest/                 SEC company-facts fixtures used by the tests
 docs/evolution.md        How the system changed from version to version, and why
+samples/                 A complete sample memo (Microsoft backtest)
 CHANGELOG.md             Every release and every rule change, v6 to v78
 stock-analysis-v*.skill  Built release packages; the regression suites test against earlier ones
 ```
