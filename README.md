@@ -36,8 +36,8 @@ sat above every scenario the valuation could defend.
 
 The git history starts on 30 August at v62, when the project moved into a repository; v6 to v61
 are recorded in [CHANGELOG.md](CHANGELOG.md) and [docs/milestones/](docs/milestones/). Each
-release from v62 to v78 is tagged on the commit that shipped it, so the
-[tags]({B}/tags) show the progression with their real dates.
+release from v62 to v78.1 is listed in [docs/releases.md](docs/releases.md) with its date and a
+link to the commit that shipped it, so the progression is visible commit by commit.
 
 ---
 
@@ -111,6 +111,7 @@ pipeline/
   test_*.py              The 11 test suites
 harvest/                 SEC company-facts fixtures used by the tests
 docs/evolution.md        How the system changed from version to version, and why
+docs/releases.md         Every release since v62, with its date and commit
 docs/milestones/         Working documents from the turning points: audits, handoffs, defect register
 samples/                 A complete sample memo (Microsoft backtest)
 CHANGELOG.md             Every release and every rule change, v6 to v78.1
