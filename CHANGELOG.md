@@ -1,6 +1,15 @@
 # v17 — 2026-08-25 — The owner-delivery build (ADBE session; owner-set preferences)
 
 
+## v78.1 — 2026-12-13 · Packaging layout only
+
+The released packages moved from the repository root into `releases/`, so the top of the repository shows the
+project rather than seventeen zip files. The four places that look for them now look there:
+`scripts/shipcheck.sh` and `scripts/negative_control.sh` (newest package), `scripts/passlock.sh`
+(versions already shipped on main) and `pipeline/test_regression.py` (the v63 and v66 fixtures).
+Build with `scripts/release.sh vNN releases`. Nothing in the rulebook, the engine, the scoring or the
+defect register changed, and all eleven suites pass unchanged.
+
 ## v78 — 2026-09-09 · Stop reading. Execute.
 
 **Pass 17, lens L8 — live fire, the last unused lens of the rotation.** The lens says stop reading

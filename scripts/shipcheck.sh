@@ -69,10 +69,10 @@ if [ "$#" -ge 1 ]; then
   [ -f "$PKG" ] || fail "no such package: $PKG"
   PKG="$(cd "$(dirname "$PKG")" && pwd)/$(basename "$PKG")"
 else
-  PKG=$(ls -1 "$TREE"/stock-analysis-v*.skill 2>/dev/null \
+  PKG=$(ls -1 "$TREE"/releases/stock-analysis-v*.skill 2>/dev/null \
         | sed 's/.*-v\([0-9.]*\)\.skill/\1 &/' | LC_ALL=C sort -g | tail -1 | cut -d' ' -f2-)
   [ -n "$PKG" ] && [ -f "$PKG" ] \
-    || fail "no stock-analysis-v*.skill in $TREE — there is no committed artifact to check. If this tree has never shipped, that is a real state and it is not this check's to invent one"
+    || fail "no stock-analysis-v*.skill in $TREE/releases — there is no committed artifact to check. If this tree has never shipped, that is a real state and it is not this check's to invent one"
 fi
 
 VER=$(basename "$PKG" | sed -n 's/^stock-analysis-\(v[0-9.]*\)\.skill$/\1/p')

@@ -137,7 +137,7 @@ case "$cmd" in
     RB="${REF#origin/}"
     git -C "$TREE" fetch --no-tags origin "$RB" >/dev/null 2>&1 \
       || refuse "could not fetch $RB from origin, and the next version is derived from what is SHIPPED THERE, never from this tree — a local tree carrying vNN says nothing about whether another leg has already taken it"
-    local_list=$(git -C "$TREE" ls-tree --name-only "$REF" 2>/dev/null | grep -E '^stock-analysis-v[0-9.]+\.skill$' || true)
+    local_list=$(git -C "$TREE" ls-tree --name-only "$REF" releases/ 2>/dev/null | sed 's|^releases/||' | grep -E '^stock-analysis-v[0-9.]+\.skill$' || true)
     [ -n "$local_list" ] || refuse "no stock-analysis-v*.skill at $REF — there is no shipped release to derive the next version from"
     # LC_ALL=C, for the reason written at scripts/manifest.sh and scripts/shipcheck.sh: `sort -g`
     # reads the locale's decimal separator, so v63.1 orders differently on a box set to de_DE
@@ -154,8 +154,8 @@ case "$cmd" in
     RB="${REF#origin/}"
     git -C "$TREE" fetch --no-tags origin "$RB" >/dev/null 2>&1 \
       || refuse "could not fetch $RB from origin, so whether $V has been taken there is unknown — and an unknown answer is not a free version"
-    if git -C "$TREE" ls-tree --name-only "$REF" 2>/dev/null \
-       | grep -qxF "stock-analysis-$V.skill"; then
+    if git -C "$TREE" ls-tree --name-only "$REF" releases/ 2>/dev/null \
+       | grep -qxF "releases/stock-analysis-$V.skill"; then
       echo "PASSLOCK: TAKEN — stock-analysis-$V.skill already exists at $REF. Do NOT force and"
       echo "  do NOT overwrite it: that is the second half of P11.77, where the winning leg's"
       echo "  package and tree stay consistent and the losing leg's rows vanish with nothing on"

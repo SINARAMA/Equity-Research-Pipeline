@@ -11,7 +11,7 @@ def ok(c, name, detail=""):
     else: F += 1; print(f"  FAIL  {name}  {detail}")
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-def pkg(v): return os.path.join(HERE, f"stock-analysis-{v}.skill")
+def pkg(v): return os.path.join(HERE, "releases", f"stock-analysis-{v}.skill")
 
 print("\n-- C11 on a real release pair")
 if os.path.exists(pkg("v53")) and os.path.exists(pkg("v45")):
@@ -497,7 +497,7 @@ ok(_stdlib83 in _new83 and any("lib-dynload" in p for p in _new83)
    f"new filter kept {_new83}")
 
 # AND IT STILL ANSWERS FROM THE PACKAGE, which is the whole reason C5 rebuilds sys.path at all.
-_pkg83 = sorted(glob.glob(os.path.join(HERE, "stock-analysis-v*.skill")))
+_pkg83 = sorted(glob.glob(os.path.join(HERE, "releases", "stock-analysis-v*.skill")))
 if _pkg83:
     _root83, _tmp83 = _C._extract(_pkg83[-1])
     try:
@@ -2369,7 +2369,7 @@ if os.path.exists(_SHIP):
         _h74 = tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False)
         _h74.write(_build_harness()); _h74.close()
         _stage74 = os.path.join(_t74, "stage"); os.makedirs(_stage74)
-        _pkg74 = os.path.join(_tree74, "stock-analysis-v69.skill")
+        _pkg74 = os.path.join(_tree74, "releases", "stock-analysis-v69.skill"); os.makedirs(os.path.dirname(_pkg74), exist_ok=True)
         _b74 = _sp.run(["bash", _h74.name, _tree74, "v69", _stage74, _pkg74],
                        capture_output=True, text=True, timeout=900)
         os.unlink(_h74.name)

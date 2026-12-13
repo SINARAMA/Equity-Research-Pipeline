@@ -52,10 +52,10 @@ PY
 # decides which release the canary's C14 limb compares against. Same construction as the
 # manifest sort that was measured reporting 14 changed lines on an UNCHANGED package; pinned to
 # byte order so the predecessor cannot depend on the box the canary runs on.
-PREV_SRC=$(ls -1 "$TREE"/stock-analysis-v*.skill 2>/dev/null \
+PREV_SRC=$(ls -1 "$TREE"/releases/stock-analysis-v*.skill 2>/dev/null \
            | sed 's/.*-v\([0-9.]*\)\.skill/\1 &/' | LC_ALL=C sort -g | tail -1 | cut -d' ' -f2-)
 if [ -z "$PREV_SRC" ] || [ ! -f "$PREV_SRC" ]; then
-  echo "  NEGATIVE CONTROL CANNOT RUN — no stock-analysis-v*.skill in $TREE to serve as the"
+  echo "  NEGATIVE CONTROL CANNOT RUN — no stock-analysis-v*.skill in $TREE/releases to serve as the"
   echo "  predecessor, so C14's prior-register comparison would SKIP and this canary would be"
   echo "  testing one limb while claiming two. Put a released package back in the tree."
   exit 1
