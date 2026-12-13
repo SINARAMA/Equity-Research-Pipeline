@@ -2,153 +2,86 @@
 
 [![tests](https://github.com/SINARAMA/Equity-Research-Pipeline/actions/workflows/tests.yml/badge.svg)](https://github.com/SINARAMA/Equity-Research-Pipeline/actions/workflows/tests.yml)
 ![checks](https://img.shields.io/badge/checks-1%2C646%20passing-brightgreen)
-![release](https://img.shields.io/badge/release-v78.1-blue)
 ![python](https://img.shields.io/badge/python-3.10%2B-blue)
 
-**A reproducible, price-blind equity valuation and scoring system for US large caps.**
+**A price-blind stock valuation and scoring system.** It values a company from its SEC filings,
+locks that value *before* it is allowed to see the share price, then scores the gap between value
+and price from 0 to 10 for a six-month, long-only horizon.
 
-It values a company from fundamentals first, locks that valuation *before* it is allowed to see
-the share price, and then turns the gap between value and price into a standardized
-0–10 **Investment Opportunity Score** for a long-only, six-month horizon.
+## In one minute
 
-The design rule behind everything here: **code does every deterministic step, and judgment is
-only used where judgment is genuinely needed.** Every number in a finished analysis has to be
-reproducible by machine from that run's saved inputs.
+- **What it does:** turns a ticker into a full research memo: four valuation methods, bear, base and bull cases, a buy price and a score.
+- **What I did:** designed the method, the scoring model and the rules, and ran it on real companies to find where it broke.
+- **How it is checked:** 11 test suites with 1,646 checks run on every change, and a release gate stops any build that breaks a rule.
 
-## Sample result
+## Featured call: Novo Nordisk (August 2026)
 
-[Microsoft, backtested as of 1 April 2026](samples/MSFT-backtest-2026-04-01.md): **Investment
-Opportunity Score 4.2 / 10** at a price of $369.37, with a buy price of **$283.51**. The
-probability-weighted intrinsic return was −34.6%: the business was executing well, but the price
-sat above every scenario the valuation could defend.
+| | |
+|---|---|
+| Verdict | **3.0 / 10, sell / do not buy** (risk class: speculative) |
+| Price on the memo date | $47.19 per ADR (26 Aug 2026 close) |
+| Locked value per ADR, bear / base / bull | $14.78 / **$32.66** / $58.00 |
+| Buy price set by the model | **$35.03** |
+| Expected six-month return | −12.7%, with 83.1% of 10,000 simulated paths valuing it below the price |
+| Price on 11 Dec 2026 | $40.67, **down 13.8%** (52-week low $35.12) |
 
-## Timeline
+**Why:** semaglutide was 73.9% of FY2025 revenue and its US compound patent expires in 2032, and
+owner earnings fell 61% in FY2025 while revenue grew 6.4%.
 
-| When (2026) | Versions | What happened |
+**What could have flipped it:** the memo says the call hinges on one input it could not settle.
+At Capital IQ's measured beta of 0.35, instead of the industry beta of 1.02, the same model
+scores Novo 7.3, a buy. The memo reports both rather than picking the one it liked.
+
+[Read the full memo](example/NVO-2026-08-27.md) · prices only, no dividends.
+
+## How it works
+
+1. **Collect:** as-filed financials from SEC EDGAR, the Treasury curve, industry betas. No prices.
+2. **Value, blind:** DCF, residual income, earnings power and dividend models, weighted 25 / 50 / 25 across bear, base and bull.
+3. **Lock:** the value is frozen. A check fails the build if any price data was read before this point.
+4. **Score:** 0.70 × expected return and asymmetry + 0.30 × business quality, with a six-month target price.
+5. **Memo:** valuation tables, the scenarios, what would prove the call wrong, and the score.
+
+## What I did, and what Claude did
+
+| I did | Claude Code (AI coding agent) did |
+|---|---|
+| Designed the valuation method and the 0 to 10 score | Wrote most of the Python and the tests |
+| Wrote and certified the rules the system follows | Turned each rule into code and checks |
+| Ran it on real companies and judged where it went wrong | Ran the audit passes that hunted for defects |
+| Decided what each finding meant for the method | Made almost all of the commits |
+
+## Repository
+
+```
+README.md   You are here
+example/    The Novo Nordisk memo
+docs/       How it was built, version by version, and the working documents
+skill/      The system: rulebook (SKILL.md), code, tests, data fixtures, release packages
+```
+
+## Run the tests
+
+```bash
+git clone https://github.com/SINARAMA/Equity-Research-Pipeline.git && cd Equity-Research-Pipeline/skill
+export SEC_USER_AGENT="Your Name you@example.com"   # SEC asks every client to identify itself
+for t in pipeline/test_*.py; do python3 "$t" | tail -1; done
+```
+
+<details>
+<summary><b>Timeline</b> (August to December 2026)</summary>
+
+| When | Versions | What happened |
 |---|---|---|
 | Mid August | v6 to v12 | The method written as a rulebook: owner earnings, up to four valuation methods, the price-blind lock |
-| 17 to 25 Aug | v13 to v20 | Rules certified, then the first full backtest (Microsoft as of 1 April 2026) |
-| 26 to 27 Aug | v21 to v33 | Review of the first five analyses; the score cut from five factors to two |
-| 29 to 30 Aug | v33 to v39 | Blind-pair acceptance tests failed four times, and the arithmetic moved from prose into code |
-| 30 to 31 Aug | v44 to v64 | Pinned data layer, consistency gate, and an audit that found 89 defects |
+| 17 to 25 Aug | v13 to v20 | Rules certified, then the first full backtest |
+| 26 to 27 Aug | v21 to v33 | Review of the first five live analyses; the score cut from five factors to two |
+| 29 to 30 Aug | v33 to v39 | Blind-pair tests failed four times, and the arithmetic moved from prose into code |
+| 30 to 31 Aug | v44 to v64 | Pinned data sources, a consistency gate, and an audit that found 89 defects |
 | 31 Aug to 9 Sep | v65 to v78 | Automated audit loop, each pass attacking the system from a new angle |
-| 13 Dec | v78.1 | Repository tidied for publication (packages moved to `releases/`), no change to the method |
+| 13 Dec | v78.1 | Tidied for publication; no change to the method |
 
-The git history starts on 30 August at v62, when the project moved into a repository; v6 to v61
-are recorded in [CHANGELOG.md](CHANGELOG.md) and [docs/milestones/](docs/milestones/). Each
-release from v62 to v78.1 is listed in [docs/releases.md](docs/releases.md) with its date and a
-link to the commit that shipped it, so the progression is visible commit by commit.
+The full story, with every release and the commit that shipped it, is in [docs/how-it-was-built.md](docs/how-it-was-built.md).
+</details>
 
----
-
-## What it does
-
-| Stage | What happens |
-|---|---|
-| **1. Collect fundamentals** | Pulls as-filed financials from SEC EDGAR (XBRL company facts, 8-Ks, Form 4 insider filings), the Treasury yield curve, and Damodaran's betas and equity risk premium. No price data is touched at this stage. |
-| **2. Price-blind valuation** | Builds owner earnings and a year-1 bridge to management guidance, pre-registers the assumptions (discount rate, growth, terminal margin, ROIC), then runs up to four methods: DCF (owner earnings / FCFF / FCFE), residual income, growth-free earnings power value, and DDM where payout drives value. Bear, base and bull scenarios are weighted 25 / 50 / 25. |
-| **3. Lock** | The intrinsic value is locked. Only now may the pipeline read the price, market cap, multiples or analyst targets. A check called the *price-blind wall* fails the build if any price-bearing data leaks in earlier. |
-| **4. Research** | Consensus estimates, earnings surprises, short interest, transcripts and filings are layered on for the market and company research. |
-| **5. Score** | Score = **0.70 × E + 0.30 × Q**. **E** is the probability-weighted expected return and the upside/downside asymmetry from the locked valuation. **Q** is business durability and structural risk. A six-month target price comes from a warranted-multiple bridge, and every score is printed with its sensitivity to beta, the speed at which the value gap closes, and the growth path. |
-| **6. Memo** | A standard research memo with the valuation tables, scenario ledger, an adversarial "what would make this wrong" section and the score. |
-
-**How it got here:** [docs/evolution.md](docs/evolution.md) walks through the versions, from a
-written rulebook to a tested codebase, and what each failed test changed.
-
-**See it in action:** [samples/](samples/) has a full research memo on Microsoft, run as a
-backtest as of 1 April 2026.
-
-## Why it is built this way
-
-- **Anchoring is the enemy.** Seeing the price first pulls every estimate toward it, so the
-  valuation is finished and locked before the price is retrieved.
-- **Two analysts should get the same answer.** The acceptance test is a *blind pair*: two
-  independent runs on the same company, without seeing each other's work, must agree.
-- **One field, one data provider.** Each input is pinned to a single source. If that source
-  fails, the run stops and says so rather than quietly switching vendors and producing a
-  plausible but incomparable number.
-- **A fix without a test is a claim, not a repair.** Every defect found is logged in a register
-  (`pipeline/defects.py`) and can only be marked fixed when it names a test that fails on the
-  old code and passes on the new.
-
-## Engineering
-
-- **About 33,000 lines of Python and Bash**, nearly half of it tests.
-- **11 test suites, 1,646 checks, all passing** (as of v78.1).
-- **A release gate** (`scripts/release.sh`) that runs every suite, builds the package
-  deterministically (byte-identical rebuilds), and runs 15 consistency checks, from
-  contradictions between the rulebook and the code to the price-blind wall. It deletes the
-  package if anything fails.
-- **CI on GitHub Actions** that re-runs the gate from the default branch before anything merges,
-  so a branch cannot weaken the check that guards it.
-- **CI on every push** runs all eleven suites (the badge at the top).
-
-## How this was built
-
-I designed the methodology, the scoring model and the rules, and decided what each audit finding
-meant for the method. Claude Code, an AI coding agent, wrote most of the code and almost all of
-the commits, which is why the commit messages read as an engineer's working notes. The repo
-includes the multi-agent audit loop (an auditor agent and a fixer agent, each pass attacking the
-system from a different angle) that found and closed the defects.
-
-## Repository layout
-
-```
-SKILL.md                 The rulebook: method, phase order, scoring rules
-references/              Detailed specs: valuation methods, scoring, data sources, memo format, backtesting
-scripts/
-  valuation_model.py     Valuation library: DCF variants, residual income, EPV, DDM, scenario lattice, Monte Carlo
-  f1_engine.py           Deterministic scoring engine: discount rate, adequacy test, expected return, score
-  edgar.py, xbrl.py      SEC EDGAR and XBRL readers
-  macro.py               Treasury curve, Damodaran ERP and betas, Fama-French industry betas
-  release.sh             The only build path: suites, package, gate
-pipeline/
-  sources.py             Pinned provider registry (one provider per field)
-  primitives.py          Data-layer primitives
-  consensus.py           Consensus estimates and surprise history
-  consistency.py         The consistency gate (checks C0 to C14)
-  defects.py             Defect register
-  test_*.py              The 11 test suites
-harvest/                 SEC company-facts fixtures used by the tests
-docs/evolution.md        How the system changed from version to version, and why
-docs/releases.md         Every release since v62, with its date and commit
-docs/milestones/         Working documents from the turning points: audits, handoffs, defect register
-samples/                 A complete sample memo (Microsoft backtest)
-CHANGELOG.md             Every release and every rule change, v6 to v78.1
-releases/                Built release packages; the regression suites test against earlier ones
-```
-
-## Running the tests
-
-Python 3.10 or newer. The core runs on the standard library; `openpyxl` is needed only for the drawdown module's Excel input.
-
-```bash
-cd pipeline
-for t in test_*.py; do echo "$t"; python3 "$t" | grep -E "passed|/[0-9]+$" | tail -1; done
-```
-
-The data scripts read the SEC contact string from an environment variable, because SEC EDGAR
-asks every client to identify itself:
-
-```bash
-export SEC_USER_AGENT="Your Name you@example.com"
-```
-
-To build and gate a release package:
-
-```bash
-scripts/release.sh v79 releases
-```
-
-## Tech stack
-
-Python · Bash · GitHub Actions · SEC EDGAR / XBRL · US Treasury · Damodaran · Fama-French ·
-Alpha Vantage · Polygon · Claude Code
-
-## Status
-
-The valuation engine, scoring engine and data layer are complete and tested. The system is in
-validation: the blind-pair acceptance test is the remaining gate before it is treated as
-production-ready.
-
-*This is a personal research project, not investment advice.*
+*A personal research project, not investment advice.*

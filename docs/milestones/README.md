@@ -2,7 +2,7 @@
 
 Working documents written at turning points in the project, kept as they were written so the
 process is visible, not just the result. Each one maps to a stage in
-[the version history](../evolution.md).
+[the version history](../how-it-was-built.md).
 
 | Document | Written | What it shows |
 |---|---|---|

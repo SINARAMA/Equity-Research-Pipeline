@@ -24,7 +24,7 @@ jobs:
       - name: Run the eleven suites
         run: |
           fail=0
-          for t in pipeline/test_*.py; do
+          for t in skill/pipeline/test_*.py; do
             echo "::group::$t"
             python3 "$t" > out.txt 2>&1; rc=$?
             tail -3 out.txt
@@ -33,4 +33,4 @@ jobs:
           done
           exit $fail
       - name: Check the newest package re-derives from the tree
-        run: bash scripts/shipcheck.sh
+        run: bash skill/scripts/shipcheck.sh
