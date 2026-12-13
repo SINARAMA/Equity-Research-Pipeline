@@ -23,6 +23,9 @@ reproducible by machine from that run's saved inputs.
 | **5. Score** | Score = **0.70 × E + 0.30 × Q**. **E** is the probability-weighted expected return and the upside/downside asymmetry from the locked valuation. **Q** is business durability and structural risk. A six-month target price comes from a warranted-multiple bridge, and every score is printed with its sensitivity to beta, the speed at which the value gap closes, and the growth path. |
 | **6. Memo** | A standard research memo with the valuation tables, scenario ledger, an adversarial "what would make this wrong" section and the score. |
 
+**How it got here:** [docs/evolution.md](docs/evolution.md) walks through the versions, from a
+written rulebook to a tested codebase, and what each failed test changed.
+
 ## Why it is built this way
 
 - **Anchoring is the enemy.** Seeing the price first pulls every estimate toward it, so the
@@ -70,7 +73,9 @@ pipeline/
   defects.py             Defect register
   test_*.py              The 11 test suites
 harvest/                 SEC company-facts fixtures used by the tests
-CHANGELOG.md             Every release and every rule change, v1 to v78
+docs/evolution.md        How the system changed from version to version, and why
+CHANGELOG.md             Every release and every rule change, v6 to v78
+stock-analysis-v*.skill  Built release packages; the regression suites test against earlier ones
 ```
 
 ## Running the tests
@@ -80,6 +85,13 @@ Python 3.10 or newer. The core runs on the standard library; `openpyxl` is neede
 ```bash
 cd pipeline
 for t in test_*.py; do echo "$t"; python3 "$t" | grep -E "passed|/[0-9]+$" | tail -1; done
+```
+
+The data scripts read the SEC contact string from an environment variable, because SEC EDGAR
+asks every client to identify itself:
+
+```bash
+export SEC_USER_AGENT="Your Name you@example.com"
 ```
 
 To build and gate a release package:
