@@ -95,6 +95,7 @@ auditing itself, adversarial replay of the last fix, live end-to-end execution).
 - Every function that takes an as-of date is tested to actually filter on it, so a backtest cannot see its own future.
 - The merge gate runs from the default branch, so a branch cannot weaken the check that guards it.
 - v78, the last pass, executed every public function end to end and found 35 more defects, each reproduced by running the code.
+- v78.1 (December) only moved the release packages into `releases/` for publication; the method is unchanged.
 
 ## Where it stands
 

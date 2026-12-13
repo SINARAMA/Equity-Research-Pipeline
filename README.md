@@ -1,5 +1,10 @@
 # Equity Research Pipeline
 
+[![tests](https://github.com/SINARAMA/Equity-Research-Pipeline/actions/workflows/tests.yml/badge.svg)](https://github.com/SINARAMA/Equity-Research-Pipeline/actions/workflows/tests.yml)
+![checks](https://img.shields.io/badge/checks-1%2C646%20passing-brightgreen)
+![release](https://img.shields.io/badge/release-v78.1-blue)
+![python](https://img.shields.io/badge/python-3.10%2B-blue)
+
 **A reproducible, price-blind equity valuation and scoring system for US large caps.**
 
 It values a company from fundamentals first, locks that valuation *before* it is allowed to see
@@ -9,6 +14,30 @@ the share price, and then turns the gap between value and price into a standardi
 The design rule behind everything here: **code does every deterministic step, and judgment is
 only used where judgment is genuinely needed.** Every number in a finished analysis has to be
 reproducible by machine from that run's saved inputs.
+
+## Sample result
+
+[Microsoft, backtested as of 1 April 2026](samples/MSFT-backtest-2026-04-01.md): **Investment
+Opportunity Score 4.2 / 10** at a price of $369.37, with a buy price of **$283.51**. The
+probability-weighted intrinsic return was −34.6%: the business was executing well, but the price
+sat above every scenario the valuation could defend.
+
+## Timeline
+
+| When (2026) | Versions | What happened |
+|---|---|---|
+| Mid August | v6 to v12 | The method written as a rulebook: owner earnings, up to four valuation methods, the price-blind lock |
+| 17 to 25 Aug | v13 to v20 | Rules certified, then the first full backtest (Microsoft as of 1 April 2026) |
+| 26 to 27 Aug | v21 to v33 | Review of the first five analyses; the score cut from five factors to two |
+| 29 to 30 Aug | v33 to v39 | Blind-pair acceptance tests failed four times, and the arithmetic moved from prose into code |
+| 30 to 31 Aug | v44 to v64 | Pinned data layer, consistency gate, and an audit that found 89 defects |
+| 31 Aug to 9 Sep | v65 to v78 | Automated audit loop, each pass attacking the system from a new angle |
+| 13 Dec | v78.1 | Repository tidied for publication (packages moved to `releases/`), no change to the method |
+
+The git history starts on 30 August at v62, when the project moved into a repository; v6 to v61
+are recorded in [CHANGELOG.md](CHANGELOG.md) and [docs/milestones/](docs/milestones/). Each
+release from v62 to v78 is tagged on the commit that shipped it, so the
+[tags]({B}/tags) show the progression with their real dates.
 
 ---
 
@@ -45,17 +74,22 @@ backtest as of 1 April 2026.
 ## Engineering
 
 - **About 33,000 lines of Python and Bash**, nearly half of it tests.
-- **11 test suites, 1,646 checks, all passing** (as of the v78 release).
+- **11 test suites, 1,646 checks, all passing** (as of v78.1).
 - **A release gate** (`scripts/release.sh`) that runs every suite, builds the package
   deterministically (byte-identical rebuilds), and runs 15 consistency checks, from
   contradictions between the rulebook and the code to the price-blind wall. It deletes the
   package if anything fails.
 - **CI on GitHub Actions** that re-runs the gate from the default branch before anything merges,
   so a branch cannot weaken the check that guards it.
-- **Built with an AI coding agent.** I designed the methodology, the scoring model and the
-  rules, and directed the build with Claude Code as the engineer. The repo includes the
-  multi-agent audit loop (an auditor and a fixer agent, each pass attacking the system from a
-  different angle) used to find and close defects.
+- **CI on every push** runs all eleven suites (the badge at the top).
+
+## How this was built
+
+I designed the methodology, the scoring model and the rules, and decided what each audit finding
+meant for the method. Claude Code, an AI coding agent, wrote most of the code and almost all of
+the commits, which is why the commit messages read as an engineer's working notes. The repo
+includes the multi-agent audit loop (an auditor agent and a fixer agent, each pass attacking the
+system from a different angle) that found and closed the defects.
 
 ## Repository layout
 
@@ -79,8 +113,8 @@ harvest/                 SEC company-facts fixtures used by the tests
 docs/evolution.md        How the system changed from version to version, and why
 docs/milestones/         Working documents from the turning points: audits, handoffs, defect register
 samples/                 A complete sample memo (Microsoft backtest)
-CHANGELOG.md             Every release and every rule change, v6 to v78
-stock-analysis-v*.skill  Built release packages; the regression suites test against earlier ones
+CHANGELOG.md             Every release and every rule change, v6 to v78.1
+releases/                Built release packages; the regression suites test against earlier ones
 ```
 
 ## Running the tests
@@ -102,7 +136,7 @@ export SEC_USER_AGENT="Your Name you@example.com"
 To build and gate a release package:
 
 ```bash
-scripts/release.sh v78
+scripts/release.sh v79 releases
 ```
 
 ## Tech stack
